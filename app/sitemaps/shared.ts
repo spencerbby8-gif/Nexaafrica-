@@ -4,8 +4,8 @@ import { companyToSlug } from '@/lib/companies'
 import { COUNTRIES } from '@/lib/countries'
 import { GUIDES } from '@/lib/guides'
 import { INTENTS } from '@/lib/intents'
+import { JOBS_PER_SITEMAP_CHUNK, SITEMAP_JOB_MAX_AGE_DAYS, dropBlacklistedRows, isFreshJobForSitemap } from '@/lib/sitemapPolicy'
 import { siteUrl } from '@/lib/site'
-import { JOBS_PER_SITEMAP_CHUNK, SITEMAP_JOB_MAX_AGE_DAYS, isFreshJobForSitemap } from '@/lib/sitemapPolicy'
 
 /**
  * [PHASE-3] Shared machinery for the /sitemaps surface (route handlers).
@@ -70,15 +70,24 @@ export function applyJobIndexabilityFilters<T extends {
     .or('expires_at.is.null,expires_at.gt.now') as T
 }
 
+/**
+ * Exact count of indexable job URLs. Mirrors jobChunkEntries(): the same
+ * database filters, minus the AI verdicts that make the detail route 404.
+ * Keeping the two in step is what stops the index from pointing at a chunk
+ * that does not exist.
+ */
 export async function countIndexableJobs(): Promise<number> {
   const supabase = getSupabaseOrNull()
   if (!supabase) return 0
   try {
-    const { count, error } = await applyJobIndexabilityFilters(
-      supabase.from('jobs').select('id', { count: 'exact', head: true }),
+    const { data, error } = await applyJobIndexabilityFilters(
+      supabase.from('jobs').select('id').limit(5000),
     )
-    if (error || count == null) return 0
-    return count
+    if (error || !data) return 0
+    const ids = new Set(data.map((r: any) => r.id).filter(Boolean))
+    const blocked = await fetchAiNonPromotableIds()
+    for (const id of blocked) ids.delete(id)
+    return ids.size
   } catch {
     return 0
   }
@@ -151,8 +160,7 @@ export async function jobChunkEntries(chunkIndex: number): Promise<MetadataRoute
   } catch {
     // Degraded: emit whatever was collected — never 500 a sitemap.
   }
-  return rows
-    .filter((r) => r.slug && !aiRestricted.has(r.id)) // non-promotable AI verdicts excluded
+  return dropBlacklistedRows(rows, aiRestricted)
     .filter((r) => isFreshJobForSitemap(r, now.getTime()))
     .map((r) => ({
       url: `${base}/role/${r.slug}`,

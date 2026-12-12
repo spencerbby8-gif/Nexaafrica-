@@ -57,3 +57,16 @@ export function isFreshJobForSitemap(
 export function jobChunkCount(totalIndexableJobs: number): number {
   return Math.max(1, Math.ceil(Math.max(0, totalIndexableJobs) / JOBS_PER_SITEMAP_CHUNK))
 }
+
+
+/**
+ * Drop rows the AI layer will not promote (africa_eligibility other than
+ * explicit/likely) and rows without a slug. Kept generic over the row shape so
+ * the sitemap chunk builder and any future consumer share one contract.
+ */
+export function dropBlacklistedRows<T extends { id: string; slug: string | null }>(
+  rows: T[],
+  excludedIds: Set<string>,
+): T[] {
+  return rows.filter((r) => Boolean(r.slug) && !excludedIds.has(r.id))
+}

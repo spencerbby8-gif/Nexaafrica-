@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { isPipelineAuthorized } from '@/lib/server/auth'
-import { runAllSources, runAllTier1 } from '@/lib/ingest/run'
+import { serviceClientConfigured } from '@/lib/server/pipeline-config'
+import { runAllSources, runAllTier1, type SourceResult } from '@/lib/ingest/run'
 import type { AtsKind } from '@/lib/ingest/companies'
 
 export const runtime = 'nodejs'
@@ -20,12 +21,44 @@ async function handle(req: Request): Promise<Response> {
   const atsFilter = url.searchParams.get('ats') as AtsKind | null
   const tier = url.searchParams.get('tier') || '1'
 
+  // Preflight: a missing service-role key makes createServiceClient() throw
+  // before the first source runs, which leaves zero ingest_runs rows and looks
+  // exactly like "the cron never fired". Fail loudly and specifically instead.
+  if (!serviceClientConfigured()) {
+    return NextResponse.json(
+      {
+        error: 'service_client_not_configured',
+        message:
+          'NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must both be set in the Production environment. No source was contacted.',
+        missing: [
+          ...(process.env.NEXT_PUBLIC_SUPABASE_URL ? [] : ['NEXT_PUBLIC_SUPABASE_URL']),
+          ...(process.env.SUPABASE_SERVICE_ROLE_KEY ? [] : ['SUPABASE_SERVICE_ROLE_KEY']),
+        ],
+      },
+      { status: 503 },
+    )
+  }
+
   const started = Date.now()
-  const results = tier === '1'
-    ? await runAllTier1()
-    : await runAllSources(
-        atsFilter ? (s) => s.ats === atsFilter : undefined,
-      )
+  let results: SourceResult[]
+  try {
+    results = tier === '1'
+      ? await runAllTier1()
+      : await runAllSources(
+          atsFilter ? (s) => s.ats === atsFilter : undefined,
+        )
+  } catch (e) {
+    // Record the failure instead of letting the invocation die silently.
+    return NextResponse.json(
+      {
+        error: 'ingest_failed',
+        message: e instanceof Error ? e.message : String(e),
+        tier,
+        elapsedMs: Date.now() - started,
+      },
+      { status: 500 },
+    )
+  }
   const elapsedMs = Date.now() - started
 
   const totals = results.reduce(

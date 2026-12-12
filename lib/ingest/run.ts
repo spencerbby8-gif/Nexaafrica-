@@ -117,7 +117,6 @@ async function fetchOne(s: IngestSource): Promise<NormalizedJob[]> {
  * affect another — each runs in isolation.
  */
 async function runSource(s: IngestSource): Promise<SourceResult> {
-  const supabase = createServiceClient()
   const sourceLabel = `${s.ats}:${s.slug}`
   const result: SourceResult = {
     source: sourceLabel,
@@ -128,7 +127,14 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
     rejected: 0,
   }
 
+  // The client is constructed INSIDE the try: a client-construction failure
+  // (missing URL/key, transient auth error) must be recorded in ingest_runs
+  // like any other source failure. Previously it threw before the try block,
+  // aborting the whole run without a single row — which is indistinguishable
+  // from "cron never fired".
+  let supabase: Awaited<ReturnType<typeof createServiceClient>> | null = null
   try {
+    supabase = createServiceClient()
     const jobs = await fetchOneWithRetry(s)
     result.fetched = jobs.length
 
@@ -382,15 +388,25 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
     result.error = e instanceof Error ? e.message : String(e)
   }
 
-  await supabase.from('ingest_runs').insert({
-    source: result.source,
-    ok: result.ok,
-    fetched: result.fetched,
-    inserted: result.inserted,
-    skipped: result.skipped,
-    rejected: result.rejected,
-    error: result.error ?? null,
-  })
+  if (supabase) {
+    try {
+      await supabase
+        .from('ingest_runs')
+        .insert({
+          source: result.source,
+          ok: result.ok,
+          fetched: result.fetched,
+          inserted: result.inserted,
+          skipped: result.skipped,
+          rejected: result.rejected,
+          error: result.error ?? null,
+        })
+    } catch (e) {
+      // A failed run-log insert must never abort the source loop; the row is
+      // observability, not the work itself.
+      console.error(`[ingest] run-log insert failed for ${result.source}:`, e instanceof Error ? e.message : e)
+    }
+  }
 
   return result
 }
@@ -758,21 +774,46 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
     result.error = e instanceof Error ? e.message : String(e)
   }
 
-  await supabase.from('ingest_runs').insert({
-    source: result.source,
-    ok: result.ok,
-    fetched: result.fetched,
-    inserted: result.inserted,
-    skipped: result.skipped,
-    rejected: result.rejected,
-    error: result.error ?? null,
-  })
+  if (supabase) {
+    try {
+      await supabase
+        .from('ingest_runs')
+        .insert({
+          source: result.source,
+          ok: result.ok,
+          fetched: result.fetched,
+          inserted: result.inserted,
+          skipped: result.skipped,
+          rejected: result.rejected,
+          error: result.error ?? null,
+        })
+    } catch (e) {
+      // A failed run-log insert must never abort the source loop; the row is
+      // observability, not the work itself.
+      console.error(`[ingest] run-log insert failed for ${result.source}:`, e instanceof Error ? e.message : e)
+    }
+  }
 
   return result
 }
 
 export async function runRemoteBoards(concurrency = 2): Promise<SourceResult[]> {
-  const supabase = createServiceClient()
+  let supabase: Awaited<ReturnType<typeof createServiceClient>>
+  try {
+    supabase = createServiceClient()
+  } catch (e) {
+    // Same failure shape as runSource: a client-construction error must not
+    // abort the whole tier-1 run before the ATS half has reported.
+    return [{
+      source: 'remote-boards:unavailable',
+      ok: false,
+      fetched: 0,
+      inserted: 0,
+      skipped: 0,
+      rejected: 0,
+      error: `service client unavailable: ${e instanceof Error ? e.message : String(e)}`,
+    }]
+  }
   // [STABILIZATION] Source learning applies to remote boards too: sources
   // with crawl_priority=0 (measured low Africa-eligibility / high rejection)
   // are skipped entirely.

@@ -3,6 +3,7 @@ import { processAIQueue } from '@/lib/ai/engine'
 import { runDeactivateStale } from '@/lib/jobs/deactivateStale'
 import { isPipelineAuthorized, pipelineAuthConfigured } from '@/lib/server/auth'
 import { createServiceClient } from '@/lib/supabase/service'
+import { pipelinePreflight } from '@/lib/server/pipeline-config'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -29,6 +30,32 @@ export async function POST(req: Request) {
     )
   }
   if (!isPipelineAuthorized(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  // Preflight: an invocation with no provider key cannot produce a single
+  // inference. Previously it returned a normal 200 with `processed: 0` —
+  // indistinguishable from "the queue was already empty".
+  const preflight = pipelinePreflight()
+  if (!preflight.configured.serviceClient) {
+    return NextResponse.json(
+      {
+        error: 'service_client_not_configured',
+        message: 'NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must both be set.',
+        missing: preflight.missing,
+      },
+      { status: 503 },
+    )
+  }
+  if (preflight.configured.providerCount === 0) {
+    return NextResponse.json(
+      {
+        error: 'no_provider_configured',
+        message:
+          'No AI provider credential is set in the Production environment, so no inference is possible. Nothing was dequeued and no attempt was recorded.',
+        missing: preflight.missing,
+      },
+      { status: 503 },
+    )
+  }
 
   const url = new URL(req.url)
   const batch = Math.max(1, Math.min(150, Number(url.searchParams.get('batch')) || 50))

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { PROVIDERS } from '../providers/types'
+import { PROVIDER_ENV_KEYS } from '../provider-env'
 
 /**
  * [2026-08-13] Static provider config guard — the two newly-wired providers
@@ -30,14 +31,9 @@ describe('provider config — wired keys match Vercel env', () => {
     expect(backup.enabled).toBe(true)
   })
 
-  it('every Vercel-configured AI key has a provider entry', () => {
-    const vercelKeys = [
-      'GEMINI_API_KEY', 'GEMINI_API_KEY_BACKUP', 'GROQ_API_KEY', 'CEREBRAS_API_KEY',
-      'OPENROUTER_API_KEY', 'HUGGINGFACE_API_KEY', 'GITHUB_MODELS_TOKEN',
-      'CLOUDFLARE_API_TOKEN', 'MISTRAL_API_KEY', 'MISTRAL_API_KEY_BACKUP',
-      'NVIDIA_API_KEY', 'COHERE_API_KEY',
-    ]
-    const envKeys = new Set(PROVIDERS.map(p => p.envKey))
-    for (const k of vercelKeys) expect(envKeys.has(k), `${k} has no provider`).toBe(true)
+  it('every provider envKey is enumerated in PROVIDER_ENV_KEYS (diagnostics cannot drift)', () => {
+    for (const key of PROVIDERS.map(p => p.envKey)) {
+      expect(PROVIDER_ENV_KEYS, `${key} is missing from PROVIDER_ENV_KEYS`).toContain(key)
+    }
   })
 })

@@ -8,7 +8,7 @@ import { PersonalizedFeed } from '@/components/personalized-feed'
 import { ProofBadge } from '@/components/proof-badge'
 import { ShieldCheck } from 'lucide-react'
 import {
-  countJobs,
+  countVisibleJobs,
   getCategories,
   getFreshnessPulse,
   getVerifiedJobs,
@@ -23,7 +23,7 @@ export default async function HomePage() {
   const [verified, categories, total, pulse, proofStats] = await Promise.all([
     getVerifiedJobs(8),
     getCategories(),
-    countJobs(),
+    countVisibleJobs(),
     getFreshnessPulse(),
     getProofStats(),
   ])
@@ -51,14 +51,14 @@ export default async function HomePage() {
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1 rounded-full border border-green-500/30 bg-green-500/10 px-2.5 py-1 text-xs font-medium text-green-400">
               <ShieldCheck className="h-3.5 w-3.5" aria-hidden />
-              {proofStats.verified} Nexa Intelligence
+              {proofStats.verified} verified with evidence
             </span>
           </div>
           <span className="text-xs text-muted-foreground">
             {proofStats.aiCoveragePct}% coverage · {proofStats.queueDepth} in queue · {proofStats.stale} rule-based
           </span>
           <span className="ml-auto text-xs text-muted-foreground">
-            of {proofStats.totalActive} active roles
+            of {proofStats.visible} publicly listed roles
           </span>
         </div>
       </section>

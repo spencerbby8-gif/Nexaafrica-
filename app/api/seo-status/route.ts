@@ -38,15 +38,17 @@ export async function GET() {
   const last7d = jobs.filter((j) => new Date(j.posted_at).getTime() >= sevenDaysAgo).length
   const last30d = jobs.filter((j) => new Date(j.posted_at).getTime() >= thirtyDaysAgo).length
 
-  // Stale counts — these are excluded from the sitemap and noindexed at the
-  // role level, but tracking them surfaces if the ingest pipeline has stalled.
+  // `jobs` here already passed the public-visibility contract (active,
+  // remote, open to Africa, explicit/likely, not flagged, not expired,
+  // last_seen_at inside the shared 90-day window), so every row returned is
+  // also indexable. The counters below are diagnostics, not filters.
   const expired = jobs.filter(
     (j) => j.expires_at && new Date(j.expires_at).getTime() < Date.now(),
   ).length
   const olderThan90d = jobs.filter(
-    (j) => new Date(j.posted_at).getTime() < ninetyDaysAgo,
+    (j) => new Date(j.last_seen_at ?? j.created_at).getTime() < ninetyDaysAgo,
   ).length
-  const indexableRoles = jobs.length - expired - olderThan90d
+  const indexableRoles = jobs.length
 
   // Open-to-Africa is the strategic SEO moat — call it out separately so
   // the founder watches the moat depth grow week over week.
@@ -56,7 +58,7 @@ export async function GET() {
     {
       generatedAt: now,
       siteUrl: base,
-      sitemap: `${base}/sitemap.xml`,
+      sitemap: `${base}/sitemaps.xml`,
       robots: `${base}/robots.txt`,
       verification: {
         google: Boolean(process.env.GOOGLE_SITE_VERIFICATION),

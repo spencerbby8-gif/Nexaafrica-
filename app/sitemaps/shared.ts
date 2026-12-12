@@ -59,14 +59,14 @@ export function getSupabaseOrNull() {
 export function applyJobIndexabilityFilters<T extends {
   eq: Function; in: Function; neq: Function; is: Function; gte: Function; or: Function
 }>(query: T): T {
-  const cutoff = new Date(Date.now() - SITEMAP_JOB_MAX_AGE_DAYS * 86_400_000).toISOString()
+    const cutoff = new Date(Date.now() - SITEMAP_JOB_MAX_AGE_DAYS * 86_400_000).toISOString()
   return query
     .eq('is_active', true)
     .in('eligibility', ['explicit', 'likely']) // restricted AND unknown never indexed
     .eq('is_open_to_africa', true)
     .neq('is_remote', false) // Phase 2 hybrid/onsite write-back
     .is('duplicate_of', null)
-    .gte('posted_at', cutoff)
+    .gte('last_seen_at', cutoff)
     .or('expires_at.is.null,expires_at.gt.now') as T
 }
 
@@ -104,6 +104,7 @@ interface JobRow {
   id: string
   slug: string
   posted_at: string | null
+  last_seen_at: string | null
   created_at: string | null
   expires_at: string | null
 }
@@ -130,7 +131,7 @@ export async function jobChunkEntries(chunkIndex: number): Promise<MetadataRoute
       const res = await applyJobIndexabilityFilters(
         supabase
           .from('jobs')
-          .select('id, slug, posted_at, created_at, expires_at')
+          .select('id, slug, posted_at, last_seen_at, created_at, expires_at')
           .order('posted_at', { ascending: false })
           .order('slug', { ascending: true })
           .range(start, pageEnd),

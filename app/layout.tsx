@@ -20,8 +20,11 @@ const geistMono = Geist_Mono({
 const defaultOg = ogImage({
   kind: 'default',
   title: 'Remote work for African talent',
-  subtitle: 'Verified roles. Transparent pay. Direct apply.',
-  meta: '1,500+ live remote roles \u00b7 Updated daily',
+  // No hard-coded inventory counts or freshness claims: both change daily and
+  // a stale number in an OG image is a false claim of exactly the kind the
+  // audit flagged. Descriptive copy only.
+  subtitle: 'Africa-eligible roles. Transparent pay. Direct apply.',
+  meta: 'Screened for Africa eligibility',
   badge: 'Open to Africa',
 })
 

@@ -13,30 +13,30 @@ const daysAgo = (d: number) => new Date(NOW - d * 86_400_000).toISOString()
 
 describe('sitemap freshness gate', () => {
   it('includes fresh jobs', () => {
-    expect(isFreshJobForSitemap({ slug: 'a', posted_at: daysAgo(1), created_at: daysAgo(1), expires_at: null }, NOW)).toBe(true)
-    expect(isFreshJobForSitemap({ slug: 'a', posted_at: daysAgo(SITEMAP_JOB_MAX_AGE_DAYS - 1), created_at: null, expires_at: null }, NOW)).toBe(true)
+    expect(isFreshJobForSitemap({ slug: 'a', last_seen_at: daysAgo(1), created_at: daysAgo(1), expires_at: null }, NOW)).toBe(true)
+    expect(isFreshJobForSitemap({ slug: 'a', last_seen_at: daysAgo(SITEMAP_JOB_MAX_AGE_DAYS - 1), created_at: null, expires_at: null }, NOW)).toBe(true)
   })
 
   it('drops jobs older than the window', () => {
-    expect(isFreshJobForSitemap({ slug: 'a', posted_at: daysAgo(SITEMAP_JOB_MAX_AGE_DAYS + 1), created_at: null, expires_at: null }, NOW)).toBe(false)
+    expect(isFreshJobForSitemap({ slug: 'a', last_seen_at: daysAgo(SITEMAP_JOB_MAX_AGE_DAYS + 1), created_at: null, expires_at: null }, NOW)).toBe(false)
   })
 
   it('drops expired jobs even when fresh', () => {
-    expect(isFreshJobForSitemap({ slug: 'a', posted_at: daysAgo(1), created_at: null, expires_at: daysAgo(0.5) }, NOW)).toBe(false)
+    expect(isFreshJobForSitemap({ slug: 'a', last_seen_at: daysAgo(1), created_at: null, expires_at: daysAgo(0.5) }, NOW)).toBe(false)
   })
 
   it('keeps jobs with future expiry', () => {
-    expect(isFreshJobForSitemap({ slug: 'a', posted_at: daysAgo(1), created_at: null, expires_at: new Date(NOW + 86_400_000).toISOString() }, NOW)).toBe(true)
+    expect(isFreshJobForSitemap({ slug: 'a', last_seen_at: daysAgo(1), created_at: null, expires_at: new Date(NOW + 86_400_000).toISOString() }, NOW)).toBe(true)
   })
 
   it('drops rows without a slug (never emit empty URLs)', () => {
-    expect(isFreshJobForSitemap({ slug: '', posted_at: daysAgo(1), created_at: null, expires_at: null }, NOW)).toBe(false)
-    expect(isFreshJobForSitemap({ slug: null, posted_at: daysAgo(1), created_at: null, expires_at: null }, NOW)).toBe(false)
+    expect(isFreshJobForSitemap({ slug: '', last_seen_at: daysAgo(1), created_at: null, expires_at: null }, NOW)).toBe(false)
+    expect(isFreshJobForSitemap({ slug: null, last_seen_at: daysAgo(1), created_at: null, expires_at: null }, NOW)).toBe(false)
   })
 
-  it('falls back to created_at when posted_at is missing', () => {
-    expect(isFreshJobForSitemap({ slug: 'a', posted_at: null, created_at: daysAgo(2), expires_at: null }, NOW)).toBe(true)
-    expect(isFreshJobForSitemap({ slug: 'a', posted_at: null, created_at: daysAgo(200), expires_at: null }, NOW)).toBe(false)
+  it('falls back to created_at when last_seen_at is missing', () => {
+    expect(isFreshJobForSitemap({ slug: 'a', last_seen_at: null, created_at: daysAgo(2), expires_at: null }, NOW)).toBe(true)
+    expect(isFreshJobForSitemap({ slug: 'a', last_seen_at: null, created_at: daysAgo(200), expires_at: null }, NOW)).toBe(false)
   })
 })
 

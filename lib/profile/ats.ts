@@ -83,6 +83,7 @@ const ROLE_KEYWORDS: { [key: string]: string[] } = {
 // ATS-unfriendly patterns
 const UNFRIENDLY_PATTERNS = [
   { pattern: /\|{2,}/, message: 'Multiple consecutive pipes (||)' },
+  // eslint-disable-next-line no-control-regex -- the ASCII range check is the point of this pattern
   { pattern: /[^\x00-\x7F]/, message: 'Non-ASCII characters (except in names)' },
   { pattern: /\[.*\]\(.*\)/, message: 'Markdown links [text](url)' },
   { pattern: /<[^>]+>/, message: 'HTML tags' },

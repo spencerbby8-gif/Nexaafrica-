@@ -150,7 +150,7 @@ export function CompanyIntelPanel({ companyIntel, sourceIntel, company }: Props)
       )}
 
       <p className="mt-3 text-[11px] text-muted-foreground/70">
-        Measured from {company}'s listing history on Nexa. Not a guarantee — always confirm with the employer.
+        Measured from {company}&apos;s listing history on Nexa. Not a guarantee — always confirm with the employer.
       </p>
     </section>
   )

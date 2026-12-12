@@ -14,7 +14,8 @@ export function sourceLearningSignal(job: Job, ctx?: TrustContext): TrustSignal 
   if (total === 0) return null
 
   const trust = Number(si.trust_score) || 0
-  const reliability = Number(si.reliability_score) ?? 0
+  const rawReliability = Number(si.reliability_score)
+  const reliability = Number.isFinite(rawReliability) ? rawReliability : 0
   const verificationRate = Number(si.verification_rate) || 0
   const dupShare = total > 0 ? (Number(si.duplicate_count) || 0) / total : 0
 

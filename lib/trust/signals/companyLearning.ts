@@ -26,7 +26,8 @@ export function companyLearningSignal(job: Job, ctx?: TrustContext): TrustSignal
   // found them mostly not open. Otherwise a neutral note is emitted.
   const decidedJobs = Number(ci.africa_decided_jobs) || 0
   const openOfDecided = Number(ci.africa_open_of_decided)
-  const unknownShare = Number(ci.africa_unknown_share) ?? 1
+  const rawUnknownShare = Number(ci.africa_unknown_share)
+  const unknownShare = Number.isFinite(rawUnknownShare) ? rawUnknownShare : 1
 
   // Hard caution: most of this company's jobs get rejected by the pipeline.
   if (rejectionRate >= 0.5) {

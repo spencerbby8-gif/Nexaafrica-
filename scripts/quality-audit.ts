@@ -66,9 +66,10 @@ async function fetchText(url: string, timeoutMs = FETCH_TIMEOUT): Promise<{ text
 
 // ─── Field checkers ────────────────────────────────────────────────
 const RX = {
-  salaryStated: /(\$|usd|eur|gbp|cad|aud)\s?\d[\d,\.]*\s*(k\b)?|salary range|compensation range|base salary|annual salary/i,
+  salaryStated: /(\$|usd|eur|gbp|cad|aud)\s?\d[\d,]*\s*(k\b)?|salary range|compensation range|base salary|annual salary/i,
   africa: /\b(africa|african|nigeria|kenya|ghana|egypt|south africa|morocco|rwanda|uganda|ethiopia|tanzania|tunisia|senegal|algeria|zimbabwe|namibia)\b/i,
   restrict: /\b(us|u\.s\.|usa|united states|uk|u\.k\.|united kingdom|eu|canada|australia)\s+(only|residents? only|citizens? only)\b|\b(?:only|based) in the (us|usa|uk|eu|united states|united kingdom)\b|must (?:be )?(?:reside|residing|be located|be based)|work authori[sz]ation (?:in|for) the (us|uk|eu)|authorized to work in the (us|uk)/i,
+  // eslint-disable-next-line no-useless-escape -- `[^.\n]` is a negated class, the dot is literal there
   worldwide: /work from anywhere|\banywhere in the world\b|\bworldwide\b|global(?:ly)? remote|remote[^\.\n]{0,30}(global|worldwide)|\bemea\b|distributed (?:team|workforce|company)|hire (?:in )?\d+\+? countries|anywhere[^\.\n]{0,20}(emea|africa)/i,
   visaSponsor: /visa sponsor|sponsor(ship)? (?:is )?(?:available|offered|provided)|we (?:can )?sponsor|immigration (?:support|sponsorship)|sponsorship (?:is )?available|relocation (?:support|assistance|package)/i,
   remote: /\bremote\b|work from (home|anywhere)|wfh|fully distributed|distributed (?:team|workforce)/i,
@@ -98,6 +99,7 @@ interface Row {
   employment_type: string; is_flagged: boolean | null; flagged_reason: string | null
 }
 
+// eslint-disable-next-line no-useless-escape -- punctuation class kept verbatim for quote comparison
 function stripPunct(s: string): string { return norm(s).replace(/[\.,;:!?"'()$%&\-\u2013\u2014]/g, ' ').replace(/\s+/g, ' ').trim() }
 /** Hostile quote verdict: >=0.85 unique-word containment = real quote
  *  (models adjust dashes/case/punct); below = absent from source = FAB. */
@@ -245,7 +247,8 @@ async function main() {
     const agg = perModel.get(key) ?? emptyAgg(); perModel.set(key, agg)
     for (const [agg2] of [[agg], [overall]] as const) {
       agg2.rows++
-      let jobClaim = 0, jobTP = 0, jobFP = 0, jobFN = 0
+      const jobClaim = 0
+      let jobTP = 0, jobFP = 0, jobFN = 0
       for (const f of fields) {
         const r = v[f]
         if (r === 'TP') { agg2.TP++; jobTP++; agg2.fieldTP[f] = (agg2.fieldTP[f] as number) + 1 }

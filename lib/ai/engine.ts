@@ -249,7 +249,7 @@ async function evaluateAndPersistQuality(
   jobId: string,
   intelligence: JobAIIntelligence,
 ): Promise<void> {
-  try {
+  {
     const { evaluateIntelligence } = await import("./quality")
     const metrics = evaluateIntelligence({
       africa_eligibility: intelligence.africa.value, africa_evidence: intelligence.africa.evidence[0]?.text,
@@ -276,8 +276,6 @@ async function evaluateAndPersistQuality(
     if (error) {
       throw new Error("Quality evaluation could not be persisted")
     }
-  } catch (e) {
-    throw e
   }
 }
 
@@ -465,7 +463,7 @@ export async function processAIQueue(batchSize = 100, options: {jobIds?:string[]
       // ── Intelligent admission filter (deterministic, pre-AI) ──────────
       // Lightweight screening before any expensive model call. Rejects
       // jobs that clearly don't belong in the pipeline.
-      try {
+      {
         const { admit } = await import("./admission")
         const decision = admit(job as any)
         if (!decision.admitted) {
@@ -493,7 +491,7 @@ export async function processAIQueue(batchSize = 100, options: {jobIds?:string[]
           consecutiveItemFailures = 0
           return
         }
-      } catch (e) { throw e }
+      }
 
       await traceEvent(supabase, item.job_id, "accepted", { attempt: item.attempts + 1 })
 

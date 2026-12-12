@@ -127,7 +127,7 @@ export function JobFeed({
       {/* End of list message (only in infinite scroll mode) */}
       {isInfiniteScrollMode && !hasMore && jobs.length > 0 && (
         <div className="mt-8 text-center text-sm text-muted-foreground">
-          You've reached the end of the job listings.
+          You&apos;ve reached the end of the job listings.
         </div>
       )}
     </div>

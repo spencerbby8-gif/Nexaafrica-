@@ -1,8 +1,8 @@
 import 'server-only'
 import {z} from 'zod'
 import {createServiceClient} from '@/lib/supabase/service'
-import {validateResearchReport,type CitableSource} from './contract'
-export const publicationInput=z.object({investigation_id:z.string().uuid(),report:z.unknown(),notes:z.array(z.string().min(10).max(800)).min(2).max(12)})
+import {validateResearchReport,type CitableSource,uuidField} from './contract'
+export const publicationInput=z.object({investigation_id:uuidField,report:z.unknown(),notes:z.array(z.string().min(10).max(800)).min(2).max(12)})
 /** A separate, explicitly attributed edited edition. Original attempts remain immutable.
  * This validates quotations/schema, NOT semantic truth: the authorized editor must
  * compare every assertion with retained evidence before calling this boundary. */

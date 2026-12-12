@@ -91,6 +91,13 @@ describe('public eligibility contract — one rule for four surfaces', () => {
     }
   })
 
+  it('never advertises a generic-location listing the detail route hides', () => {
+    // 26 of the 115 sitemap URLs returned 404 for exactly this reason: location
+    // 'Worldwide' classifies as `unknown`, so the deterministic gate rejects the
+    // listing while the sitemap (DB filters + AI veto only) kept advertising it.
+    expect(isPublicJob({ ...base, location: 'Worldwide' })).toBe(false)
+  })
+
   it('exposes the same disqualification rule the SQL filters use', () => {
     expect(AI_DISQUALIFICATION_PREDICATE).toContain('africa_eligibility.eq.restricted')
     expect(AI_DISQUALIFICATION_PREDICATE).not.toContain('africa_eligibility.in')
@@ -109,6 +116,9 @@ describe('public eligibility contract — one rule for four surfaces', () => {
     // The detail route must load through the shared public predicate.
     expect(detail).toContain('getJobBySlugWithAI')
     expect(queries).toContain('isPublicJob(result)')
+    // The sitemap chunk builder must apply the same predicate before emitting
+    // <loc> entries, not just the database filters.
+    expect(sitemap).toContain('isPublicJob(')
     // The chunk size still has to leave headroom under the 50k protocol limit.
     expect(JOBS_PER_SITEMAP_CHUNK).toBeLessThanOrEqual(50_000)
   })

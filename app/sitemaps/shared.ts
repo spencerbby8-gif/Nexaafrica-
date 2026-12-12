@@ -4,7 +4,7 @@ import { companyToSlug } from '@/lib/companies'
 import { COUNTRIES } from '@/lib/countries'
 import { GUIDES } from '@/lib/guides'
 import { INTENTS } from '@/lib/intents'
-import { AI_DISQUALIFICATION_PREDICATE } from '@/lib/jobs/public-policy'
+import { AI_DISQUALIFICATION_PREDICATE, isPublicJob } from '@/lib/jobs/public-policy'
 import { JOBS_PER_SITEMAP_CHUNK, SITEMAP_JOB_MAX_AGE_DAYS, dropBlacklistedRows, isFreshJobForSitemap } from '@/lib/sitemapPolicy'
 import { siteUrl } from '@/lib/site'
 
@@ -116,9 +116,37 @@ export async function fetchAiDisqualifiedIds(): Promise<Set<string>> {
   }
 }
 
+/**
+ * Ids whose processing queue recorded an adverse outcome. The detail route hides
+ * these (isPublicJob checks `_queueStatus`/`_queueError`), so the sitemap must
+ * too — otherwise a rejected listing stays advertised.
+ */
+async function fetchRejectedQueueIds(ids: string[]): Promise<Set<string>> {
+  const supabase = getSupabaseOrNull()
+  if (!supabase || ids.length === 0) return new Set()
+  try {
+    const { data } = await supabase
+      .from('ai_processing_queue')
+      .select('job_id, status, error')
+      .in('job_id', ids)
+      .limit(5000)
+    return new Set(
+      ((data || []) as any[])
+        .filter((r) => r.status === 'rejected' || /^Rejected:/i.test(r.error || ''))
+        .map((r) => r.job_id)
+        .filter(Boolean),
+    )
+  } catch {
+    return new Set()
+  }
+}
+
 interface JobRow {
   id: string
   slug: string
+  title: string
+  location: string | null
+  description_md: string | null
   posted_at: string | null
   last_seen_at: string | null
   created_at: string | null
@@ -147,7 +175,7 @@ export async function jobChunkEntries(chunkIndex: number): Promise<MetadataRoute
       const res = await applyJobIndexabilityFilters(
         supabase
           .from('jobs')
-          .select('id, slug, posted_at, last_seen_at, created_at, expires_at')
+          .select('id, slug, title, location, description_md, posted_at, last_seen_at, created_at, expires_at')
           .order('posted_at', { ascending: false })
           .order('slug', { ascending: true })
           .range(start, pageEnd),
@@ -161,7 +189,22 @@ export async function jobChunkEntries(chunkIndex: number): Promise<MetadataRoute
   } catch {
     // Degraded: emit whatever was collected — never 500 a sitemap.
   }
-  return dropBlacklistedRows(rows, aiDisqualified)
+  // The sitemap may only advertise URLs that actually render. Applying the same
+  // public predicate the feed and detail route use — deterministic source
+  // classification, AI vetoes, queue rejections — is what keeps the 115-vs-89
+  // drift (and the 26 sitemap URLs that 404'd) from recurring.
+  const rejected = await fetchRejectedQueueIds(rows.map((r) => r.id))
+  const renderable = rows.filter((r) =>
+    !aiDisqualified.has(r.id) &&
+    !rejected.has(r.id) &&
+    isPublicJob({
+      ...r,
+      aiIntelligence: aiDisqualified.has(r.id) ? { africa_eligibility: 'restricted' } : null,
+      _queueStatus: rejected.has(r.id) ? 'rejected' : null,
+      _queueError: rejected.has(r.id) ? 'Rejected: admission policy' : null,
+    } as any),
+  )
+  return renderable
     .filter((r) => isFreshJobForSitemap(r, now.getTime()))
     .map((r) => ({
       url: `${base}/role/${r.slug}`,

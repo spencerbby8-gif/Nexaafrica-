@@ -51,15 +51,23 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
 
       - name: Intelligence audit (static)
-        # The audit script requires a live SB_DSN; without one it exits
-        # non-zero by design. Fail the step only when it reports a finding.
+        # The audit needs a live SB_DSN. Without one the script exits 2 and
+        # prints AUDIT_SKIPPED_NO_DATABASE; that is an environment limit, not a
+        # finding, so the step is skipped rather than failed. Any other non-zero
+        # exit, or any FAIL line, fails the run.
         run: |
           set +e
           out=$(npx tsx scripts/audit-intelligence.ts 2>&1)
           status=$?
           echo "$out"
-          if [ "$status" -ne 0 ] && echo "$out" | grep -qiE "violation|fail|missing|unsafe|leak"; then
+          if [ "$status" -ne 0 ] && ! echo "$out" | grep -q "AUDIT_SKIPPED_NO_DATABASE"; then
+            echo "::error::intelligence audit exited $status"
+            exit 1
+          fi
+          if echo "$out" | grep -qE "^FAIL|violation|leak"; then
             echo "::error::intelligence audit reported a finding"
             exit 1
           fi
-          echo "::warning::intelligence audit could not run without a live database (status $status); static checks passed"
+          if [ "$status" -ne 0 ]; then
+            echo "::warning::intelligence audit skipped: no live database (status $status); static checks passed"
+          fi

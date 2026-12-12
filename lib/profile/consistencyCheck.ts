@@ -184,7 +184,7 @@ export function consistencyCheck(
   // --- Experience ---
   const experience = (enhanced.experience || []).map((e, i) => {
     const gemExp = geminiOutput.experience[i]
-    let title = e.title
+    const title = e.title
     let company = e.company
     let start_date = e.start_date
     let end_date = e.end_date

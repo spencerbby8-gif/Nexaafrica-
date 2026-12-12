@@ -140,8 +140,8 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
 
     // Batch fetch existing jobs for this source to avoid N+1 + cross-source duplicate detection by apply_url
     const sourceIds = jobs.map(j => j.source_id).filter(Boolean) as string[]
-    let existingMap = new Map<string, { id: string; first_seen_at: string | null; refresh_count: number | null; content_hash: string | null; has_jai: boolean }>()
-    let duplicateUrlMap = new Map<string, string>() // apply_url -> existing id from different source
+    const existingMap = new Map<string, { id: string; first_seen_at: string | null; refresh_count: number | null; content_hash: string | null; has_jai: boolean }>()
+    const duplicateUrlMap = new Map<string, string>() // apply_url -> existing id from different source
 
     if (sourceIds.length > 0) {
       try {
@@ -201,8 +201,8 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
 
     // [V2] Learning-layer context for the trust engine: company + source
     // intelligence rows (both tables are small — one fetch each per run).
-    let ciMap = new Map<string, any>()
-    let siMap = new Map<string, any>()
+    const ciMap = new Map<string, any>()
+    const siMap = new Map<string, any>()
     try {
       const { data: ci } = await supabase.from('company_intelligence').select('*')
       for (const r of (ci || []) as any[]) ciMap.set(String(r.company).toLowerCase(), r)
@@ -216,7 +216,7 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
     // [V1-HONESTY] Gate reads flag_africa_rate (the preserved deterministic
     // share) — the AI-truth africa_rate must never gate ingestion on sparse
     // evidence. Behavior unchanged by the honesty switch.
-    let companyGate = new Map<string, { rejection_rate: number; africa_rate: number; total_jobs: number }>()
+    const companyGate = new Map<string, { rejection_rate: number; africa_rate: number; total_jobs: number }>()
     try {
       const { data: ci } = await supabase
         .from('company_intelligence')
@@ -423,7 +423,7 @@ export async function runAllSources(
 ): Promise<SourceResult[]> {
   const supabase = createServiceClient()
   // Fetch recent runs to calculate health and auto-disable failing connectors
-  let disabledSources = new Set<string>()
+  const disabledSources = new Set<string>()
   try {
     const { data: recentRuns } = await supabase
       .from('ingest_runs')
@@ -454,7 +454,7 @@ export async function runAllSources(
 
   // [STABILIZATION] Source learning: sources with crawl_priority=0 (measured
   // low Africa-eligibility or high rejection share) are skipped entirely.
-  let zeroPrioritySources = new Set<string>()
+  const zeroPrioritySources = new Set<string>()
   try {
     const { data: srcIntel } = await supabase
       .from('source_intelligence')
@@ -540,7 +540,7 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
 
     // Batch existing lookup for dedup across all connectors (by source_id AND by apply_url hash for cross-source dedup)
     const sourceIds = jobs.map(j => j.source_id).filter(Boolean) as string[]
-    let existingMap = new Map<string, { id: string; first_seen_at: string | null; refresh_count: number | null; content_hash: string | null; has_jai: boolean }>()
+    const existingMap = new Map<string, { id: string; first_seen_at: string | null; refresh_count: number | null; content_hash: string | null; has_jai: boolean }>()
     if (sourceIds.length > 0) {
       try {
         const chunkSize = 100
@@ -560,7 +560,7 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
 
     // Cross-source duplicate detection by apply_url
     const applyUrls = jobs.map(j => j.apply_url).filter(Boolean)
-    let duplicateApplyUrlMap = new Map<string, string>() // apply_url -> existing job id
+    const duplicateApplyUrlMap = new Map<string, string>() // apply_url -> existing job id
     if (applyUrls.length > 0) {
       try {
         // Check if any existing job has same apply_url (different source)
@@ -581,7 +581,7 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
     // [V1-HONESTY] Gate reads flag_africa_rate (the preserved deterministic
     // share) — the AI-truth africa_rate must never gate ingestion on sparse
     // evidence. Behavior unchanged by the honesty switch.
-    let companyGate = new Map<string, { rejection_rate: number; africa_rate: number; total_jobs: number }>()
+    const companyGate = new Map<string, { rejection_rate: number; africa_rate: number; total_jobs: number }>()
     try {
       const { data: ci } = await supabase
         .from('company_intelligence')
@@ -596,8 +596,8 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
       }
     } catch {}
     // [V2] Learning-layer context for the trust engine.
-    let ciMap = new Map<string, any>()
-    let siMap = new Map<string, any>()
+    const ciMap = new Map<string, any>()
+    const siMap = new Map<string, any>()
     try {
       const { data: ci } = await supabase.from('company_intelligence').select('*')
       for (const r of (ci || []) as any[]) ciMap.set(String(r.company).toLowerCase(), r)
@@ -817,7 +817,7 @@ export async function runRemoteBoards(concurrency = 2): Promise<SourceResult[]> 
   // [STABILIZATION] Source learning applies to remote boards too: sources
   // with crawl_priority=0 (measured low Africa-eligibility / high rejection)
   // are skipped entirely.
-  let zeroPriority = new Set<string>()
+  const zeroPriority = new Set<string>()
   try {
     const { data: srcIntel } = await supabase
       .from('source_intelligence')

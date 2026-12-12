@@ -62,7 +62,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   let jobPageParsed = ''
   let companyPageHtml = ''
   let companyPageParsed = ''
-  let salaryPageHtml = ''
+  const salaryPageHtml = ''
 
   try {
     console.log(`[TRACE] Fetching job page ${job.apply_url}`)

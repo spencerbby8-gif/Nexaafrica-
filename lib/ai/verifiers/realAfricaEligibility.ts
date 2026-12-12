@@ -17,7 +17,7 @@ export async function verifyAfricaEligibilityReal(job: Job): Promise<AfricaVerif
   const now = new Date().toISOString()
   const modelVersion = "rule-based-v1 + web-research"
   let jobPageText = ""
-  let sourceUrls: string[] = [job.apply_url]
+  const sourceUrls: string[] = [job.apply_url]
   try {
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 8000)

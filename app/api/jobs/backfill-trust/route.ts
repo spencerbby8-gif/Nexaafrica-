@@ -57,7 +57,7 @@ export async function POST(req: Request) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
   let updated = 0
-  let skipped = 0
+  const skipped = 0
   const errors: string[] = []
 
   for (const row of rows ?? []) {

@@ -5,8 +5,8 @@ import { aiGateway } from "../gateway"
 export async function verifyCompanyLegitimacyAI(job: Job) {
   const now = new Date().toISOString()
   let jobPageText = ""
-  let companyPageText = ""
-  let sourceUrls: string[] = [job.apply_url]
+  const companyPageText = ""
+  const sourceUrls: string[] = [job.apply_url]
 
   try {
     const controller = new AbortController()

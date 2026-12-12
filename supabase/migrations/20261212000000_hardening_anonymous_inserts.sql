@@ -1,30 +1,36 @@
--- Recovery sprint 2026-12-12 — defence in depth for anonymous INSERTs.
+-- Recovery sprint 2026-12-12 — defence in depth for INSERTs into profiles
+-- and saved_jobs.
 --
--- Current live state (measured 2026-12-12 against pg_policies):
+-- Current live state (measured 2026-12-12 against pg_policies and
+-- has_table_privilege):
 --
---   profiles   INSERT  with_check (auth.uid() = id)      permissive
---   saved_jobs INSERT  with_check (auth.uid() = user_id) permissive
+--   profiles   INSERT  with_check (auth.uid() = id)      roles = {public}
+--   saved_jobs INSERT  with_check (auth.uid() = user_id) roles = {public}
 --
--- Both are permissive policies that compare two values: the caller's JWT
--- subject against a column supplied in the same statement. That is enough to
--- stop a *different* user's row, but it cannot stop an anonymous caller whose
--- JWT has no subject, and it cannot stop a client that supplies a mismatched
--- uuid while relying on a race between the policy check and the row write.
--- The audit's "unqualified INSERT" finding is about this gap, not about a
--- missing policy: the policies exist, they just do not express the invariant
--- "this column must equal the subject" in a way that survives a widened or
--- rewritten policy.
+-- Subject-less requests are ALREADY rejected, by two independent layers:
+--   * the anon role has no INSERT privilege on either table at all
+--     (has_table_privilege('anon', ...) = false), so an anonymous request is
+--     refused before any policy is evaluated;
+--   * an authenticated request without a JWT subject holds the privilege but
+--     fails the RLS WITH CHECK, because auth.uid() is NULL and NULL = id is
+--     not true (verified: 42501 in a rolled-back transaction).
+-- The audit's F-08 ("anonymous callers write rows attributed to any existing
+-- auth.users id") therefore does not hold against live state. The genuine
+-- residual issue is column qualification — there is no allowlist on which
+-- columns an authenticated user may set on their own row — not anonymous
+-- access.
 --
--- This migration adds three guarantees a policy cannot express:
+-- This migration adds defence in depth that does not depend on the current
+-- privilege/policy configuration:
 --
---   1. A BEFORE INSERT trigger forces profiles.id / saved_jobs.user_id to equal
---      the JWT subject, and refuses the insert outright when there is no
---      subject at all. Anonymous INSERTs are rejected by the trigger itself,
---      not merely by the absence of an anon policy — so adding a permissive
---      anon policy later would not silently open writes.
---   2. Service-role operations keep working: the trigger exempts requests whose
---      Postgres role is service_role (Supabase connects with the role derived
---      from the JWT, so a service-role key arrives as current_user =
+--   1. BEFORE INSERT triggers enforce profiles.id / saved_jobs.user_id = the
+--      JWT subject at the row level, and refuse subject-less inserts. The
+--      invariant therefore survives future changes that would otherwise
+--      reopen writes: granting the anon role INSERT privilege, adding a
+--      permissive policy, or disabling RLS on the table.
+--   2. Service-role operations keep working: the triggers exempt requests
+--      whose Postgres role is service_role (Supabase derives the role from
+--      the JWT, so a service-role key arrives as current_user =
 --      'service_role'). No NULL subject is ever treated as authorisation.
 --   3. saved_jobs.created_at is stamped by the database, so "newest saved
 --      first" ordering cannot be manipulated by backdating.

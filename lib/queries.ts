@@ -8,7 +8,7 @@ import { VERIFIED_MIN_QUALITY } from '@/lib/ai/verified'
 
 import { JOB_COLUMNS } from '@/lib/jobs/columns'
 import { getPublicJobsPage } from '@/lib/jobs/public-feed'
-import { isPublicJob } from '@/lib/jobs/public-policy'
+import { AI_DISQUALIFICATION_PREDICATE, isPublicJob } from '@/lib/jobs/public-policy'
 import { visibilityCutoffIso } from '@/lib/jobs/freshness'
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000
@@ -238,7 +238,9 @@ export const getProofStats = cache(async function getProofStats(): Promise<{
  * Count of jobs that pass the public-visibility contract — the number the
  * homepage hero quotes. Previously the hero used `countJobs()` (all active
  * rows, including restricted and stale ones), which made the site advertise a
- * catalogue its own feed did not serve.
+ * catalogue its own feed did not serve. The count subtracts the same AI
+ * disqualifications the detail route applies, so the hero, the feed and the
+ * sitemap describe one catalogue.
  */
 export const countVisibleJobs = cache(async function countVisibleJobs(): Promise<number> {
   const supabase = await createClient()
@@ -256,10 +258,13 @@ export const countVisibleJobs = cache(async function countVisibleJobs(): Promise
     .limit(5000)
   if (error || !rows) return 0
   const visibleIds = new Set(rows.map((r) => r.id))
+  // Same disqualification rule the detail route applies (restricted verdict, or
+  // a high-confidence hybrid/onsite verdict). `unknown` is neutral: it falls back
+  // to the deterministic classification rather than hiding the listing.
   const { data: blocked } = await supabase
     .from('job_ai_intelligence')
     .select('job_id')
-    .not('africa_eligibility', 'in', '(explicit,likely)')
+    .or(AI_DISQUALIFICATION_PREDICATE)
     .limit(5000)
   for (const row of blocked ?? []) visibleIds.delete(row.job_id)
   return visibleIds.size
@@ -269,7 +274,9 @@ export const countVisibleJobs = cache(async function countVisibleJobs(): Promise
  * Count of jobs that pass the public-visibility contract — the number the
  * homepage hero quotes. Previously the hero used `countJobs()` (all active
  * rows, including restricted and stale ones), which made the site advertise a
- * catalogue its own feed did not serve.
+ * catalogue its own feed did not serve. The count subtracts the same AI
+ * disqualifications the detail route applies, so the hero, the feed and the
+ * sitemap describe one catalogue.
  */
 
 

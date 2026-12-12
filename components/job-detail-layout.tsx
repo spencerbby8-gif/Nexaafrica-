@@ -20,6 +20,7 @@ import { VerificationTimeline } from '@/components/verification-timeline'
 import { CompanyIntel } from '@/components/company-intel'
 import type { JobAIIntelligenceRow } from '@/lib/ai/queries'
 import type { JobWithAI } from '@/lib/ai/queries'
+import { resolveAfricaEligibility } from '@/lib/jobs/africa-eligibility'
 
 /**
  * Lightweight markdown renderer tuned for job descriptions.
@@ -274,7 +275,7 @@ export function JobDetailLayout({ companyJobCount,
           {job.salary_range && <TrustBadge variant="usd" label={job.salary_range} />}
           {(() => {
             const aiElig = (aiIntelligence as any)?.africa_eligibility
-            const effective = aiElig || job.eligibility
+            const effective = resolveAfricaEligibility(aiElig, job.eligibility)
             // [REGION-LOCK] Jobs the system marks as not-open-to-Africa never
             // display an open-to-Africa badge, even if AI found Africa language.
             if (job.is_open_to_africa === false) return null
@@ -517,7 +518,7 @@ export function JobDetailLayout({ companyJobCount,
                 job.is_remote ? 'Remote' : null,
                 (() => {
                   const aiElig = (aiIntelligence as any)?.africa_eligibility
-                  const effective = aiElig || job.eligibility
+                  const effective = resolveAfricaEligibility(aiElig, job.eligibility)
                   // [REGION-LOCK] Share text must never claim open-to-Africa
                   // for listings the system marks as not open to Africa.
                   if (job.is_open_to_africa === false) return job.country

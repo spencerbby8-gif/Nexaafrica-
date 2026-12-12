@@ -4,6 +4,7 @@ import { companyToSlug } from '@/lib/companies'
 import { COUNTRIES } from '@/lib/countries'
 import { GUIDES } from '@/lib/guides'
 import { INTENTS } from '@/lib/intents'
+import { AI_DISQUALIFICATION_PREDICATE } from '@/lib/jobs/public-policy'
 import { JOBS_PER_SITEMAP_CHUNK, SITEMAP_JOB_MAX_AGE_DAYS, dropBlacklistedRows, isFreshJobForSitemap } from '@/lib/sitemapPolicy'
 import { siteUrl } from '@/lib/site'
 
@@ -85,7 +86,7 @@ export async function countIndexableJobs(): Promise<number> {
     )
     if (error || !data) return 0
     const ids = new Set(data.map((r: any) => r.id).filter(Boolean))
-    const blocked = await fetchAiNonPromotableIds()
+    const blocked = await fetchAiDisqualifiedIds()
     for (const id of blocked) ids.delete(id)
     return ids.size
   } catch {
@@ -94,20 +95,20 @@ export async function countIndexableJobs(): Promise<number> {
 }
 
 /**
- * Ids the AI layer will not promote — `restricted` AND `unknown`. The detail
- * route (isPublicJob) hides both, so advertising either in the sitemap would
- * produce a URL that 404s. Unknown is excluded deliberately: an unverified
- * listing is not one Nexa can vouch for, and the sitemap must only carry URLs
- * that render.
+ * Ids the AI layer actively disqualifies: an explicit `restricted` verdict, or
+ * a high-confidence hybrid/onsite verdict. `unknown` is deliberately NOT here —
+ * an abstention is not a rejection, and treating it as one hid 106 of the 120
+ * database-eligible listings. Mirrors `isAiDisqualified()` in
+ * lib/jobs/public-policy.ts; the predicate is shared so the two cannot drift.
  */
-export async function fetchAiNonPromotableIds(): Promise<Set<string>> {
+export async function fetchAiDisqualifiedIds(): Promise<Set<string>> {
   const supabase = getSupabaseOrNull()
   if (!supabase) return new Set()
   try {
     const { data } = await supabase
       .from('job_ai_intelligence')
       .select('job_id')
-      .not('africa_eligibility', 'in', '(explicit,likely)')
+      .or(AI_DISQUALIFICATION_PREDICATE)
       .limit(5000)
     return new Set((data || []).map((r: any) => r.job_id).filter(Boolean))
   } catch {
@@ -131,7 +132,7 @@ export async function jobChunkEntries(chunkIndex: number): Promise<MetadataRoute
   const supabase = getSupabaseOrNull()
   if (!supabase) return []
 
-  const aiRestricted = await fetchAiNonPromotableIds()
+  const aiDisqualified = await fetchAiDisqualifiedIds()
 
   // PostgREST caps a single SELECT at 1,000 rows — sub-paginate so a chunk
   // delivers its full JOBS_PER_SITEMAP_CHUNK window with identical ordering.
@@ -160,7 +161,7 @@ export async function jobChunkEntries(chunkIndex: number): Promise<MetadataRoute
   } catch {
     // Degraded: emit whatever was collected — never 500 a sitemap.
   }
-  return dropBlacklistedRows(rows, aiRestricted)
+  return dropBlacklistedRows(rows, aiDisqualified)
     .filter((r) => isFreshJobForSitemap(r, now.getTime()))
     .map((r) => ({
       url: `${base}/role/${r.slug}`,

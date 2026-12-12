@@ -10,7 +10,10 @@ describe('public visibility contract',()=>{
  it('requires live eligible source evidence and honors adverse pipeline outcomes',()=>{
    const j=fixture();expect(isPublicJob(j,true)).toBe(true)
    for(const override of [{is_active:false},{is_remote:false},{is_flagged:true},{last_seen_at:'2020-01-01'},{expires_at:'2020-01-01'},{_queueError:'Rejected: work authorization'},{_queueStatus:'rejected'},{description_md:'Our customers live across Africa.'}]) expect(isPublicJob({...j,...override})).toBe(false)
-   expect(isPublicJob({...j,aiIntelligence:{...j.aiIntelligence,africa_eligibility:'unknown'}})).toBe(false)
+   // An abstention is not a rejection: `unknown` falls back to the deterministic
+   // `likely` classification instead of hiding the listing.
+   expect(isPublicJob({...j,aiIntelligence:{...j.aiIntelligence,africa_eligibility:'unknown'}})).toBe(true)
+   expect(isPublicJob({...j,aiIntelligence:{...j.aiIntelligence,africa_eligibility:'restricted'}})).toBe(false)
  })
  it('never calls zero-confidence or missing-confidence intelligence verified',()=>{
    const ai=fixture().aiIntelligence

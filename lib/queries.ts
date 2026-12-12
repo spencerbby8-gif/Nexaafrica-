@@ -242,22 +242,36 @@ export const getProofStats = cache(async function getProofStats(): Promise<{
  */
 export const countVisibleJobs = cache(async function countVisibleJobs(): Promise<number> {
   const supabase = await createClient()
-  const { count, error } = await supabase
+  const cutoff = visibilityCutoffIso()
+  const { data: rows, error } = await supabase
     .from('jobs')
-    .select('id', { count: 'exact', head: true })
+    .select('id')
     .eq('is_active', true)
     .eq('is_remote', true)
     .eq('is_open_to_africa', true)
     .not('eligibility', 'eq', 'restricted')
     .or('is_flagged.is.null,is_flagged.eq.false')
     .or('expires_at.is.null,expires_at.gt.now')
-    .gte('last_seen_at', visibilityCutoffIso())
-  if (error) {
-    console.error('[v0] countVisibleJobs error', error.message)
-    return 0
-  }
-  return count ?? 0
+    .gte('last_seen_at', cutoff)
+    .limit(5000)
+  if (error || !rows) return 0
+  const visibleIds = new Set(rows.map((r) => r.id))
+  const { data: blocked } = await supabase
+    .from('job_ai_intelligence')
+    .select('job_id')
+    .not('africa_eligibility', 'in', '(explicit,likely)')
+    .limit(5000)
+  for (const row of blocked ?? []) visibleIds.delete(row.job_id)
+  return visibleIds.size
 })
+
+/**
+ * Count of jobs that pass the public-visibility contract — the number the
+ * homepage hero quotes. Previously the hero used `countJobs()` (all active
+ * rows, including restricted and stale ones), which made the site advertise a
+ * catalogue its own feed did not serve.
+ */
+
 
 /**
  * [V2.1] Company learning row for the role page (company_intelligence).

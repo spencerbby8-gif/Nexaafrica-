@@ -84,15 +84,21 @@ export async function countIndexableJobs(): Promise<number> {
   }
 }
 
-/** ids the AI judged Africa-restricted — excluded in JS (no giant URL filters). */
-export async function fetchAiRestrictedIds(): Promise<Set<string>> {
+/**
+ * Ids the AI layer will not promote — `restricted` AND `unknown`. The detail
+ * route (isPublicJob) hides both, so advertising either in the sitemap would
+ * produce a URL that 404s. Unknown is excluded deliberately: an unverified
+ * listing is not one Nexa can vouch for, and the sitemap must only carry URLs
+ * that render.
+ */
+export async function fetchAiNonPromotableIds(): Promise<Set<string>> {
   const supabase = getSupabaseOrNull()
   if (!supabase) return new Set()
   try {
     const { data } = await supabase
       .from('job_ai_intelligence')
       .select('job_id')
-      .eq('africa_eligibility', 'restricted')
+      .not('africa_eligibility', 'in', '(explicit,likely)')
       .limit(5000)
     return new Set((data || []).map((r: any) => r.job_id).filter(Boolean))
   } catch {
@@ -116,7 +122,7 @@ export async function jobChunkEntries(chunkIndex: number): Promise<MetadataRoute
   const supabase = getSupabaseOrNull()
   if (!supabase) return []
 
-  const aiRestricted = await fetchAiRestrictedIds()
+  const aiRestricted = await fetchAiNonPromotableIds()
 
   // PostgREST caps a single SELECT at 1,000 rows — sub-paginate so a chunk
   // delivers its full JOBS_PER_SITEMAP_CHUNK window with identical ordering.
@@ -146,7 +152,7 @@ export async function jobChunkEntries(chunkIndex: number): Promise<MetadataRoute
     // Degraded: emit whatever was collected — never 500 a sitemap.
   }
   return rows
-    .filter((r) => r.slug && !aiRestricted.has(r.id))
+    .filter((r) => r.slug && !aiRestricted.has(r.id)) // non-promotable AI verdicts excluded
     .filter((r) => isFreshJobForSitemap(r, now.getTime()))
     .map((r) => ({
       url: `${base}/role/${r.slug}`,

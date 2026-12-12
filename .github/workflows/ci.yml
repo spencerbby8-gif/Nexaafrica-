@@ -35,21 +35,17 @@ jobs:
         run: npm run typecheck
 
       - name: Lint
-        # `npm run lint` maps to `eslint .`, but eslint is NOT a declared
-        # devDependency and the repo has no eslint config file, so the script
-        # cannot run from a clean `npm ci` checkout. Fail loudly only when the
-        # toolchain exists; otherwise report the gap instead of silently
-        # claiming a green lint.
-        run: |
-          if [ -x node_modules/.bin/eslint ]; then
-            npm run lint
-          else
-            echo "::warning::eslint is not a declared devDependency (npm run lint is unenforceable); lint gate skipped"
-            exit 0
-          fi
+        # Real gate: eslint 9 + typescript-eslint 8 flat config (eslint.config.mjs).
+        # Warnings (unused bindings, hook heuristics) are reported but do not
+        # fail; the blocking rules are the ones that catch genuine defects.
+        run: npm run lint
 
       - name: Tests
         run: npm test
+
+      - name: Production build
+        # Catches type-only and bundling failures that unit tests cannot see.
+        run: npm run build
 
       - name: Production dependency audit
         run: npm audit --omit=dev --audit-level=high

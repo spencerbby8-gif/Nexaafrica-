@@ -213,7 +213,7 @@ export const getProofStats = cache(async function getProofStats(): Promise<{
       .eq('jobs.is_remote', true)
       .eq('jobs.is_open_to_africa', true)
       .in('jobs.eligibility', ['explicit', 'likely'])
-      .is('jobs.is_flagged', false)
+      .or('jobs.is_flagged.is.null,jobs.is_flagged.eq.false')
       .gte('jobs.last_seen_at', cutoff),
     svc.from('ai_processing_queue').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
     svc.from('job_ai_intelligence').select('job_id, jobs!inner(id)', { count: 'exact', head: true }).or('model_version.like.regex%,model_version.like.no-ai%').eq('jobs.is_active', true),

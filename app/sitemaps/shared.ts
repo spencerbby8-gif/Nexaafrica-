@@ -144,6 +144,10 @@ async function fetchRejectedQueueIds(ids: string[]): Promise<Set<string>> {
 interface JobRow {
   id: string
   slug: string
+  is_active?: boolean | null
+  is_remote?: boolean | null
+  is_open_to_africa?: boolean | null
+  eligibility?: string | null
   title: string
   location: string | null
   description_md: string | null
@@ -175,7 +179,7 @@ export async function jobChunkEntries(chunkIndex: number): Promise<MetadataRoute
       const res = await applyJobIndexabilityFilters(
         supabase
           .from('jobs')
-          .select('id, slug, title, location, description_md, posted_at, last_seen_at, created_at, expires_at')
+          .select('id, slug, is_active, is_remote, is_open_to_africa, eligibility, title, location, description_md, posted_at, last_seen_at, created_at, expires_at')
           .order('posted_at', { ascending: false })
           .order('slug', { ascending: true })
           .range(start, pageEnd),
@@ -194,16 +198,22 @@ export async function jobChunkEntries(chunkIndex: number): Promise<MetadataRoute
   // classification, AI vetoes, queue rejections — is what keeps the 115-vs-89
   // drift (and the 26 sitemap URLs that 404'd) from recurring.
   const rejected = await fetchRejectedQueueIds(rows.map((r) => r.id))
-  const renderable = rows.filter((r) =>
-    !aiDisqualified.has(r.id) &&
-    !rejected.has(r.id) &&
-    isPublicJob({
-      ...r,
-      aiIntelligence: aiDisqualified.has(r.id) ? { africa_eligibility: 'restricted' } : null,
-      _queueStatus: rejected.has(r.id) ? 'rejected' : null,
-      _queueError: rejected.has(r.id) ? 'Rejected: admission policy' : null,
-    } as any),
-  )
+  let renderable: JobRow[] = []
+  try {
+    renderable = rows.filter((r) =>
+      !aiDisqualified.has(r.id) &&
+      !rejected.has(r.id) &&
+      isPublicJob({
+        ...r,
+        aiIntelligence: aiDisqualified.has(r.id) ? { africa_eligibility: 'restricted' } : null,
+        _queueStatus: rejected.has(r.id) ? 'rejected' : null,
+        _queueError: rejected.has(r.id) ? 'Rejected: admission policy' : null,
+      } as any),
+    )
+  } catch {
+    // Degraded: an unroutable sitemap is worse than an empty one, but never a 500.
+    renderable = []
+  }
   return renderable
     .filter((r) => isFreshJobForSitemap(r, now.getTime()))
     .map((r) => ({

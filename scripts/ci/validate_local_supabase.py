@@ -236,11 +236,26 @@ def recreate_scratch_db() -> str:
     """
     psql(f'drop database if exists "{SCRATCH_DB}" with (force);', db=ADMIN_URL)
     psql(f'create database "{SCRATCH_DB}";', db=ADMIN_URL)
+    return "postgres(schema-only dump)"
 
+
+def clone_bootstrap_schema() -> None:
+    """
+    Copy Supabase's bootstrap schema from `postgres` into the scratch database.
+
+    The dump is piped through a filter that drops `SET transaction_timeout`, which
+    pg_dump >= 17 emits but a PG15 local server rejects:
+
+        ERROR: unrecognized configuration parameter "transaction_timeout"
+
+    Individual SET failures are advisory anyway, so the restore runs with
+    ON_ERROR_STOP=0 and the stderr is recorded rather than aborting.
+    """
     proc = subprocess.run(
         ["bash", "-c",
          f'set -o pipefail; pg_dump --schema-only --no-owner "{ADMIN_URL}" '
-         f'| psql "{scratch_url()}" -v ON_ERROR_STOP=1 -q'],
+         f'| grep -v "transaction_timeout" '
+         f'| psql "{scratch_url()}" -q'],
         capture_output=True, text=True, timeout=TIMEOUT * 3,
     )
     errors = (proc.stderr or "").strip()
@@ -250,7 +265,6 @@ def recreate_scratch_db() -> str:
         print(f"NOTE  schema clone reported problems (exit {proc.returncode}): {errors[:600]}")
     evidence["schema_clone_exit"] = proc.returncode
     evidence["schema_clone_errors"] = errors[:2000]
-    return "postgres(schema-only dump)"
 
 
 def scratch_url() -> str:
@@ -386,8 +400,15 @@ def main() -> int:
             dups or None)
 
     try:
-        template = recreate_scratch_db()
-        evidence["scratch_source"] = template
+        evidence["scratch_source"] = recreate_scratch_db()
+        # Point DB_URL at the scratch database BEFORE anything is applied or
+        # cloned. An earlier ordering created the scratch DB, applied all 56
+        # migrations into `postgres` (DB_URL had not moved yet) and then checked
+        # the empty scratch database — which is why public.profiles appeared
+        # missing while 56 files reported success.
+        globals()["DB_URL"] = scratch_url()
+        evidence["scratch_db"] = SCRATCH_DB
+        clone_bootstrap_schema()
         applied, apply_failures = apply_all_migrations()
     except RuntimeError as e:
         check("0b. could not build the scratch database", False, str(e)[:500])
@@ -404,10 +425,6 @@ def main() -> int:
         # and a partial schema may still contain them. Their own assertions fail
         # loudly if it does not.
         print(f"NOTE  {len(apply_failures)} migration file(s) failed; continuing")
-
-    # Point every later check at the scratch database.
-    globals()["DB_URL"] = scratch_url()
-    evidence["scratch_db"] = SCRATCH_DB
 
     # Preconditions, checked in the database the migrations were applied to. An
     # earlier version ran this against `postgres` (which intentionally has no

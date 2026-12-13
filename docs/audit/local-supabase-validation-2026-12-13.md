@@ -2,8 +2,13 @@
 
 **Status: EXECUTED and GREEN — 26 passed, 0 failed, 2 unrelated findings.**
 
-Workflow `Migration validation (local Supabase)` run **49126059165** (superceding
-`49120296070`, which validated an earlier revision), on a free
+Production application and rollback are specified separately, from read-only
+inspection of the live project: `docs/audit/production-apply-rollback-2026-12-13.md`.
+
+Workflow `Migration validation (local Supabase)` run **49126494782** — the current
+verified run, at commit `c03b914e40be542687574fdc4958a76cad2d6ea8`. (Superseded:
+`49126059165` and `49120296070`, which validated earlier revisions of the migration.)
+On a free
 GitHub-hosted `ubuntu-latest` runner, against a **real local Supabase stack**
 (`supabase start`: real Postgres 15, real GoTrue, real PostgREST, real Kong).
 
@@ -59,7 +64,23 @@ requires **depth > 1**, so the exemption is out of reach one level before the ro
 marker checks are consulted. Depth 2 is reached only by a nested trigger — as
 measured during signup. The `> 1` test is therefore doing real work, not decoration.
 
-## 2. Criteria results (run 49126059165)
+### Hosted production has NOT been validated
+
+Every number in this document comes from the **local** stack. Hosted GoTrue has not
+been observed. The supporting evidence is that the role `supabase_auth_admin` exists
+in the production project `ydjnobnddcevbwytdvyw` (verified read-only), but a role
+existing is not the same as a hosted signup presenting it as `session_user`. A hosted
+project fronted by Supavisor/pgBouncer could plausibly differ — most likely in
+transaction-pooling mode, where the connection identity seen by a trigger may not be
+the one the client authenticated with.
+
+Consequence for release: after applying, a **real hosted signup must be performed**
+before the change is considered proven. If hosted identity differs, signup fails
+immediately and visibly (`42501 anonymous insert is not permitted`) rather than
+silently widening the exemption — the failure mode is fail-closed, and rollback is one
+transaction. See `docs/audit/production-apply-rollback-2026-12-13.md` §2 Step 2.5.
+
+## 2. Criteria results (run 49126494782)
 
 | # | Criterion | Result | Evidence |
 |---|---|---|---|
@@ -175,6 +196,13 @@ These are pre-existing and outside this PR's scope. They are not fixed here beca
 renaming would change the ledger identity of migrations that already ran in
 production.
 
+**Production impact: none — verified read-only, 2026-12-13.** Production's ledger
+holds 43 rows and *does* contain `20260727000000` (as `truth_intelligence_cleanup`)
+and *does not* contain `20260728000000`, so a push skips the duplicate pair entirely
+and cannot collide. `ai_provider_log` and the dependent view both already exist. Both
+defects are fresh-bootstrap problems only. Full evidence:
+`docs/audit/production-apply-rollback-2026-12-13.md` §1.
+
 ## 5. Operational consequence of the migration itself
 
 After this migration, a plain `insert into public.profiles` **from psql is refused**,
@@ -223,6 +251,10 @@ run as evidence that signup works against real GoTrue.
   *without* owning the schema. It cannot defend against an attacker who can already
   create postgres-owned functions — such an attacker would remove the trigger
   outright. Gates 10 and 13 monitor that inventory.
+- **HOSTED GoTrue is unvalidated** (see the section above §2). The local stack is not
+  production: it is the same software, not the same deployment. Full analysis and the
+  mandatory post-apply smoke test are in
+  `docs/audit/production-apply-rollback-2026-12-13.md` §5.
 - **GoTrue must keep using `supabase_auth_admin` as its connection role.** The whole
   fix rests on `session_user` being that role during signup. A Supabase upgrade that
   changed GoTrue's connection identity would break signup loudly (42501 on every

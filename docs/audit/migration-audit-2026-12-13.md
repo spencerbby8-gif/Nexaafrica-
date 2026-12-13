@@ -78,11 +78,22 @@ if subj is null and public.nexa_is_trusted_signup(new.id) then
 end if;
 ```
 
-`nexa_is_trusted_signup` requires **nested trigger execution**
-(`pg_trigger_depth() > 1`) **and** an executing role that can already write
-`auth.users` (`postgres` / `service_role` / `supabase_auth_admin`). An API caller
-runs at depth 0 and can satisfy neither. This is a *new call path for the signup
-trigger*, not a relaxation of the anonymous rule.
+`nexa_is_trusted_signup` now requires **all four** of:
+
+1. nested trigger execution — `pg_trigger_depth() > 1`;
+2. an executing role that can already write `auth.users` (`postgres` /
+   `service_role` / `supabase_auth_admin`);
+3. the **connection** to be GoTrue's own — `session_user = 'supabase_auth_admin'`;
+4. a transaction-local marker naming this exact id — `nexa.signup_user = p_id`.
+
+An API caller sits at depth **1** (measured — an earlier revision of this document
+said 0) on a `session_user = 'authenticator'` connection, so it fails at (1) and (3)
+regardless of what any wrapper does to `current_user`. This is a *new call path for
+the signup trigger*, not a relaxation of the anonymous rule.
+
+Conditions (3) and (4) were added after two bypasses were reproduced — nested-trigger
+induction, then same-transaction marker delegation. See
+`docs/audit/local-supabase-validation-2026-12-13.md` §3 for the reproductions.
 
 An earlier draft of the fix also required `exists (select 1 from auth.users …)`.
 That was removed: `profiles.id` is already a foreign key to `auth.users(id)`

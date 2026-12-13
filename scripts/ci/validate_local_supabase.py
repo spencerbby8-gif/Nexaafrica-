@@ -234,6 +234,62 @@ def install_instrumentation() -> None:
 # at the end of the job; nothing here is persistent, and no hosted project is
 # involved. A file that fails is recorded as a finding and the run continues.
 
+
+# ── seeding ─────────────────────────────────────────────────────────────────
+
+def seed_job() -> str:
+    """
+    Return an existing job id, or insert one that satisfies the schema.
+
+    Deriving the required columns instead of hardcoding them: two successive runs
+    failed on jobs.slug then jobs.company, and guessing the next NOT NULL column
+    would have cost another two-minute CI cycle each time. Fill every column that is
+    NOT NULL with no default, by type.
+    """
+    existing = psql("select id from public.jobs limit 1;")
+    if existing:
+        return existing
+
+    required = psql_rows("""
+      select coalesce(json_agg(t), '[]'::json)::text from (
+        select column_name, data_type
+        from information_schema.columns
+        where table_schema = 'public' and table_name = 'jobs'
+          and is_nullable = 'NO' and column_default is null
+        order by ordinal_position
+      ) t;
+    """)
+
+    fills: dict[str, str] = {}
+    unfillable: list[str] = []
+    for col in required:
+        name, dtype = col["column_name"], (col["data_type"] or "").lower()
+        if dtype in ("uuid",):
+            fills[name] = "gen_random_uuid()"
+        elif dtype in ("text", "character varying", "character"):
+            fills[name] = "'validation seed'"
+        elif "timestamp" in dtype:
+            fills[name] = "now()"
+        elif dtype in ("boolean",):
+            fills[name] = "true"
+        elif dtype in ("jsonb", "json"):
+            fills[name] = "'{}'::jsonb"
+        elif dtype in ("integer", "bigint", "smallint", "numeric", "double precision", "real"):
+            fills[name] = "1"
+        else:
+            unfillable.append(name)
+
+    if unfillable:
+        print(f"NOTE  cannot seed public.jobs; unhandled NOT NULL columns: {unfillable}")
+        return ""
+
+    cols = ", ".join(fills)
+    vals = ", ".join(fills.values())
+    psql(f"insert into public.jobs ({cols}) values ({vals});")
+    evidence["seeded_job_columns"] = sorted(fills)
+    return psql("select id from public.jobs limit 1;")
+
+
 def duplicate_versions() -> dict[str, list[str]]:
     seen: dict[str, list[str]] = {}
     for name in sorted(os.listdir(MIGRATIONS_DIR)):
@@ -540,10 +596,7 @@ def main() -> int:
 
         # Seed a job so the saved_jobs criteria can be exercised.
         if psql("select to_regclass('public.jobs') is not null;") == "t":
-            # jobs.slug is NOT NULL, so a bare title insert violates the constraint.
-            psql("insert into public.jobs (title, slug) "
-                 "select 'validation seed job', 'validation-seed-job' "
-                 "where not exists (select 1 from public.jobs);")
+            seed_job()
 
         # ── 6. share_token uniqueness across TWO DIFFERENT profiles ─────────
         #
@@ -585,7 +638,7 @@ def main() -> int:
                                   "error": second_err}
 
         # ── 5. saved_jobs ownership + timestamp ─────────────────────────────
-        job_id = psql("select id from public.jobs limit 1;") or ""
+        job_id = seed_job() if psql("select to_regclass('public.jobs') is not null;") == "t" else ""
         has_saved_jobs = psql("select to_regclass('public.saved_jobs') is not null;") == "t"
         if has_saved_jobs and job_id:
             sj_own = requests.post(f"{REST}/saved_jobs",

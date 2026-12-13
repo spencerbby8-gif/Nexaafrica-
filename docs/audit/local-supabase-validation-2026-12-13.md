@@ -1,8 +1,9 @@
 # Real Supabase validation of the anonymous-insert migration
 
-**Status: EXECUTED and GREEN — 22 passed, 0 failed, 2 unrelated findings.**
+**Status: EXECUTED and GREEN — 26 passed, 0 failed, 2 unrelated findings.**
 
-Workflow `Migration validation (local Supabase)` run **49120296070**, on a free
+Workflow `Migration validation (local Supabase)` run **49126059165** (superceding
+`49120296070`, which validated an earlier revision), on a free
 GitHub-hosted `ubuntu-latest` runner, against a **real local Supabase stack**
 (`supabase start`: real Postgres 15, real GoTrue, real PostgREST, real Kong).
 
@@ -58,7 +59,7 @@ requires **depth > 1**, so the exemption is out of reach one level before the ro
 marker checks are consulted. Depth 2 is reached only by a nested trigger — as
 measured during signup. The `> 1` test is therefore doing real work, not decoration.
 
-## 2. Criteria results (run 49120296070)
+## 2. Criteria results (run 49126059165)
 
 | # | Criterion | Result | Evidence |
 |---|---|---|---|
@@ -72,6 +73,10 @@ measured during signup. The `> 1` test is therefore doing real work, not decorat
 | 8 | `share_token` index intact | **PASS** | `CREATE UNIQUE INDEX ... ON public.profiles USING btree (share_token) WHERE (share_token IS NOT NULL)` |
 | 9 | Exemption not self-service | **PASS** | `nexa_mark_signup` `anon_exec=false auth_exec=false` |
 | 10 | Only one SECURITY DEFINER function touches `profiles` | **PASS** | inventory (all schemas) = `[public.handle_new_user]` |
+| 11 | **Same-transaction marker attack fails over real PostgREST** | **PASS** | RPC HTTP 401, 0 forged rows; forced-open control HTTP 204, 1 row |
+| 11b | Same attack as an authenticated caller | **PASS** | RPC HTTP 401, 0 forged rows |
+| 12 | An API caller's connection is `authenticator`, not GoTrue's | **PASS** | `session_user=authenticator current_user=postgres depth=0` |
+| 13 | Only `handle_new_user` invokes the marker, in any schema | **PASS** | body-matched inventory across all schemas |
 
 ## 3. The bypass that was real, and the fix
 
@@ -93,16 +98,57 @@ user. Depth was 2 and `current_user` was `postgres`, so the old predicate called
 non-signup a trusted signup. Any inference from the *shape* of the call stack fails
 here, because the attacker controls the shape.
 
-**Fix:** `handle_new_user()` stamps a transaction-local marker
+**Fix attempt 1 — the marker:** `handle_new_user()` stamps a transaction-local marker
 (`set_config('nexa.signup_user', id, true)`) and the guard requires the marker to
-equal the row's id. PROVOKING an unrelated chain sets no marker, so it grants
-nothing. `EXECUTE` on `nexa_mark_signup` is revoked from PUBLIC/anon/authenticated —
-without that revoke the exemption would have been self-service over PostgREST, since
-functions in `public` are PUBLIC-executable by default.
+equal the row's id. Provoking an unrelated chain sets no marker, so it grants
+nothing. `EXECUTE` on `nexa_mark_signup` was revoked from PUBLIC/anon/authenticated.
 
-Now covered by 33 PGlite tests including the nested chain as anon and as
-authenticated, a falsifiability check proving the chain *can* write profiles when the
-marker is supplied, and a marker-for-A-cannot-insert-B test.
+**That was not sufficient — SAME-TRANSACTION DELEGATION.** The marker is
+transaction-local, which protects it *across* transactions and left it exposed
+*within* one. The wrapper test written for fix 1 was too weak to see it: it set the
+marker and attempted the insert as separate statements, never exercising the window
+the marker is actually live for. A single anon-callable RPC does both:
+
+```
+anon → rpc/pwn(target)
+         → perform nexa_mark_signup(target)      -- marker set
+         → insert into attacker_inbox            -- chain fires in the SAME transaction
+              → stage2() → insert into profiles(<target>)   ← FORGED
+```
+
+Reproduced against the marker-only version: an anonymous caller forged a profile for
+an existing user. The `EXECUTE` revoke blocked direct calls, never delegation.
+
+**Fix 2 — session identity.** The predicate now also requires the *connection* to be
+GoTrue's own:
+
+```
+session_user = 'supabase_auth_admin'
+```
+
+`session_user` is the role the connection authenticated as. `SET ROLE` cannot change
+it and `SECURITY DEFINER` never changes it — measured through PostgREST:
+
+```
+anon RPC (SECURITY DEFINER):  session_user=authenticator  current_user=postgres  depth=0
+```
+
+A wrapper can make `current_user` anything; it cannot make the connection GoTrue's.
+Gate 11 proves the attack fails over real PostgREST, with a **forced-open control**
+run first so "blocked" cannot mean "the chain never got there":
+
+| run | HTTP | forged rows |
+|---|---|---|
+| forced-open control (predicate stubbed true) | 204 | **1** |
+| real predicate, anon | 401 | **0** |
+| real predicate, authenticated | 401 | **0** |
+
+**A relaxation was tried and reverted.** Allowing `session_user = 'postgres'` as well
+would have let PGlite exercise the positive signup path — and it made the
+same-transaction attack succeed in PGlite, because an attacker's
+`set local role anon` session and a simulated signup are both
+`session_user='postgres'` there. Weakening a production guard to satisfy a simulator
+is the wrong trade, so the strict form stands.
 
 ## 4. Repository defects found (not caused by this migration)
 
@@ -143,7 +189,26 @@ That is by design — a bare session is not a signup — but it means any future
 repair or data fix must `set role service_role` first. This was discovered by the
 harness tripping over it, which is the right way to discover it.
 
-## 6. Remaining risks
+## 6. What PGlite can and cannot prove now
+
+The strict `session_user` check has a real consequence for the unit suite: PGlite
+reports `session_user = 'postgres'` for **every** connection (measured), so it cannot
+execute a successful signup at all. The claims are therefore split by environment,
+deliberately:
+
+| claim | proven where |
+|---|---|
+| every condition is required (removing one refuses signup) | PGlite |
+| the deployed definition contains each check and none is relaxed | PGlite |
+| the trigger sets the marker for the right id at depth 2 | PGlite |
+| a real GoTrue signup succeeds end-to-end | **real local Supabase** (gates 1–2) |
+| the same-transaction attack fails | **real local Supabase** (gates 11, 11b) |
+| a wrapper cannot become GoTrue's connection | **real local Supabase** (gate 12) |
+
+That split is stated in the test file itself, so nobody later reads a green PGlite
+run as evidence that signup works against real GoTrue.
+
+## 7. Remaining risks
 
 - **`anon` reaching `auth.users` is still assumed, not measured.** Check 3 sees an
   anonymous insert refused with the guard's own 42501, which is consistent with an
@@ -153,13 +218,24 @@ harness tripping over it, which is the right way to discover it.
 - **Only the local stack was tested.** GoTrue version, PostgREST settings and
   `supabase_auth_admin` behaviour in a hosted project are close but not identical.
 - **The bypass class is narrowed, not abolished.** Code running as the table owner
-  can always defeat a trigger (it can `alter table ... disable trigger`). The marker
-  removes the "induce an existing trusted function" path, which is reachable without
-  owning the schema; it cannot defend against an attacker who can create
-  postgres-owned functions at all. Check 10 monitors that inventory.
+  can always defeat a trigger (it can `alter table ... disable trigger`). What is
+  closed is the "induce or wrap an existing trusted function" path, reachable
+  *without* owning the schema. It cannot defend against an attacker who can already
+  create postgres-owned functions — such an attacker would remove the trigger
+  outright. Gates 10 and 13 monitor that inventory.
+- **GoTrue must keep using `supabase_auth_admin` as its connection role.** The whole
+  fix rests on `session_user` being that role during signup. A Supabase upgrade that
+  changed GoTrue's connection identity would break signup loudly (42501 on every
+  insert into `auth.users`) rather than silently widen the exemption — a fail-closed
+  failure mode, but an availability risk worth knowing. Gate 1/2 detect it on the
+  next run.
+- **`session_user` is a connection-level property.** It resists `SET ROLE` and
+  `SECURITY DEFINER`, which is why the fix works. It would not resist an attacker who
+  can open a connection *as* `supabase_auth_admin` — i.e. one who already holds that
+  credential.
 - **The migration remains UNAPPLIED** to production, and this PR remains unmerged.
 
-## 7. How to reproduce
+## 8. How to reproduce
 
 ```
 gh workflow run "Migration validation (local Supabase)"

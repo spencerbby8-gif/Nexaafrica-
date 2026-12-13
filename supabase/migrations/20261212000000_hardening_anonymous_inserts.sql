@@ -169,12 +169,30 @@ $$;
 --   the chain never calls the marker, so no marker is set, so the exemption is
 --   not available — which is the desired outcome.
 --
---   Residual, stated honestly: code that runs as the table owner can always
---   defeat a trigger (it can `alter table ... disable trigger`). The marker
---   removes the "induce an existing trusted function" path, which is reachable
---   without owning the schema. It cannot defend against an attacker who can
---   create postgres-owned functions at all. See docs/audit for the inventory
---   query that must stay clean for this to hold.
+--   SECOND GAP, and why the marker alone was not enough — SAME-TRANSACTION
+--   DELEGATION. The marker is transaction-local, which is what makes it safe across
+--   transactions. Inside ONE transaction it was delegable: an attacker who controls
+--   any SECURITY DEFINER function could set the marker and provoke the chain before
+--   the transaction ended. Reproduced, and it forged a row:
+--
+--       anon -> rpc/pwn(target)
+--                 -> perform nexa_mark_signup(target)   -- marker set
+--                 -> insert into attacker_inbox          -- chain fires NOW
+--                    -> stage2() -> insert into profiles(<target>)   <-- SUCCEEDED
+--
+--   The EXECUTE revoke on nexa_mark_signup never stopped this: it blocks direct
+--   calls, not delegation. The fix is the session-identity check below — the marker
+--   is only honoured when the CONNECTION is GoTrue's own (`session_user =
+--   'supabase_auth_admin'`), which no wrapper can change, because SET ROLE and
+--   SECURITY DEFINER affect current_user but never session_user. Measured: GoTrue
+--   connection -> supabase_auth_admin; PostgREST -> authenticator.
+--
+--   Residual, stated honestly: code that runs as the table owner can always defeat
+--   a trigger (it can `alter table ... disable trigger`). What is closed is the
+--   "induce or wrap an existing trusted function" path, which is reachable WITHOUT
+--   owning the schema. It cannot defend against an attacker who can already create
+--   postgres-owned functions — such an attacker could remove the trigger outright.
+--   The inventory query in docs/audit must stay clean for this to hold.
 create or replace function public.nexa_is_trusted_signup(p_id uuid) returns boolean
 language plpgsql stable
 set search_path = public

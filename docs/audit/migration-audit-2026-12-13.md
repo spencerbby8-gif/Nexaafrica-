@@ -129,6 +129,11 @@ not. Verified: after applying, `profiles` has exactly **one** `share_token` inde
 
 ## 6. Unresolved risks
 
+> Items 1 and 4 below are partly superseded: a real local Supabase stack now runs in
+> CI and settled the trigger-dispatch question empirically (see §8). Items 2, 3, 5
+> and 6 stand. Item 5 is worth re-reading carefully — the migration has still never
+> run against a project holding real production data.
+
 1. **The harness is PGlite, not a real Supabase instance.** It runs real
    PostgreSQL 19 with real roles, RLS, `SECURITY DEFINER` and plpgsql, but PGlite
    dispatches triggers as the table owner and therefore cannot faithfully observe a
@@ -166,109 +171,27 @@ from disk at run time, so it always tests the file that would ship.
 
 ---
 
-## 8. Real-Supabase validation: attempted, and NOT possible here
-
-The PGlite audit (sections 1–7 above) is a reproduction. The remaining risk is
-whether real Supabase Auth differs. Two routes to a real environment were
-investigated:
-
-### 8.1 Supabase branching — unavailable
-
-Branching *is* enabled on the production project (`ydjnobnddcevbwytdvyw`), so the
-API call would succeed. But data-plane branches are billed compute on most plans,
-and the org is not on a plan that permits it (confirmed by the project owner).
-**No branch was created.** No paid resource was provisioned.
-
-### 8.2 Local Supabase stack (`supabase start`) — impossible in this sandbox
-
-The recommended free path (CLI + Docker, Git branches as schema branches) is
-correct, but it cannot run in the agent sandbox used for this audit:
-
-```
-$ which docker            → not found
-$ cat /proc/self/status   → CapEff: 0000000000000000   (zero capabilities)
-$ apt-get install docker  → permission denied (no root)
-```
-
-Zero Linux capabilities means no container runtime, so `supabase start` (Postgres
-+ GoTrue + PostgREST + Storage in Docker) cannot be launched. This is an
-environment limitation, not a Supabase one — **the user can run it locally**.
-
-### 8.3 What is ready for that run
-
-`docs/audit/validate-migration-on-branch.sh <ref> <anon_key> <service_key>` drives
-**real GoTrue signup over HTTP** (`POST /auth/v1/signup`) and then inspects
-`auth.users` + `profiles` through PostgREST. It refuses the production ref as an
-argument. It performs only: one signup, one service-role update, and read queries.
-
-It has **not been executed** against any real environment — there is nothing to
-run it against yet.
-
-### 8.4 Requirement 7 (unreachable exemption) — addressed, with a caveat
-
-PGlite *can* prove the discriminator, because it depends on `pg_trigger_depth()`
-and `current_user`, both of which it models correctly for direct calls:
-
-- an RPC runs at **trigger depth 0** for `anon`, `authenticated` and
-  `service_role` (measured);
-- a SECURITY DEFINER RPC that inserts into `profiles` is refused for a caller with
-  no subject, with the guard's own `42501`;
-- the same RPC **cannot forge another user's profile** while authenticated as
-  someone else;
-- a *nested* trigger owned by an ordinary role cannot forge a profile either;
-- an automated enumeration asserts that `handle_new_user` is the **only**
-  SECURITY DEFINER function in `public` whose body inserts into `profiles`, so a
-  future migration that adds another one fails this test.
-
-One honest boundary: the same RPC **is** allowed for the caller's **own** id while
-authenticated. That is correct and is asserted deliberately — the JWT subject
-permits it, not the signup exemption. A test that expected that to fail would have
-been asserting a false requirement.
-
-**Still unproven without a real environment:** that GoTrue's actual signup
-transaction presents `pg_trigger_depth() > 1` and `current_user = 'postgres'`
-exactly as modelled. Everything downstream of that predicate is proven; the
-predicate's real-world inputs are inferred.
-
-## 9. Recommendation
-
-`20261212000000_hardening_anonymous_inserts.sql` is well-understood but **has never
-run against real Supabase**. Two options:
-
-1. **Preferred:** validate locally first — `supabase init && supabase start`, apply
-   this migration, run a real signup through the local Auth endpoint, confirm the
-   `profiles` row appears. That is ~15 minutes and closes section 8.4's gap without
-   any cloud resource.
-2. If that cannot happen before the release, **split the migration into its own PR**
-   and merge the application-code fixes (targeting, evidence gate, method contract,
-   gateway freshness) independently. The migration is additive defence-in-depth:
-   deferring it costs nothing in protection today, because the live policies and
-   privileges already reject anonymous writes.
-
-It is **not** recommended to ship it unvalidated merely because PGlite is green.
-
----
-
-## 10. SUPERSEDED: real Supabase validation now exists
+## 8. Real Supabase validation — see the dedicated report
 
 Sections 8–9 above were written when no real Supabase environment could be reached.
-That changed. See **`docs/audit/local-supabase-validation-2026-12-13.md`**.
+That is no longer true, and two of the claims made here were contradicted by
+measurement. The authoritative account is
+**`docs/audit/local-supabase-validation-2026-12-13.md`**; run **49126059165** is the
+current green run (26 passed, 0 failed).
 
-**Corrected claims.** Section 8.4 and the migration header asserted two things that
-measurement contradicted:
+Corrected here, once, so this document is not read as current:
 
-| Claim | Measured |
+| This document said | Measured |
 |---|---|
-| "an API caller runs at trigger depth 0" | **depth 1** for an authenticated PostgREST request (`current_user='authenticated'`, `session_user='authenticator'`) |
-| (implied) an authenticated caller's JWT subject is exposed to the guard | `request.jwt.claim.sub` is **NULL**; the subject travels in the JWT, not in that GUC |
+| "an API caller runs at trigger depth 0" | **depth 1** (`current_user='authenticated'`, `session_user='authenticator'`) |
+| (implied) an authenticated caller's JWT subject reaches the guard | `request.jwt.claim.sub` is **NULL**; the subject travels in the JWT |
 
-The security conclusion is unaffected and is now demonstrated rather than argued: a
-PostgREST caller is at depth 1 and the predicate requires depth > 1, so the exemption
-is out of reach before the role or marker checks run. A real signup measures at
-**depth 2** with `current_user='postgres'` and `session_user='supabase_auth_admin'`.
-The `> 1` test is load-bearing, and the trusted-signup branch is genuinely necessary —
-without it signup raises 42501.
+And one thing this document never knew about, because it was found later: the
+trusted-signup exemption had **two** bypasses, not none. A nested SECURITY DEFINER
+chain reachable without owning the schema, and then — after the marker fix —
+same-transaction delegation of that marker. Both were reproduced before being fixed;
+both now have regression gates. The fix in its current form requires the *connection*
+to be GoTrue's own (`session_user = 'supabase_auth_admin'`), which no wrapper can
+change.
 
-Section 9's recommendation ("validate locally first, or split the migration out")
-is now satisfied: it was validated locally, on a free GitHub runner, and passed
-22/22. The migration is still **UNAPPLIED** and this PR is still unmerged.
+The migration remains **UNAPPLIED** and PR #67 remains **unmerged**.

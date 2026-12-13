@@ -4,14 +4,14 @@
 nothing deployed, nothing merged. This is a procedure for a human to run after separate
 approval.
 
-Applies to the pushed tip **`5ecd0da9173db44cec4cd0a348fe03bce50590fc`** and valid for
-validation run **`49137146798`** (26 passed / 0 failed / 2 unrelated findings).
+Applies to the pushed tip **`d98173374e68e6e1c04123f3dfd1a418612c0be5`** and valid for
+validation run **`49139733133`** (26 passed / 0 failed / 2 unrelated findings).
 
 ## CLI version — a floating `latest`, not a pin
 
 The repository does **not** pin a Supabase CLI version.
 `.github/workflows/migration-validation.yml` uses `supabase/setup-cli@v1` with
-`version: latest`. **3.6.0** is the version *observed* from run `49137146798`'s own
+`version: latest`. **3.6.0** is the version *observed* from run `49139733133`'s own
 `Show versions` step, and it is the version every reproduction below used
 (`npx supabase@3.6.0`). It is a snapshot of `latest` on 2026-12-13, **not** a
 repo-enforced pin — a future run may resolve a different CLI, and any behavioural claim

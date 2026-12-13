@@ -5,12 +5,12 @@
 Production application and rollback are specified separately, from read-only
 inspection of the live project: `docs/audit/production-apply-rollback-2026-12-13.md`.
 
-Workflow `Migration validation (local Supabase)` run **49136911114** at commit
-`2db618c16ce330ea79f18f1c1fcad6dc097dd71a` — **26 passed, 0 failed, 2 unrelated
+Workflow `Migration validation (local Supabase)` run **49139733133** at commit
+`d98173374e68e6e1c04123f3dfd1a418612c0be5` — **26 passed, 0 failed, 2 unrelated
 findings**. Supabase CLI **3.6.0**, *observed* from the run's own `Show versions` step —
 this repo does **not** pin a CLI version (`supabase/setup-cli@v1` with
 `version: latest`), so 3.6.0 is a snapshot of `latest` on 2026-12-13 and not an enforced
-pin. Superseded: `49135278316`, `49134940543`, `49130950590`, `49126494782`,
+pin. Superseded: `49137146798`, `49135278316`, `49134940543`, `49130950590`, `49126494782`,
 `49126059165` and `49120296070`, each of which validated an earlier revision.
 Post-migration changes are comments and documentation only — verified: zero executable
 SQL lines differ.

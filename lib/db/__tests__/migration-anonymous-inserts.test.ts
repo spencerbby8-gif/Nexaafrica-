@@ -1,0 +1,488 @@
+/**
+ * MIGRATION SAFETY: does the 2026-12-12 hardening migration break signup?
+ *
+ * These tests execute the REAL migration file
+ * (`supabase/migrations/20261212000000_hardening_anonymous_inserts.sql`) against a
+ * REAL Postgres (PGlite/WASM), on top of a faithful reproduction of the Supabase
+ * environment that decides the answer:
+ *
+ *   - the Supabase roles (anon, authenticated, service_role + BYPASSRLS,
+ *     supabase_auth_admin) and their schema/table grants;
+ *   - the `auth` schema with `auth.users` and Supabase's own `auth.uid()` /
+ *     `auth.jwt()`, implemented from the `request.jwt.claim.*` GUCs;
+ *   - RLS enabled AND FORCED on public.profiles;
+ *   - the pre-existing `handle_new_user()` SECURITY DEFINER trigger from
+ *     migration 004, plus the pre-existing PARTIAL unique share_token index from
+ *     migration 20260723080000.
+ *
+ * Why this exists. The first draft of the migration rejected the legitimate
+ * profile insert performed by `handle_new_user()`: that function is SECURITY
+ * DEFINER and owned by the migration role, so `current_user` inside it is
+ * `postgres` — never `service_role` — and the Auth signup transaction carries no
+ * `request.jwt.claim.sub`. The guard saw "no subject", raised 42501, and the
+ * `insert into auth.users` failed. Every signup would have been unable to create
+ * an account, and no route-level test could have shown it: the failure is inside
+ * Postgres.
+ *
+ * Known limitation of the harness: PGlite dispatches triggers as the table owner,
+ * so it cannot observe a role switch *caused by* a trigger. Where a test needs a
+ * specific `current_user`, it exercises the guard's decision function under
+ * `set local role` instead, and says so. No `current_user = 'service_role'`
+ * assertion is made against a trigger-invoked path, because that cannot be
+ * observed faithfully here.
+ */
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import { PGlite } from '@electric-sql/pglite'
+
+const MIGRATION = readFileSync(
+  fileURLToPath(new URL('../../../supabase/migrations/20261212000000_hardening_anonymous_inserts.sql', import.meta.url)),
+  'utf8',
+)
+
+const USER = '11111111-1111-4111-8111-111111111111'
+const OTHER = '22222222-2222-4222-8222-222222222222'
+const JOB = '33333333-3333-4333-8333-333333333333'
+
+const ROLES = `
+  create role anon nologin;
+  create role authenticated nologin;
+  create role service_role nologin;
+  create role supabase_auth_admin nologin;
+  alter role service_role bypassrls;
+`
+
+const AUTH = `
+  create schema if not exists auth;
+  create or replace function auth.uid() returns uuid language sql stable as $$
+    select coalesce(
+      nullif(current_setting('request.jwt.claim.sub', true), ''),
+      nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'
+    )::uuid
+  $$;
+  create table auth.users (
+    id uuid primary key default gen_random_uuid(),
+    email text,
+    raw_user_meta_data jsonb default '{}'::jsonb,
+    created_at timestamptz default now()
+  );
+  grant usage on schema auth to supabase_auth_admin, service_role, authenticated, anon;
+  grant all on all tables in schema auth to supabase_auth_admin, service_role, postgres;
+`
+
+const APP = `
+  create table public.profiles (
+    id uuid primary key references auth.users (id) on delete cascade,
+    full_name text, country text, headline text, summary text,
+    cv_storage_path text,
+    status text not null default 'incomplete'
+      check (status in ('incomplete','parsing','ready','failed')),
+    completed_at timestamptz,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now(),
+    raw_cv_text text, share_token text
+  );
+  create table public.jobs (id uuid primary key default gen_random_uuid(), title text);
+  create table public.saved_jobs (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null references auth.users (id) on delete cascade,
+    job_id uuid not null references public.jobs (id) on delete cascade,
+    created_at timestamptz not null default now()
+  );
+
+  alter table public.profiles enable row level security;
+  alter table public.profiles force row level security;
+  create policy "profiles owner insert" on public.profiles
+    for insert with check (auth.uid() = id);
+  alter table public.saved_jobs enable row level security;
+  alter table public.saved_jobs force row level security;
+  create policy "saved_jobs owner insert" on public.saved_jobs
+    for insert with check (auth.uid() = user_id);
+
+  -- Pre-existing partial unique index from migration 20260723080000.
+  create unique index if not exists profiles_share_token_unique
+    on public.profiles (share_token) where share_token is not null;
+
+  grant usage on schema public to anon, authenticated, service_role;
+  grant select, insert, update on public.profiles to authenticated;
+  grant select, insert, delete on public.saved_jobs to authenticated;
+  grant all on public.profiles, public.saved_jobs, public.jobs to service_role;
+`
+
+const SIGNUP = `
+  create or replace function public.handle_new_user() returns trigger
+  language plpgsql security definer set search_path = public as $$
+  begin
+    insert into public.profiles (id, full_name)
+    values (new.id, coalesce(new.raw_user_meta_data->>'full_name', new.raw_user_meta_data->>'name'))
+    on conflict (id) do nothing;
+    return new;
+  end;
+  $$;
+  create trigger on_auth_user_created
+    after insert on auth.users
+    for each row execute function public.handle_new_user();
+`
+
+async function fresh() {
+  const db = await PGlite.create()
+  await db.exec(ROLES)
+  await db.exec(AUTH)
+  await db.exec(APP)
+  await db.exec(SIGNUP)
+  await db.exec(MIGRATION)
+  return db
+}
+
+/** Run `fn` as `role` with transaction-local JWT GUCs. */
+async function as<T>(
+  db: PGlite,
+  role: string,
+  fn: () => Promise<T>,
+  gucs: Record<string, string> = {},
+): Promise<{ ok: true; out: T } | { ok: false; error: string }> {
+  const sets = Object.entries(gucs).map(([k, v]) => `select set_config('${k}', '${v}', true);`).join('\n')
+  await db.exec('begin;')
+  try {
+    await db.exec(`set local role ${role};`)
+    if (sets) await db.exec(sets)
+    const out = await fn()
+    await db.exec('commit;')
+    return { ok: true, out }
+  } catch (e: any) {
+    try { await db.exec('rollback;') } catch {}
+    return { ok: false, error: String(e.message ?? e).split('\n')[0] }
+  } finally {
+    try { await db.exec('reset role;') } catch {}
+  }
+}
+
+/** Seed users without firing the signup trigger, for tests about profiles only. */
+async function seedUsers(db: PGlite, ids: string[]) {
+  await db.exec('alter table auth.users disable trigger on_auth_user_created;')
+  for (const id of ids) {
+    await db.exec(`insert into auth.users (id, email) values ('${id}', '${id}@example.test');`)
+  }
+  await db.exec('alter table auth.users enable trigger on_auth_user_created;')
+  await db.exec('delete from public.profiles;')
+}
+
+const SUB = { 'request.jwt.claim.sub': USER, 'request.jwt.claim.role': 'authenticated' }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 1. SIGNUP MUST KEEP WORKING — the regression this migration nearly shipped
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('1. signup still creates a profile (the handle_new_user path)', () => {
+  it.each([
+    ['supabase_auth_admin with the sub GUC (documented GoTrue path)', 'supabase_auth_admin', {
+      'request.jwt.claim.sub': USER,
+      'request.jwt.claim.role': 'authenticated',
+      'request.jwt.claims': `{"sub":"${USER}","role":"authenticated"}`,
+    }],
+    ['supabase_auth_admin with NO sub GUC (the feared case)', 'supabase_auth_admin', {}],
+    ['postgres owner with NO sub GUC', 'postgres', {}],
+    ['service_role with NO sub GUC', 'service_role', { 'request.jwt.claim.role': 'service_role' }],
+  ])('%s', async (_label, role, gucs) => {
+    const db = await fresh()
+    const r = await as(db, role, () =>
+      db.query(
+        `insert into auth.users (id, email, raw_user_meta_data)
+         values ('${USER}','signup@example.test','{"full_name":"Ada Lovelace"}'::jsonb)`,
+      ),
+      gucs as Record<string, string>,
+    )
+    expect(r, 'inserting auth.users must not raise').toMatchObject({ ok: true })
+
+    const p = await db.query<{ id: string; full_name: string; status: string }>(
+      'select id, full_name, status from public.profiles',
+    )
+    expect(p.rows).toHaveLength(1)
+    expect(p.rows[0].id).toBe(USER)
+    expect(p.rows[0].full_name).toBe('Ada Lovelace')
+    // The guard must still stamp the default it owns.
+    expect(p.rows[0].status).toBe('incomplete')
+    await db.close()
+  })
+
+  it('the exact pre-fix failure is reproduced when the signup exemption is removed', async () => {
+    // Guards against a future edit that re-breaks signup: simulate the draft that
+    // only recognised service_role by deleting the trusted-signup branch.
+    const db = await PGlite.create()
+    await db.exec(ROLES); await db.exec(AUTH); await db.exec(APP); await db.exec(SIGNUP)
+    await db.exec(MIGRATION)
+    await db.exec(`
+      create or replace function public.nexa_is_trusted_signup(p_id uuid) returns boolean
+      language sql stable set search_path = public as $$ select false $$;
+    `)
+    const r = await as(db, 'supabase_auth_admin', () =>
+      db.query(`insert into auth.users (id, email) values ('${USER}','x@example.test')`),
+    )
+    expect(r.ok).toBe(false)
+    expect((r as any).error).toMatch(/anonymous insert is not permitted/)
+    await db.close()
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 2. ANONYMOUS WRITES STAY BLOCKED — the protection must not be weakened
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('2. anonymous profile inserts are rejected', () => {
+  it('anon is refused by privilege before any policy or trigger', async () => {
+    const db = await fresh()
+    const r = await as(db, 'anon', () =>
+      db.query(`insert into public.profiles (id, full_name) values ('${USER}','anon')`),
+    )
+    expect(r.ok).toBe(false)
+    expect((r as any).error).toMatch(/permission denied/)
+    await db.close()
+  })
+
+  it('the trigger still refuses anon even after an explicit GRANT and a permissive policy', async () => {
+    const db = await fresh()
+    // The scenario the migration exists for: someone later re-opens the table.
+    await db.exec(`
+      grant insert on public.profiles to anon;
+      create policy "anon permissive" on public.profiles for insert to anon with check (true);
+    `)
+    const r = await as(db, 'anon', () =>
+      db.query(`insert into public.profiles (id, full_name) values ('${USER}','anon')`),
+    )
+    expect(r.ok).toBe(false)
+    // Must be the guard's own error, not an incidental permission error: a guard
+    // that fails closed must fail with its own message.
+    expect((r as any).error).toMatch(/anonymous insert is not permitted/)
+    await db.close()
+  })
+
+  it('an authenticated role carrying no JWT subject is treated as anonymous', async () => {
+    const db = await fresh()
+    await seedUsers(db, [USER])
+    const r = await as(db, 'authenticated', () =>
+      db.query(`insert into public.profiles (id, full_name) values ('${USER}','no-sub')`),
+      { 'request.jwt.claim.role': 'authenticated' },
+    )
+    expect(r.ok).toBe(false)
+    expect((r as any).error).toMatch(/anonymous insert is not permitted/)
+    await db.close()
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 3 & 4. OWNERSHIP
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('3 & 4. authenticated users may insert only their own profile', () => {
+  it('accepts the caller acting as themselves', async () => {
+    const db = await fresh()
+    await seedUsers(db, [USER, OTHER])
+    const r = await as(db, 'authenticated', () =>
+      db.query(`insert into public.profiles (id, full_name) values ('${USER}','Mine')`),
+      SUB,
+    )
+    expect(r).toMatchObject({ ok: true })
+    await db.close()
+  })
+
+  it('refuses a profile for another account', async () => {
+    const db = await fresh()
+    await seedUsers(db, [USER, OTHER])
+    const r = await as(db, 'authenticated', () =>
+      db.query(`insert into public.profiles (id, full_name) values ('${OTHER}','Not mine')`),
+      SUB,
+    )
+    expect(r.ok).toBe(false)
+    expect((r as any).error).toMatch(/id must equal the authenticated subject/)
+    await db.close()
+  })
+
+  it('accepts a subject supplied only via the aggregate claims GUC', async () => {
+    // Newer PostgREST sets request.jwt.claims and not the per-claim GUC. Reading
+    // only the per-claim one would misclassify a real user as anonymous.
+    const db = await fresh()
+    await seedUsers(db, [USER])
+    const r = await as(db, 'authenticated', () =>
+      db.query(`insert into public.profiles (id, full_name) values ('${USER}','claims-only')`),
+      { 'request.jwt.claims': `{"sub":"${USER}","role":"authenticated"}` },
+    )
+    expect(r).toMatchObject({ ok: true })
+    await db.close()
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 5. SERVICE ROLE
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('5. legitimate service-role operations still work', () => {
+  it('inserts a profile with no JWT subject and preserves an explicit status', async () => {
+    const db = await fresh()
+    await seedUsers(db, [USER])
+    const r = await as(db, 'service_role', () =>
+      db.query(`insert into public.profiles (id, full_name, status) values ('${USER}','svc','ready')`),
+      { 'request.jwt.claim.role': 'service_role' },
+    )
+    expect(r).toMatchObject({ ok: true })
+    const p = await db.query<{ status: string }>(`select status from public.profiles where id='${USER}'`)
+    expect(p.rows[0].status).toBe('ready')
+    await db.close()
+  })
+
+  it('falls back to the guard-owned default when no status is supplied', async () => {
+    const db = await fresh()
+    await seedUsers(db, [USER])
+    await as(db, 'service_role', () =>
+      db.query(`insert into public.profiles (id, full_name) values ('${USER}','svc')`),
+      { 'request.jwt.claim.role': 'service_role' },
+    )
+    const p = await db.query<{ status: string }>(`select status from public.profiles where id='${USER}'`)
+    expect(p.rows[0].status).toBe('incomplete')
+    await db.close()
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 6. saved_jobs
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('6. saved_jobs ownership and database-generated created_at', () => {
+  async function seeded() {
+    const db = await fresh()
+    await seedUsers(db, [USER, OTHER])
+    await db.exec(`insert into public.jobs (id, title) values ('${JOB}','Job')`)
+    return db
+  }
+
+  it('a user saves their own job', async () => {
+    const db = await seeded()
+    const r = await as(db, 'authenticated', () =>
+      db.query(`insert into public.saved_jobs (user_id, job_id) values ('${USER}','${JOB}')`), SUB,
+    )
+    expect(r).toMatchObject({ ok: true })
+    await db.close()
+  })
+
+  it('a backdated created_at is overwritten by the database', async () => {
+    const db = await seeded()
+    await as(db, 'authenticated', () =>
+      db.query(
+        `insert into public.saved_jobs (user_id, job_id, created_at)
+         values ('${USER}','${JOB}','1999-01-01T00:00:00Z')`,
+      ), SUB,
+    )
+    const r = await db.query<{ created_at: Date }>('select created_at from public.saved_jobs')
+    const stored = r.rows[0].created_at
+    expect(stored.getUTCFullYear()).toBeGreaterThan(2000)
+    expect(Math.abs(Date.now() - stored.getTime())).toBeLessThan(120_000)
+    await db.close()
+  })
+
+  it('a user cannot save a job on another account', async () => {
+    const db = await seeded()
+    const r = await as(db, 'authenticated', () =>
+      db.query(`insert into public.saved_jobs (user_id, job_id) values ('${OTHER}','${JOB}')`), SUB,
+    )
+    expect(r.ok).toBe(false)
+    expect((r as any).error).toMatch(/user_id must equal the authenticated subject/)
+    await db.close()
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 7. share_token index against existing data
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('7. the share_token unique index is safe against existing data', () => {
+  it('applies over 28 rows / 15 tokens / 13 NULLs and collapses to ONE index', async () => {
+    const db = await PGlite.create()
+    // Seed the measured production shape BEFORE the migration runs.
+    await db.exec(ROLES); await db.exec(AUTH); await db.exec(APP); await db.exec(SIGNUP)
+    await db.exec('alter table auth.users disable trigger on_auth_user_created;')
+    await db.exec(`
+      insert into auth.users (id, email)
+        select gen_random_uuid(), 'u' || g || '@example.test' from generate_series(1,28) g;
+      with numbered as (select id, row_number() over (order by id) as n from auth.users)
+      insert into public.profiles (id, share_token)
+        select id, case when n <= 15 then 'tok-' || n else null end from numbered;
+    `)
+    const before = await db.query<{ total: number; with_token: number; distinct_tokens: number }>(`
+      select count(*)::int total, count(share_token)::int with_token,
+             count(distinct share_token)::int distinct_tokens from public.profiles`)
+    expect(before.rows[0]).toMatchObject({ total: 28, with_token: 15, distinct_tokens: 15 })
+
+    await db.exec(MIGRATION)
+
+    const idx = await db.query<{ indexname: string; indexdef: string }>(`
+      select indexname, indexdef from pg_indexes
+      where tablename='profiles' and indexdef ilike '%share_token%'`)
+    // ONE index, not two names for the same rule (the first draft added a second).
+    expect(idx.rows).toHaveLength(1)
+    expect(idx.rows[0].indexname).toBe('profiles_share_token_unique')
+    expect(idx.rows[0].indexdef).toMatch(/WHERE \(share_token IS NOT NULL\)/)
+    await db.close()
+  })
+
+  it('rejects a duplicate token but still permits many NULLs', async () => {
+    const db = await fresh()
+    await seedUsers(db, [USER, OTHER])
+    // seedUsers clears profiles, so the rows must be (re)created before the
+    // duplicate can exist. Asserting on an UPDATE that matched 0 rows would pass
+    // vacuously - which is exactly what this test did on its first run.
+    // Profile writes need a JWT subject or a service-role session; a bare
+    // postgres session is (correctly) treated as anonymous by the guard.
+    const seeded = await as(db, 'service_role', () =>
+      db.query(`insert into public.profiles (id, share_token) values
+        ('${USER}','dup'), ('${OTHER}','other')`),
+    )
+    expect(seeded).toMatchObject({ ok: true })
+    const dup = await db
+      .exec(`update public.profiles set share_token='dup' where id='${OTHER}'`)
+      .then(() => ({ ok: true }))
+      .catch((e: any) => ({ ok: false, error: String(e.message) }))
+    expect(dup.ok, 'a duplicate share_token must be rejected').toBe(false)
+    expect((dup as any).error).toMatch(/duplicate key value/)
+
+    // Several NULL tokens must remain legal (the 13 production rows).
+    const db2 = await fresh()
+    await seedUsers(db2, [USER, OTHER])
+    const twoNulls = await as(db2, 'service_role', () =>
+      db2.query(`insert into public.profiles (id) values ('${USER}'), ('${OTHER}')`),
+    )
+    expect(twoNulls).toMatchObject({ ok: true })
+    const n = await db2.query<{ c: number }>('select count(*)::int c from public.profiles where share_token is null')
+    expect(n.rows[0].c).toBe(2)
+    await db.close(); await db2.close()
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 8. the trusted-signup predicate itself
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('8. nexa_is_trusted_signup cannot be reached by an API caller', () => {
+  it('returns false at trigger depth 0 for every role', async () => {
+    // Direct invocation is the closest faithful proxy available in PGlite for
+    // "an API caller", which never runs inside a trigger at all.
+    const db = await fresh()
+    for (const role of ['anon', 'authenticated', 'service_role', 'postgres']) {
+      const r = await as(db, role, () =>
+        db.query<{ v: boolean }>(`select public.nexa_is_trusted_signup('${USER}') v`),
+      )
+      expect(r.ok, `role ${role} should be able to evaluate the predicate`).toBe(true)
+      expect((r as any).out.rows[0].v, `role ${role} must not be trusted at depth 0`).toBe(false)
+    }
+    await db.close()
+  })
+
+  it('is the only thing that changes between the broken and fixed behaviour', async () => {
+    // Documented contract: the signup path is gated on this predicate, so a
+    // future edit that weakens it shows up as a signup failure above.
+    const db = await fresh()
+    const r = await db.query<{ src: string }>(`
+      select prosrc src from pg_proc where proname='nexa_is_trusted_signup'`)
+    expect(r.rows[0].src).toMatch(/pg_trigger_depth/)
+    await db.close()
+  })
+})

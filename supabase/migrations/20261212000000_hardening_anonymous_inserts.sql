@@ -39,6 +39,45 @@
 -- (the 13 "duplicate" rows are the NULL ones, which a unique index allows).
 -- The index is therefore safe to add.
 --
+-- NOTE (isolated run): production ALREADY has a partial unique index on this
+-- column with the same semantics, created by
+-- 20260723080000_profile_versions_and_share.sql as
+-- `profiles_share_token_unique ... where share_token is not null`. The first
+-- draft of this migration added a SECOND, differently-named full index over the
+-- same column, which would have been a redundant duplicate btree (extra write
+-- amplification, two names for one rule) rather than an error. This migration now
+-- targets the existing name and predicate, so it is a genuine no-op where that
+-- index already exists and still creates one where it does not.
+--
+-- SIGNUP COMPATIBILITY (found by running this migration in an isolated
+-- Postgres against the real handle_new_user() trigger):
+--
+--   The guard as first drafted BROKE SIGNUP. handle_new_user() is SECURITY
+--   DEFINER and owned by the migration role, so inside it `current_user` is
+--   `postgres`, not `service_role`, and the Auth signup transaction carries no
+--   `request.jwt.claim.sub`. The guard therefore saw subj IS NULL, raised 42501,
+--   and the insert into auth.users failed — i.e. every new user would have been
+--   unable to create an account:
+--
+--       profiles.insert: anonymous insert is not permitted
+--         PL/pgSQL function nexa_profiles_insert_guard() line 16 at RAISE
+--         PL/pgSQL function handle_new_user() line 3 at SQL statement
+--
+--   Exempting `current_user = 'service_role'` alone does NOT fix this: the
+--   owner's role is not service_role. The fix is an explicit, narrow
+--   "trusted signup" path that is only available to an insert performed from
+--   *inside a nested trigger* — which is exactly what the auth.users AFTER
+--   INSERT trigger is, and something an API caller can never be. It is
+--   deliberately NOT a relaxation of the anonymous rule:
+--
+--     * anon and authenticated requests execute at trigger depth 0, so they can
+--       never reach it, whatever privileges they are granted;
+--     * it additionally requires profiles.id to name an EXISTING auth.users row,
+--       so it can only ever materialise the profile for a real signup;
+--     * it requires the executing role to be one that can already write
+--       auth.users (postgres / service_role / supabase_auth_admin), so an
+--       attacker-defined trigger owned by an ordinary role does not qualify.
+--
 -- Deliberately NOT changed: profiles.status and profiles.share_token remain
 -- writable by the authenticated user because the share-link flow persists them
 -- through the user-scoped client (lib/profile/queries.ts). Narrowing those
@@ -49,11 +88,18 @@
 -- CREATE, the index uses IF NOT EXISTS.
 -- Rollback: drop the two triggers and the index, then drop the helper functions.
 
+-- Newer PostgREST/GoTrue versions set only `request.jwt.claims` (the aggregate
+-- JSON) and not the per-claim `request.jwt.claim.sub`. Reading the aggregate as a
+-- fallback keeps an authenticated user from being mistaken for an anonymous one;
+-- it reads the SAME verified token, so it does not widen access.
 create or replace function public.nexa_jwt_subject() returns uuid
 language sql stable
 set search_path = public
 as $$
-  select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+  select coalesce(
+    nullif(current_setting('request.jwt.claim.sub', true), ''),
+    nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'
+  )::uuid
 $$;
 
 -- Supabase derives the Postgres role from the JWT, so a service-role key
@@ -66,6 +112,46 @@ as $$
   select coalesce(current_user = 'service_role', false)
 $$;
 
+-- Is this INSERT the trusted signup path?
+--
+-- True only when ALL of the following hold:
+--   1. we are nested inside another trigger's execution (trigger depth > 1),
+--      i.e. a row is being written on behalf of a trigger, not a caller;
+--   2. the executing role could itself write auth.users — postgres (the owner of
+--      handle_new_user), service_role, or supabase_auth_admin. An ordinary role
+--      that defines its own trigger does not qualify.
+--
+-- A PostgREST request (anon or authenticated) runs at trigger depth 0 and can
+-- satisfy neither condition.
+--
+-- An earlier draft also required an EXISTS check against auth.users. That was
+-- REMOVED for two reasons: `profiles.id` is already a foreign key to
+-- auth.users(id) (migration 004), so a row cannot name a non-existent account —
+-- the check was redundant; and it made the guard depend on the caller holding
+-- SELECT on auth.users, which turned an anonymous insert's expected 42501 into a
+-- "permission denied for table users" error. A guard must fail closed with its
+-- own error, not fail open-ish by raising an unrelated one.
+create or replace function public.nexa_is_trusted_signup(p_id uuid) returns boolean
+language plpgsql stable
+set search_path = public
+as $$
+begin
+  -- Nested trigger execution is the discriminator. An API caller is depth 0.
+  if coalesce(pg_trigger_depth() <= 1, true) then
+    return false;
+  end if;
+
+  -- The executing role must be one that can already write auth.users.
+  return coalesce(
+    current_user in ('postgres', 'service_role', 'supabase_auth_admin'),
+    false
+  );
+exception
+  when others then
+    return false;
+end;
+$$;
+
 -- profiles ---------------------------------------------------------------
 create or replace function public.nexa_profiles_insert_guard() returns trigger
 language plpgsql
@@ -75,6 +161,18 @@ declare
   subj uuid := public.nexa_jwt_subject();
 begin
   if public.nexa_is_service_role() then
+    if new.status is null then
+      new.status := 'incomplete';
+    end if;
+    new.updated_at := now();
+    return new;
+  end if;
+
+  -- The auth.users AFTER INSERT trigger creates the profile inside a nested
+  -- trigger with no JWT subject. Without this branch SIGNUP IS BROKEN (see the
+  -- header). It cannot be reached by an anon/authenticated caller: those execute
+  -- at trigger depth 0.
+  if subj is null and public.nexa_is_trusted_signup(new.id) then
     if new.status is null then
       new.status := 'incomplete';
     end if;
@@ -141,5 +239,7 @@ create trigger nexa_saved_jobs_insert_guard
   for each row execute function public.nexa_saved_jobs_insert_guard();
 
 -- share-token uniqueness --------------------------------------------------
-create unique index if not exists profiles_share_token_key
-  on public.profiles (share_token);
+-- Same name and predicate as 20260723080000: "already exists" here is success,
+-- not a silent conflict with a second index over the same column.
+create unique index if not exists profiles_share_token_unique
+  on public.profiles (share_token) where share_token is not null;

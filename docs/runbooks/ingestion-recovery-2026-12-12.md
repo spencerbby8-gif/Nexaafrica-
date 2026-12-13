@@ -4,11 +4,14 @@
 Supersedes v1 (2026-12-12). Requires its own explicit authorization.
 
 **Patch under review:** PR #67, branch `recovery/2026-12-12-marketplace`,
-code commit **`0b4638fef2d6aff1a7ff307886e8d58e4411b657`** (the three
-release-blocker fixes). This documentation update is the commit immediately
-following it; consult PR #67's head for the exact branch tip. Preview and verifier
-results for this exact code commit are recorded below. **Not merged, not
-deployed.**
+branch tip **`8359698a71b5210b61717b997f4e8c18770be171`**, which is the three
+release-blocker fixes (`0b4638f`) plus the documentation re-point. Preview
+`dpl_BqNohkMaBRewphg6TtxZ2vcVG9gr` (`https://v0-nexa-platform-architecture-bke708p88.vercel.app`) built from that exact SHA: `20 passed / 0 failed / 3 advisory`.
+**Not merged, not deployed.**
+
+> This document is prose only. `8359698` is the last commit whose *code* and *preview* were
+> verified together; documentation commits after it change no runtime behaviour.
+
 
 > Every earlier revision of this runbook cited HEAD `9b489bb` with preview
 > `dpl_6wX3wK1UjuLQeCrJa5sVnk7Nv2sy`

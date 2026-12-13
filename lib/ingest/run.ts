@@ -839,6 +839,81 @@ export async function runRemoteBoards(concurrency = 2): Promise<SourceResult[]> 
   return results
 }
 
+// ========== Bounded execution: one source, or one connector family ==========
+//
+// The recovery runbook required a genuine single-source probe. Before this,
+// `/api/ingest/run?source=...` did not exist, and the default `tier=1` ran every
+// Tier 1 source — so an operator asking for one source silently got all of
+// them. These helpers make the narrow request real, and are deliberately built
+// on the SAME per-source workers (`runSource`, `runRemoteBoard`,
+// `fetchRemoteBoardWithRetry`) so a single-source run is not a second,
+// divergent code path.
+
+/** `ats:slug` keys for every configured ATS connector. */
+export function listAtsSourceKeys(): string[] {
+  return INGEST_SOURCES.map((s) => `${s.ats}:${s.slug}`)
+}
+
+/** Source ids for every configured remote board (`remoteok:api`, …). */
+export function listRemoteBoardKeys(): string[] {
+  return REMOTE_BOARD_SOURCES.map((s) => s.id)
+}
+
+export function listAllSourceKeys(): string[] {
+  return [...listAtsSourceKeys(), ...listRemoteBoardKeys()]
+}
+
+export function findAtsSource(key: string): IngestSource | undefined {
+  return INGEST_SOURCES.find((s) => `${s.ats}:${s.slug}` === key)
+}
+
+export function findRemoteBoard(key: string): RemoteBoardSource | undefined {
+  return REMOTE_BOARD_SOURCES.find((s) => s.id === key)
+}
+
+function notFoundResult(key: string): SourceResult {
+  return {
+    source: key,
+    ok: false,
+    fetched: 0,
+    inserted: 0,
+    skipped: 0,
+    rejected: 0,
+    error: `source_not_found: ${key}`,
+  }
+}
+
+/**
+ * Run exactly one source. Resolves the key against the ATS catalogue first,
+ * then remote boards. An unknown key returns a single failed `SourceResult`
+ * and contacts nothing — it never degrades into a wider run.
+ */
+export async function runOneSource(key: string): Promise<SourceResult[]> {
+  const atsSource = findAtsSource(key)
+  if (atsSource) return [await runSource(atsSource)]
+  const board = findRemoteBoard(key)
+  if (board) {
+    if (!board.enabled) {
+      return [{ ...notFoundResult(key), error: `source_disabled: ${key}` }]
+    }
+    return [await runRemoteBoard(board as any)]
+  }
+  return [notFoundResult(key)]
+}
+
+/** Run every configured connector for one ATS family (e.g. `greenhouse`). */
+export async function runAtsFamily(ats: string): Promise<SourceResult[]> {
+  const members = INGEST_SOURCES.filter((s) => s.ats === ats)
+  if (members.length === 0) return [notFoundResult(`ats:${ats}`)]
+  const results: SourceResult[] = []
+  const concurrency = 4
+  for (let i = 0; i < members.length; i += concurrency) {
+    const chunk = members.slice(i, i + concurrency)
+    results.push(...(await Promise.all(chunk.map(runSource))))
+  }
+  return results
+}
+
 export async function runAllTier1(): Promise<SourceResult[]> {
   console.log('[acquisition] Starting Tier 1: ATS + Remote Boards')
   const [atsResults, remoteResults] = await Promise.all([

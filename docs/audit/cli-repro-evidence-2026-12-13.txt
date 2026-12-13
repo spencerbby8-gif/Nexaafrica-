@@ -4,6 +4,9 @@ CLI / psql reproduction evidence — 2026-12-13
 Environment
 -----------
   Supabase CLI : 3.6.0  (npx supabase@3.6.0)
+                 Runs: procedure-validation run 49139733133 at d981733; latest
+                 documentation revalidation 49139982535 at 9974883. Both green
+                 (26 passed / 0 failed / 2 unrelated), identical executable SQL.
                  NOTE: this repo does NOT pin a CLI version. .github/workflows/
                  migration-validation.yml uses supabase/setup-cli@v1 with
                  `version: latest`. 3.6.0 is the version OBSERVED from the
@@ -74,7 +77,8 @@ State after the collision:
      transactional as a whole. A failed push leaves the database ahead of its
      own history.
 
-SECTION 3 — The supported path: psql apply, then migration repair
+SECTION 3 — The documented candidate procedure: psql apply, then migration repair
+            (candidate only: reproduced against the partial clone, never production)
 ------------------------------------------------------------------
 All three tests run against a disposable schema clone carrying the exact 43-row
 ledger AND production's real application schema for the affected objects:
@@ -145,6 +149,15 @@ ledger AND production's real application schema for the affected objects:
      handle_new_user_marked=false  ledger=43 (43, untouched by schema steps)
   profiles_share_token_unique SURVIVED: count stayed 1. It is pre-existing
   (20260723080000) and is never dropped.
+
+LIMITATIONS PRESERVED (all four remain open)
+-------------------------------------------
+  1. The schema clone is PARTIAL — it reproduces the exact 43-row ledger and the
+     objects this migration touches, not all of production.
+  2. Production application is UNTESTED — no production credential, write or migration.
+  3. Hosted GoTrue remains UNVERIFIED — local stack only; a simulated signup on a
+     plain psql session fails closed, which does not stand in for GoTrue's connection.
+  4. The 43-versus-58 migration drift remains UNRESOLVED.
 
 NOT PROVEN HERE
 ---------------

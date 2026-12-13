@@ -5,15 +5,22 @@
 Production application and rollback are specified separately, from read-only
 inspection of the live project: `docs/audit/production-apply-rollback-2026-12-13.md`.
 
-Workflow `Migration validation (local Supabase)` run **49139733133** at commit
-`d98173374e68e6e1c04123f3dfd1a418612c0be5` — **26 passed, 0 failed, 2 unrelated
-findings**. Supabase CLI **3.6.0**, *observed* from the run's own `Show versions` step —
-this repo does **not** pin a CLI version (`supabase/setup-cli@v1` with
-`version: latest`), so 3.6.0 is a snapshot of `latest` on 2026-12-13 and not an enforced
-pin. Superseded: `49137146798`, `49135278316`, `49134940543`, `49130950590`, `49126494782`,
-`49126059165` and `49120296070`, each of which validated an earlier revision.
-Post-migration changes are comments and documentation only — verified: zero executable
-SQL lines differ.
+**Two runs, deliberately distinguished:**
+
+| run | commit | role | result |
+|---|---|---|---|
+| `49139733133` | `d981733` | **procedure-validation run** — in force while the psql/repair reproduction and `cli-repro-evidence-2026-12-13.txt` were produced | 26 passed / 0 failed / 2 unrelated |
+| `49139982535` | `9974883` | **latest documentation revalidation** — after the final consistency pass, which touched documentation only | 26 passed / 0 failed / 2 unrelated |
+
+Both agree exactly; the executable migration is byte-identical across the two commits
+(verified: zero executable SQL lines differ). The measured numbers in this document are
+therefore valid at the current tip and were not re-derived by the later run.
+
+Supabase CLI **3.6.0**, *observed* from each run's own `Show versions` step — this repo
+does **not** pin a CLI version (`supabase/setup-cli@v1` with `version: latest`), so 3.6.0
+is a snapshot of `latest` on 2026-12-13 and not an enforced pin. Superseded:
+`49137146798`, `49135278316`, `49134940543`, `49130950590`, `49126494782`, `49126059165`
+and `49120296070`, each of which validated an earlier revision of the migration.
 On a free
 GitHub-hosted `ubuntu-latest` runner, against a **real local Supabase stack**
 (`supabase start`: real Postgres 15, real GoTrue, real PostgREST, real Kong).

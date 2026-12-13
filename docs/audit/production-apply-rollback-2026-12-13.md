@@ -4,14 +4,24 @@
 nothing deployed, nothing merged. This is a procedure for a human to run after separate
 approval.
 
-Applies to the pushed tip **`d98173374e68e6e1c04123f3dfd1a418612c0be5`** and valid for
-validation run **`49139733133`** (26 passed / 0 failed / 2 unrelated findings).
+Applies to the pushed tip **`997488366b290bdc8fe2768ec80fcd71ca38882f`**.
+
+**Two runs matter, and they are different things:**
+
+| run | commit | what it validated | result |
+|---|---|---|---|
+| `49139733133` | `d981733` | **procedure-validation run** — the run in force while the psql/repair reproduction and evidence file were produced | 26 passed / 0 failed / 2 unrelated |
+| `49139982535` | `9974883` | **latest documentation revalidation** — re-run after this consistency pass touched only docs | 26 passed / 0 failed / 2 unrelated |
+
+The executable migration is byte-identical across both (documentation-only commits), and
+the two runs agree exactly. The reproduction evidence below was produced against
+CLI 3.6.0 during the `49139733133` period; nothing about it changed in the later pass.
 
 ## CLI version — a floating `latest`, not a pin
 
 The repository does **not** pin a Supabase CLI version.
 `.github/workflows/migration-validation.yml` uses `supabase/setup-cli@v1` with
-`version: latest`. **3.6.0** is the version *observed* from run `49139733133`'s own
+`version: latest`. **3.6.0** is the version *observed* from run `49139982535`'s own
 `Show versions` step, and it is the version every reproduction below used
 (`npx supabase@3.6.0`). It is a snapshot of `latest` on 2026-12-13, **not** a
 repo-enforced pin — a future run may resolve a different CLI, and any behavioural claim
@@ -20,6 +30,11 @@ here is specific to 3.6.0.
 ---
 
 ## 1. `supabase db push` is NOT usable here — tested, and it fails
+
+**Verdict: every tested `db push` path fails.** Plain, `--include-all`, and one-file
+workdir alike — each was run against the exact 43-row production ledger and each exits
+non-zero without applying anything. There is no `db push` invocation that reaches
+`20261212000000`.
 
 The previous revision of this document recommended a one-file workdir plus
 `db push --include-all`. **That recommendation is withdrawn: it was tested against the
@@ -72,7 +87,12 @@ database ahead of its own history — which is already production's condition.
 
 ---
 
-## 2. The supported path: `psql`, one transaction, then `migration repair`
+## 2. The documented candidate procedure: `psql`, one transaction, then `migration repair`
+
+**Candidate, not supported.** This sequence has been reproduced **only against the
+partial disposable clone** (§5.1) — never against production (§5.2). It is the only
+candidate, because every `db push` path is ruled out in §1, but "the only option tested
+on a clone" is not the same claim as "a supported path".
 
 Reproduced end to end against a disposable schema clone carrying **both** the exact
 43-row ledger **and** production's real definition of the affected objects: `profiles`
@@ -206,7 +226,8 @@ Without a TTY it refuses and changes nothing (`--yes` or `SUPABASE_YES` is requi
 a good property: it exits non-zero rather than half-applying.
 
 **Do not hand-write `insert`/`delete` against `supabase_migrations.schema_migrations`.**
-`repair` is the supported interface, maintains `version`/`name`/`statements` correctly,
+`repair` is the CLI's own supported interface for history edits, maintains
+`version`/`name`/`statements` correctly,
 and is what the CLI's own error message recommends.
 
 ### Lock analysis

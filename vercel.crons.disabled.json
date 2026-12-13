@@ -1,0 +1,30 @@
+{
+  "_comment": [
+    "Canonical cron definitions for the NEXA pipeline, kept OUTSIDE vercel.json on purpose.",
+    "vercel.json currently declares `crons: []` so the first production recovery deployment",
+    "does not reactivate scheduled ingestion or AI processing. Vercel cron is declared in",
+    "version control, not just in project settings, so an empty array removes the schedule",
+    "from the deployment that is serving production.",
+    "",
+    "Hobby plan limits that constrain what may be restored (verified 2026-12-12):",
+    "  - at most 2 cron entries per project;",
+    "  - minimum interval once per day;",
+    "  - delivery anywhere within the scheduled hour (+/-59 min), no retries.",
+    "",
+    "Re-enabling requires BOTH of the following, in this order:",
+    "  1. copy the entries below into vercel.json `crons` and merge;",
+    "  2. set PIPELINE_INGEST_SCHEDULE_ENABLED=1 and PIPELINE_AI_SCHEDULE_ENABLED=1.",
+    "Without step 2 the invocations still arrive but return 423 and do no work, which",
+    "is the intended fail-safe. Without step 1 nothing is invoked at all."
+  ],
+  "crons": [
+    {
+      "path": "/api/ingest/run?tier=1",
+      "schedule": "0 4 * * *"
+    },
+    {
+      "path": "/api/ai/process?batch=150&chain=true",
+      "schedule": "0 5 * * *"
+    }
+  ]
+}

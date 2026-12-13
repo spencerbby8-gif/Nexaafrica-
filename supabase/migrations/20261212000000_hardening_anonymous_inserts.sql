@@ -77,11 +77,18 @@
 --       'authenticated'; GoTrue signup -> depth 2, current_user 'postgres',
 --       session_user 'supabase_auth_admin'. An earlier draft of this header said
 --       depth 0, which was wrong; the conclusion is unchanged.)
---     * it additionally requires profiles.id to name an EXISTING auth.users row,
---       so it can only ever materialise the profile for a real signup;
 --     * it requires the executing role to be one that can already write
 --       auth.users (postgres / service_role / supabase_auth_admin), so an
---       attacker-defined trigger owned by an ordinary role does not qualify.
+--       attacker-defined trigger owned by an ordinary role does not qualify;
+--     * it requires the CONNECTION to be GoTrue's own
+--       (session_user = 'supabase_auth_admin'), which a PostgREST request never
+--       is;
+--     * it requires a transaction-local marker naming this exact id, set only by
+--       handle_new_user().
+--
+--     (The later revision that added conditions 3 and 4 is described under
+--     SECOND GAP below. An EXISTS probe against auth.users was considered and
+--     deliberately REMOVED — see the paragraph immediately after this list.)
 --
 -- Deliberately NOT changed: profiles.status and profiles.share_token remain
 -- writable by the authenticated user because the share-link flow persists them
@@ -91,7 +98,26 @@
 --
 -- Idempotent: functions are CREATE OR REPLACE, triggers are DROP IF EXISTS +
 -- CREATE, the index uses IF NOT EXISTS.
--- Rollback: drop the two triggers and the index, then drop the helper functions.
+--
+-- Rollback (see docs/audit/production-apply-rollback-2026-12-13.md for the full
+-- procedure). The order matters: restore handle_new_user() BEFORE dropping
+-- nexa_mark_signup(), because the migrated handle_new_user() calls it.
+--   1. drop trigger nexa_profiles_insert_guard on public.profiles;
+--   2. drop trigger nexa_saved_jobs_insert_guard on public.saved_jobs;
+--   3. create or replace function public.handle_new_user() -- UNMARKED body;
+--   4. drop function nexa_profiles_insert_guard, nexa_saved_jobs_insert_guard,
+--      nexa_is_trusted_signup, nexa_mark_signup, nexa_is_service_role,
+--      nexa_jwt_subject;
+--   5. mark the migration reverted (bookkeeping only):
+--      supabase migration repair --status reverted 20261212000000
+--
+-- DO NOT DROP profiles_share_token_unique. It is PRE-EXISTING, created by
+-- 20260723080000_profile_versions_and_share.sql and owned by that migration.
+-- The CREATE UNIQUE INDEX IF NOT EXISTS below targets the existing name and is a
+-- no-op where it already exists; it does not create the index in production and
+-- must not be treated as something this migration can undo. Dropping it on
+-- rollback would remove a unique constraint that has been enforcing
+-- share-token uniqueness since 2026-07-23.
 
 -- Newer PostgREST/GoTrue versions set only `request.jwt.claims` (the aggregate
 -- JSON) and not the per-claim `request.jwt.claim.sub`. Reading the aggregate as a
@@ -119,15 +145,37 @@ $$;
 
 -- Is this INSERT the trusted signup path?
 --
--- True only when ALL of the following hold:
---   1. we are nested inside another trigger's execution (trigger depth > 1),
---      i.e. a row is being written on behalf of a trigger, not a caller;
---   2. the executing role could itself write auth.users — postgres (the owner of
---      handle_new_user), service_role, or supabase_auth_admin. An ordinary role
---      that defines its own trigger does not qualify.
+-- True only when ALL FOUR of the following hold. The last two are what actually
+-- separate a signup from an attacker-provoked trigger chain:
 --
--- A PostgREST request (anon or authenticated) runs at trigger depth 1 and can
--- satisfy neither condition (measured, see above).
+--   1. DEPTH. We are nested inside another trigger's execution
+--      (pg_trigger_depth() > 1), i.e. a row is being written on behalf of a
+--      trigger, not directly by a caller.
+--
+--   2. ROLE. The executing role (current_user) could itself write auth.users —
+--      postgres (the owner of handle_new_user), service_role, or
+--      supabase_auth_admin. An ordinary role that defines its own trigger does
+--      not qualify.
+--
+--   3. SESSION IDENTITY. session_user = 'supabase_auth_admin' — the role the
+--      CONNECTION authenticated as, which SET ROLE cannot change and a SECURITY
+--      DEFINER wrapper cannot forge. A GoTrue signup connection measures
+--      'supabase_auth_admin'; every PostgREST request measures 'authenticator',
+--      whatever role the JWT grants. This is the discriminator that closes
+--      same-transaction delegation.
+--
+--   4. MARKER. The transaction-local marker 'nexa.signup_user' must name THIS
+--      row's id, and it is settable only by handle_new_user() via
+--      nexa_mark_signup(), whose EXECUTE is revoked from PUBLIC/anon/authenticated.
+--
+-- Conditions 1 and 2 alone are NOT sufficient — both are satisfiable by an
+-- attacker who can provoke a postgres-owned SECURITY DEFINER trigger (reproduced;
+-- see NESTED-TRIGGER BYPASS below). Conditions 3 and 4 are what make the
+-- exemption coherent rather than call-stack-shaped.
+--
+-- A PostgREST request (anon or authenticated) is refused by condition 3 before
+-- the marker is even consulted, and also fails condition 1: it measures at
+-- trigger depth 1.
 --
 -- An earlier draft also required an EXISTS check against auth.users. That was
 -- REMOVED for two reasons: `profiles.id` is already a foreign key to

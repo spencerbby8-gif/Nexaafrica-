@@ -196,12 +196,23 @@ These are pre-existing and outside this PR's scope. They are not fixed here beca
 renaming would change the ledger identity of migrations that already ran in
 production.
 
-**Production impact: none — verified read-only, 2026-12-13.** Production's ledger
-holds 43 rows and *does* contain `20260727000000` (as `truth_intelligence_cleanup`)
-and *does not* contain `20260728000000`, so a push skips the duplicate pair entirely
-and cannot collide. `ai_provider_log` and the dependent view both already exist. Both
-defects are fresh-bootstrap problems only. Full evidence:
-`docs/audit/production-apply-rollback-2026-12-13.md` §1.
+**Production impact — tested with CLI 3.6.0, not assumed. An earlier version of this
+paragraph claimed production would "skip the duplicate pair entirely and cannot
+collide". That was wrong.** Reproducing production's 43-row ledger in a disposable
+PostgreSQL 17.12 cluster and running the real `supabase db push`:
+
+- a plain push **aborts** (`Remote migration versions not found in local migrations
+  directory`, exit 1) — because of `20260727050000`, the row with no repo file;
+- after repairing that row, the duplicate pair is **still not skipped**:
+  `20260727000000_truth_intelligence_cleanup.sql` is listed as pending despite its
+  version being recorded;
+- `20261212000000` is offered only under `--include-all`, and 16th of 16.
+
+A duplicate prefix **does** collide (`23505` on `schema_migrations_pkey`), and the
+migration's SQL is committed **before** its ledger row, so a failed push leaves the
+database ahead of its own history. So these defects do affect production: they are why
+`db push` cannot be used there at all. The supported path is a single-file workdir push;
+full evidence in `docs/audit/production-apply-rollback-2026-12-13.md` §1.
 
 ## 5. Operational consequence of the migration itself
 

@@ -5,6 +5,7 @@ import { isPipelineAuthorized, pipelineAuthConfigured } from '@/lib/server/auth'
 import { createServiceClient } from '@/lib/supabase/service'
 import { pipelinePreflight } from '@/lib/server/pipeline-config'
 import { ProviderBudget, admitChainLink, signChainBudget } from '@/lib/ai/provider-budget'
+import { parseTargetJobIds, targetedBatchSize } from '@/lib/pipeline/targeted-job'
 import {
   BUDGETS,
   parseFlag,
@@ -94,6 +95,61 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'invalid_batch', message: `batch "${rawBatch}" is not a number` }, { status: 400 })
   }
 
+  // ── Targeted single-job execution ─────────────────────────────────
+  // `?jobId=<uuid>` (or a comma list in `?jobIds=`) restricts this invocation to
+  // the named queue rows. This parameter used to be accepted but never read: the
+  // route called `processAIQueue(batch)` with no `jobIds`, so a caller who asked
+  // for ONE chosen job instead processed the highest-priority pending row. That
+  // silent wrong-target behaviour is why this validation is strict and why an
+  // unusable target is a 400 rather than a fallback.
+  const target = parseTargetJobIds({
+    jobId: url.searchParams.get('jobId'),
+    jobIds: url.searchParams.get('jobIds'),
+  })
+  if (!target.ok) {
+    return NextResponse.json(
+      { error: target.code, message: target.message, nothingProcessed: true },
+      { status: 400 },
+    )
+  }
+  const targeted = target.jobIds.length > 0
+  if (targeted) {
+    // A targeted run is deliberately incompatible with the bulk side effects.
+    // Refuse rather than silently ignore: an operator who asked for both has a
+    // wrong mental model of what is about to run.
+    if (chainRequested) {
+      return NextResponse.json(
+        {
+          error: 'target_requires_bounded',
+          message: 'A targeted jobId run cannot chain; remove chain=true. Nothing was processed.',
+          nothingProcessed: true,
+        },
+        { status: 400 },
+      )
+    }
+    if (maintenanceFlag.value) {
+      return NextResponse.json(
+        {
+          error: 'target_forbids_maintenance',
+          message: 'A targeted jobId run must not run queue maintenance; remove maintenance=true. Nothing was processed.',
+          nothingProcessed: true,
+        },
+        { status: 400 },
+      )
+    }
+    if (staleFlag.value) {
+      return NextResponse.json(
+        {
+          error: 'target_forbids_stale',
+          message: 'A targeted jobId run must not run stale deactivation; remove stale=true. Nothing was processed.',
+          nothingProcessed: true,
+        },
+        { status: 400 },
+      )
+    }
+  }
+
+
   const plan = planAiExecution({ trigger, chainRequested, batchRequested, automation })
   if (!plan.ok) {
     return NextResponse.json(
@@ -101,6 +157,10 @@ export async function POST(req: Request) {
       { status: plan.status },
     )
   }
+
+  // A targeted run's batch is exactly the number of ids named, never the caller's
+  // batch value: one id must mean one queue row.
+  const effectiveBatch = targeted ? targetedBatchSize(target.jobIds) : plan.batch
 
   // ── Cumulative provider-request budget ───────────────────────────
   // A bounded run gets its own budget. A chained run must present a signed
@@ -128,8 +188,10 @@ export async function POST(req: Request) {
     providerBudget = new ProviderBudget(admitted.linkCap)
     linkReason = `chain link ${admitted.budget.depth}: ${admitted.linkCap} of ${admitted.budget.cap - admitted.budget.spent} remaining chain requests`
   } else {
-    providerBudget = new ProviderBudget(Math.min(plan.batch, BUDGETS.aiMaxModelRequestsPerInvocation))
-    linkReason = `bounded: ${providerBudget.cap} provider requests permitted this invocation`
+    providerBudget = new ProviderBudget(Math.min(effectiveBatch, BUDGETS.aiMaxModelRequestsPerInvocation))
+    linkReason = targeted
+      ? `bounded+targeted: ${providerBudget.cap} provider requests for ${effectiveBatch} named job(s)`
+      : `bounded: ${providerBudget.cap} provider requests permitted this invocation`
   }
 
   // Preflight: an invocation with no provider key cannot produce a single
@@ -158,13 +220,48 @@ export async function POST(req: Request) {
     )
   }
 
+  // ── Targeted preflight: the named job must have a pending queue row ──
+  // Without this, `processAIQueue` would select nothing and report an empty run,
+  // which is indistinguishable from "the job was already processed". Worse, an
+  // operator could believe a re-verification happened when nothing did.
+  let targetPreflight: { jobIds: string[]; pending: number; missing: string[] } | null = null
+  if (targeted) {
+    const supabase = createServiceClient()
+    const { data, error } = await supabase
+      .from('ai_processing_queue')
+      .select('job_id')
+      .eq('status', 'pending')
+      .in('job_id', target.jobIds)
+    if (error) {
+      return NextResponse.json(
+        { error: 'target_preflight_failed', message: 'Could not verify the target queue row. Nothing was processed.' },
+        { status: 503 },
+      )
+    }
+    const pendingIds = new Set(((data ?? []) as any[]).map((r) => String(r.job_id).toLowerCase()))
+    const missing = target.jobIds.filter((id) => !pendingIds.has(id))
+    targetPreflight = { jobIds: target.jobIds, pending: pendingIds.size, missing }
+    if (pendingIds.size === 0) {
+      return NextResponse.json(
+        {
+          error: 'target_not_pending',
+          message:
+            'None of the requested jobs has a pending queue row, so nothing was processed. Queue the job for re-verification first; this route never substitutes a different job.',
+          nothingProcessed: true,
+          target: targetPreflight,
+        },
+        { status: 409 },
+      )
+    }
+  }
+
   // ── Live model truth sync (chained drain head only) ──────────────
   // Bounded runs skip this: discovery + verification is itself a burst of model
   // calls, and a bounded recovery step must spend its budget on the queue.
   let modelSync: unknown = null
   let companyIntel: unknown = null
   let sourceIntel: unknown = null
-  if (plan.chain && chainDepth === 0) {
+  if (plan.chain && chainDepth === 0 && !targeted) {
     try {
       const { syncLiveModelRegistry } = await import('@/lib/ai/model-sync')
       modelSync = await syncLiveModelRegistry({
@@ -179,17 +276,24 @@ export async function POST(req: Request) {
   const started = Date.now()
   // maintenance is opt-in at the engine AND gated here: recovery runs must not
   // orphan-requeue or stale-reverify unrelated jobs.
-  const maintenancePlan = planMaintenance({ automation, requested: maintenanceFlag.value })
-  const result = await processAIQueue(plan.batch, {
+  // Targeted runs never run maintenance, regardless of env switches.
+  const maintenancePlan = targeted
+    ? { run: false, reason: 'targeted run: maintenance is not applicable' }
+    : planMaintenance({ automation, requested: maintenanceFlag.value })
+  const result = await processAIQueue(effectiveBatch, {
     maintenance: maintenancePlan.run,
-    maxRecords: plan.batch,
+    maxRecords: effectiveBatch,
     budget: providerBudget,
+    // THE fix: the selected ids are actually handed to the engine.
+    ...(targeted ? { jobIds: target.jobIds } : {}),
   })
   // REAL spend: reservations made before provider calls, not processed jobs.
   const budget = providerBudget.snapshot()
 
   // ── Stale deactivation: independently controlled ─────────────────
-  const stalePlan = planStaleDeactivation({ automation, requested: staleFlag.value })
+  const stalePlan = targeted
+    ? { run: false, reason: 'targeted run: stale deactivation is not applicable' }
+    : planStaleDeactivation({ automation, requested: staleFlag.value })
   let stale: unknown = stalePlan.run ? null : { skipped: true, reason: stalePlan.reason }
   if (stalePlan.run) {
     try {
@@ -201,7 +305,7 @@ export async function POST(req: Request) {
 
   // Learning refresh belongs with the chained drain head only; it is a bulk
   // recompute and has no place in a bounded recovery step.
-  if (plan.chain && chainDepth === 0) {
+  if (plan.chain && chainDepth === 0 && !targeted) {
     try {
       const { refreshCompanyIntelligence, refreshSourceIntelligence, reapplyRemoteTruthWrites } = await import('@/lib/ai/admission')
       const [ci, si] = await Promise.all([refreshCompanyIntelligence(), refreshSourceIntelligence(), reapplyRemoteTruthWrites()])
@@ -297,6 +401,7 @@ export async function POST(req: Request) {
       stale,
       chained,
       chainDecision,
+      ...(targetPreflight ? { target: targetPreflight } : {}),
       cooldowns: 0,
       cooldownWaited,
       pendingAfter,

@@ -32,7 +32,7 @@ const MAT_COVER = {
   incomingEvidence: 'Open to remote candidates worldwide.',
   support: {
     evidenceBasis: 'quote' as const,
-    pageStatus: 'ok',
+    pageStatus: 200,
     sourceUrls: [HIMALAYAS, 'https://greenparkcontent.com/careers'],
     providerUrl: HIMALAYAS,
     location: 'South Africa',
@@ -90,21 +90,23 @@ describe('narrowing is always allowed (asymmetric by design)', () => {
   })
 })
 
+/** Fully evidenced widening used as the positive control. */
+const CLEAN = {
+  previousVerdict: 'restricted',
+  incomingVerdict: 'likely',
+  incomingConfidence: 85,
+  incomingEvidence: 'Hiring in Nigeria, Kenya and South Africa.',
+  support: {
+    evidenceBasis: 'quote' as const,
+    pageStatus: 200,
+    sourceUrls: [HIMALAYAS, 'https://example.com/careers'],
+    providerUrl: HIMALAYAS,
+    location: 'Remote - Africa',
+    descriptionText: 'We are hiring across Nigeria, Kenya and South Africa. Remote.',
+  },
+}
+
 describe('widening requires grounded, corroborated, confident evidence', () => {
-  const CLEAN = {
-    previousVerdict: 'restricted',
-    incomingVerdict: 'likely',
-    incomingConfidence: 85,
-    incomingEvidence: 'Hiring in Nigeria, Kenya and South Africa.',
-    support: {
-      evidenceBasis: 'quote' as const,
-      pageStatus: 'ok',
-      sourceUrls: [HIMALAYAS, 'https://example.com/careers'],
-      providerUrl: HIMALAYAS,
-      location: 'Remote - Africa',
-      descriptionText: 'We are hiring across Nigeria, Kenya and South Africa. Remote.',
-    },
-  }
 
   it('allows a fully evidenced widening', () => {
     const d = checkWidening(CLEAN)
@@ -112,8 +114,10 @@ describe('widening requires grounded, corroborated, confident evidence', () => {
     expect(d.reason).toBe('allowed')
   })
 
-  it('refuses free model prose (no mechanical basis)', () => {
-    const d = checkWidening({ ...CLEAN, support: { ...CLEAN.support, evidenceBasis: 'prose' } })
+  it('refuses a non-provenance basis value', () => {
+    // 'prose' was never a real EvidenceBasis; the point is that ANY value
+    // outside the grounded set is rejected rather than trusted.
+    const d = checkWidening({ ...CLEAN, support: { ...CLEAN.support, evidenceBasis: 'prose' as any } })
     expect(d.allowed).toBe(false)
     expect(d.reason).toBe('ungrounded_basis')
   })
@@ -129,14 +133,14 @@ describe('widening requires grounded, corroborated, confident evidence', () => {
     expect(d.allowed).toBe(true)
   })
 
-  it('refuses when the posting page was blocked', () => {
-    const d = checkWidening({ ...CLEAN, support: { ...CLEAN.support, pageStatus: 'blocked' } })
+  it('refuses when the page returned 403', () => {
+    const d = checkWidening({ ...CLEAN, support: { ...CLEAN.support, pageStatus: 403 } })
     expect(d.allowed).toBe(false)
     expect(d.reason).toBe('page_not_read')
   })
 
-  it('refuses when the page errored', () => {
-    const d = checkWidening({ ...CLEAN, support: { ...CLEAN.support, pageStatus: 'error' } })
+  it('refuses when the page returned 500', () => {
+    const d = checkWidening({ ...CLEAN, support: { ...CLEAN.support, pageStatus: 500 } })
     expect(d.reason).toBe('page_not_read')
   })
 
@@ -173,5 +177,119 @@ describe('the threshold is documented, not magic', () => {
   it('exposes a confidence floor of 70 and the three grounded bases', () => {
     expect(MIN_CONFIDENCE_FOR_WIDENING).toBe(70)
     expect([...GROUNDED_BASES].sort()).toEqual(['metadata', 'quote', 'regex'])
+  })
+})
+
+/**
+ * REGRESSION MATRIX — release blocker 2.
+ *
+ * The gate used to fail OPEN in two ways, both reproduced below:
+ *
+ *  1. `pageStatus` was compared against a list of strings ('blocked','error',…)
+ *     but the real provenance is `number | null`. `(null ?? '').toLowerCase()`
+ *     is `''`, which matched nothing, so an *unread* posting was treated as a
+ *     *read* one. Every null/undefined/unknown status now rejects.
+ *
+ *  2. The location-conflict check was guarded by `desc && …`, and
+ *     `descSupportsLocation` was hard-false when `desc` was empty. So a missing
+ *     description skipped one branch and failed the other in the permissive
+ *     direction: absence of the only resolving material silently CLEARED an
+ *     unresolved conflict. It must not.
+ */
+describe('page-read status fails closed (null / undefined / unknown)', () => {
+  const cases: Array<[string, any]> = [
+    ['null (fetch failed through all retries)', null],
+    ['undefined (field absent from provenance)', undefined],
+    ['NaN', Number.NaN],
+    ['0 (not a success)', 0],
+    ['999 (not a real response)', 999],
+  ]
+
+  it.each(cases)('refuses widening when pageStatus is %s', (_label, status) => {
+    const d = checkWidening({ ...CLEAN, support: { ...CLEAN.support, pageStatus: status } })
+    expect(d.allowed).toBe(false)
+    expect(d.reason).toBe('page_not_read')
+  })
+
+  it('refuses when the support object omits pageStatus entirely', () => {
+    const support = { ...CLEAN.support } as any
+    delete support.pageStatus
+    const d = checkWidening({ ...CLEAN, support })
+    expect(d.allowed).toBe(false)
+    expect(d.reason).toBe('page_not_read')
+  })
+
+  it('refuses when no support object is supplied at all', () => {
+    const d = checkWidening({ ...CLEAN, support: undefined })
+    expect(d.allowed).toBe(false)
+    // Grounded basis is checked first and is equally absent.
+    expect(d.reason).toBe('ungrounded_basis')
+  })
+
+  it('still reads a genuine 2xx as read', () => {
+    for (const status of [200, 201, 204, 301]) {
+      expect(checkWidening({ ...CLEAN, support: { ...CLEAN.support, pageStatus: status } }).reason).toBe('allowed')
+    }
+  })
+})
+
+describe('a missing description cannot clear a location conflict', () => {
+  const MISSING: Array<[string, any]> = [
+    ['null', null],
+    ['undefined', undefined],
+    ['empty string', ''],
+    ['whitespace only', '   \n\t '],
+    ['literal "undefined"', 'undefined'],
+    ['literal "null"', 'null'],
+  ]
+
+  it.each(MISSING)('refuses when descriptionText is %s and location is African', (_label, desc) => {
+    const d = checkWidening({
+      ...CLEAN,
+      support: { ...CLEAN.support, location: 'South Africa', descriptionText: desc },
+    })
+    expect(d.allowed).toBe(false)
+    expect(d.reason).toBe('description_missing_conflict')
+  })
+
+  it('refuses when descriptionText is omitted from support', () => {
+    const support = { ...CLEAN.support, location: 'South Africa' } as any
+    delete support.descriptionText
+    const d = checkWidening({ ...CLEAN, support })
+    expect(d.allowed).toBe(false)
+    expect(d.reason).toBe('description_missing_conflict')
+  })
+
+  it('the real MAT Cover row is refused on a description that does not corroborate', () => {
+    // 8,814 chars, no South Africa / no remote / no eligibility phrase.
+    const d = checkWidening({
+      ...MAT_COVER,
+      support: {
+        ...MAT_COVER.support,
+        descriptionText: 'FTC until the end of July 2027. About Greenpark. We are a digital agency.',
+      },
+    })
+    expect(d.allowed).toBe(false)
+    expect(d.reason).toBe('unresolved_source_conflict')
+  })
+
+  it('would allow only a description that actually corroborates the record', () => {
+    const d = checkWidening({
+      ...CLEAN,
+      support: {
+        ...CLEAN.support,
+        location: 'South Africa',
+        descriptionText: 'This role is based in South Africa and is open to applicants across the region.',
+      },
+      incomingEvidence: 'Open to applicants in South Africa.',
+    })
+    expect(d.allowed).toBe(true)
+  })
+
+  it('does not treat an unknown location as clearable either', () => {
+    const d = checkWidening({ ...CLEAN, support: { ...CLEAN.support, location: '' } })
+    // No African location named, so no location conflict applies; the other
+    // checks still govern. This documents that '' is "no claim", not "clear".
+    expect(d.reason).toBe('allowed')
   })
 })

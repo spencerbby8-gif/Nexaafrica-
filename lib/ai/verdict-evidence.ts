@@ -34,23 +34,50 @@
  *       - no unresolved conflict with the structured location
  */
 
-/** How the verdict's evidence was obtained. `basis` in evidence_refs. */
-export type EvidenceBasis = 'quote' | 'regex' | 'metadata' | 'prose' | null | undefined
-
 /** Grounded bases: the text was extracted, not generated. */
 export const GROUNDED_BASES: readonly string[] = ['quote', 'regex', 'metadata']
 
 /** Widening needs stronger support than closing. */
 export const MIN_CONFIDENCE_FOR_WIDENING = 70
 
-/** Page states that mean "we did not actually read the posting". */
-export const UNREADABLE_PAGE_STATES: readonly string[] = ['blocked', 'error', 'unavailable', 'timeout']
+/**
+ * HTTP statuses that prove the posting was actually served to us.
+ *
+ * `pageStatus` is `number | null` — `ConsolidatedResult.pageStatus` is the HTTP
+ * code, and `fetchJobPage()` yields `null` when every retry failed (or the URL is
+ * unprobeable). It is never a string like "blocked". An earlier version of this
+ * gate compared it against a string list, so the comparison could only ever miss:
+ * `(null ?? '').toLowerCase()` is `''`, which is not in the list, so an
+ * *unread* page was treated as a *read* page and the gate failed OPEN. Any status
+ * outside 2xx/3xx is therefore a rejection, not a pass.
+ */
+function pageWasRead(status: number | null | undefined): boolean {
+  if (typeof status !== 'number' || !Number.isFinite(status)) return false
+  return Number.isInteger(status) && status >= 200 && status < 400
+}
+
+/**
+ * How a dimension's verdict was evidenced, mirroring
+ * `ConsolidatedResult.evidenceBasis` in `lib/ai/verifiers/consolidated.ts`.
+ *
+ *   'quote'    verbatim text the model copied from the source
+ *   'regex'    deterministic extraction sliced from the source text
+ *   'metadata' verdict backed only by ATS feed flags
+ *   null       no evidence / dimension abstained
+ *
+ * There is no 'prose' value and no page-state string anywhere in the real
+ * provenance; modelling either would be fiction.
+ */
+export type EvidenceBasis = 'quote' | 'regex' | 'metadata' | null | undefined
 
 export type VerdictSupport = {
-  /** evidence_refs.basis for the africa dimension, if known. */
+  /** evidence_refs.basis for the africa dimension (`'quote'|'regex'|'metadata'|null`). */
   evidenceBasis?: EvidenceBasis
-  /** evidence_refs.pageStatus, if known. */
-  pageStatus?: string | null
+  /**
+   * HTTP status of the fetched posting, as `ConsolidatedResult.pageStatus`.
+   * `null` means the fetch failed through every retry: the page was NOT read.
+   */
+  pageStatus?: number | null
   /** All source URLs supplied with the verdict. */
   sourceUrls?: string[] | null
   /** The provider/API listing URL that created the jobs row. */
@@ -72,6 +99,7 @@ export type WideningCheck = {
     | 'no_independent_source'
     | 'confidence_below_widening_threshold'
     | 'unresolved_source_conflict'
+    | 'description_missing_conflict'
 }
 
 const WIDE = ['explicit', 'likely']
@@ -141,9 +169,9 @@ export function checkWidening(input: {
     return { allowed: false, reason: 'ungrounded_basis' }
   }
 
-  // 2. The page must actually have been read.
-  const pageStatus = (support.pageStatus ?? '').toLowerCase()
-  if (pageStatus && UNREADABLE_PAGE_STATES.includes(pageStatus)) {
+  // 2. The page must positively have been read. Fail CLOSED: a null, undefined,
+  //    NaN or non-2xx/3xx status is a rejection, never a pass.
+  if (!pageWasRead(support.pageStatus)) {
     return { allowed: false, reason: 'page_not_read' }
   }
 
@@ -168,19 +196,37 @@ export function checkWidening(input: {
   //    but nothing in the posting text supports that, the record and the
   //    evidence disagree and we do not get to pick a winner automatically.
   const location = support.location ?? ''
-  const desc = support.descriptionText ?? ''
   const evidence = input.incomingEvidence ?? ''
-  const descSupportsLocation = location && desc ? desc.toLowerCase().includes(location.toLowerCase()) : false
-  const evidenceNamesNonAfrican = referencesNonAfricanCountry(evidence)
   const locationNamesAfrican = referencesAfricanCountry(location)
+  const evidenceNamesNonAfrican = referencesNonAfricanCountry(evidence)
 
-  if (evidenceNamesNonAfrican && locationNamesAfrican && !descSupportsLocation) {
+  // A posting that mentions an African country AND a non-African one is
+  // ambiguous in itself, whatever the description says.
+  if (locationNamesAfrican && evidenceNamesNonAfrican) {
     return { allowed: false, reason: 'unresolved_source_conflict' }
   }
-  // Same conflict seen from the other side: the structured country is African
-  // but the posting text itself mentions no African country and no remote term.
-  if (locationNamesAfrican && desc && !referencesAfricanCountry(desc) && !/\bremote\b/i.test(desc)) {
-    return { allowed: false, reason: 'unresolved_source_conflict' }
+
+  // Absent description text is the common case on provider listings, and it is
+  // exactly the case an earlier version mishandled: `desc ? ... : false` made
+  // `descSupportsLocation` false and then `desc && ...` skipped the second test
+  // entirely, so an unresolved conflict was silently cleared by the *absence* of
+  // the only material that could have resolved it. Absence of description cannot
+  // discharge the conflict — it must be refused and sent to review.
+  const desc = (support.descriptionText ?? '').trim()
+  const descriptionAbsent =
+    desc.length === 0 ||
+    desc.toLowerCase() === 'undefined' ||
+    desc.toLowerCase() === 'null'
+
+  if (locationNamesAfrican) {
+    if (descriptionAbsent) {
+      return { allowed: false, reason: 'description_missing_conflict' }
+    }
+    // The structured record says an African country; the posting text must at
+    // least corroborate that, or a remote/work-from-anywhere term.
+    if (!referencesAfricanCountry(desc) && !/\bremote\b|work from anywhere|anywhere in the world/i.test(desc)) {
+      return { allowed: false, reason: 'unresolved_source_conflict' }
+    }
   }
 
   return { allowed: true, reason: 'allowed' }

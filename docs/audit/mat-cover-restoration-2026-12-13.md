@@ -70,8 +70,17 @@ The two rules now in the branch, evaluated against this exact row:
 | `unknown` / 0 / "" (what happened on 13 Dec) | **preserve** `restricted`/100 | n/a | restricted — **the production incident cannot recur** |
 | `likely` / 90 / prose, provider URL only | accept | **refuse** (`ungrounded_basis` or `no_independent_source`) | restricted |
 | `likely` / 90 / quote, independent source, but location conflict unresolved | accept | **refuse** (`unresolved_source_conflict`) | restricted |
+| `likely` / 90 / quote, independent source, **no description text** and an African `location` | accept | **refuse** (`description_missing_conflict`) | restricted |
 | `restricted` / 100 / any evidence | accept | not a widening | restricted (idempotent) |
 | `likely` / ≥70 / quote + independent source + description that names the location | accept | **allow** | likely |
+
+The gate now fails closed on the page-read check too: `pageStatus` is the HTTP
+code (`number | null`, `null` when `fetchJobPage()` failed through every retry).
+Earlier revisions compared it against a list of strings such as `'blocked'`, so
+`(null ?? '').toLowerCase()` never matched and an **unread** posting counted as
+**read**. A status that is null, undefined, NaN, or outside 2xx/3xx is now a
+rejection, and a missing/empty description can no longer clear an unresolved
+location conflict.
 
 So the code now fails **closed** on this row for every input except one that
 carries genuinely corroborated evidence. That is the intended behaviour, and it is
@@ -88,20 +97,78 @@ Only a re-verification (or a deliberate operator decision) changes it.
 
 ### Option A — re-verify only, let the pipeline decide (recommended first)
 
-1. Authorise a **single-job** re-verification, not a batch:
-   `/api/ai/process?jobIds=<uuid>&batch=1&trigger=manual` (authenticated).
-   Cost: ≤ 25 provider requests (one job, ≤ 7 attempts, per dimension).
-2. Read the outcome from `ai_pipeline_trace` for that job:
+> **Status: available in code, not yet deployed.** The targeted path below exists
+> on `recovery/2026-12-12-marketplace` and is covered by tests. Production still
+> serves PR #66 (`d61cd058`), where the parameter is **ignored** — see §5.0.
+
+#### 5.0 The instruction this document used to give was wrong — do not run it
+
+Earlier revisions told the operator to call:
+
+```
+/api/ai/process?jobIds=<uuid>&batch=1&trigger=manual     # WRONG. Do not run.
+```
+
+That call did **not** re-verify the named job. `processAIQueue()` honours
+`options.jobIds` (`lib/ai/engine.ts:454` — `.in("job_id", options.jobIds)`), but
+`app/api/ai/process/route.ts` never read the query parameter and never passed it
+through. The filter was therefore never applied and `processAIQueue(1)` claimed
+the **highest-priority pending queue row** — an arbitrary job. An operator who
+believed they were re-verifying job `27abe1dc-…` would instead have spent provider
+budget on, and written a verdict for, a different job, while this row stayed
+exactly as it was. Note that the queue had **0 pending rows** on 2026-12-13, so
+in practice the call would have processed nothing and returned `processed: 0` —
+which an operator could easily have misread as "re-verification ran and the job
+was fine". Silent wrong-target execution is worse than a refusal.
+
+This is not a cosmetic documentation fix. **The old instruction cannot safely
+perform a single-job re-verification, and it is withdrawn.**
+
+#### 5.1 The supported procedure (requires authorisation, and a deployment first)
+
+1. Authorise a **single-job** re-verification, not a batch. The route now accepts
+   `jobId` (or `jobIds` with a comma-separated list, max 10) and hard-refuses
+   anything that is not a canonical UUID:
+
+   ```
+   POST/PUT /api/ai/process?jobId=27abe1dc-c59a-4c7e-8222-34d5f7d3bef9&trigger=manual
+   ```
+
+   The route guarantees, and a route-level test plus a real-engine isolation test
+   assert:
+   - the queue select is filtered to that exact UUID — **no other queue row can
+     be claimed**; an untargeted call claims the highest-priority row instead
+     (asserted in the same test file, so the isolation claim is falsifiable);
+   - `batch` is forced to the number of named jobs, never the caller's value;
+   - if the job has no `pending` queue row the route returns **409
+     `target_not_pending`** and processes nothing — it never substitutes another
+     job. On 2026-12-13 this is the expected outcome, because the queue was empty;
+   - `chain`, `maintenance` and `stale` are refused with 400 rather than silently
+     ignored, and model sync, learning refresh, stale deactivation and queue
+     maintenance are all forced off;
+   - provider spend is bounded by a `ProviderBudget` of the targeted batch size.
+2. Queue the job for re-verification first, or the request returns 409. Queueing
+   is a **write** and needs its own authorisation; it is out of scope here.
+3. Read the outcome from `ai_pipeline_trace` for that job:
    - `verdict_preserved` → the restriction held; check `reason` for
      `widening_refused:*` to see which threshold stopped it;
    - `completed` with a `likely`/`explicit` verdict → the new evidence passed the
      threshold, which means the role genuinely opened; accept it.
-3. Confirm `ai_verification_history` gained a row with a non-empty evidence text.
+4. Confirm `ai_verification_history` gained a row with a non-empty evidence text.
 
 This uses the product's own mechanism and produces a defensible audit trail. It
-does **not** require writing a verdict by hand.
+does **not** require writing a verdict by hand. **It has not been run.** No
+statement in this repository should be read as "targeted re-verification works in
+production" — it works *in the code and tests on this branch*, and is untested
+against the live deployment.
 
 ### Option B — restore the October verdict if Option A abstains again
+
+> **READ-ONLY INSPECTION ONLY.** Everything below is a *review* query, not an
+authorised restoration procedure. No restoration procedure has been prepared,
+reviewed or authorised. Even if it were, the `UPDATE` would be a production data
+mutation and is explicitly out of scope for this work. Do not treat the presence
+of this SQL as permission to run it.
 
 Only if Option A yields `unknown`/0 again, meaning the page still yields no
 location evidence. Restoring the last decisive verdict is honest (it is what the
@@ -109,8 +176,9 @@ only evidence-backed assessment said) but it is a **human editorial act**, not a
 automatic repair:
 
 ```sql
--- REVIEW ONLY. Not executed. Run inside a transaction you intend to roll back
--- unless you are deliberately applying it, and record the reviewer + reason.
+-- READ-ONLY INSPECTION. Not executed, not authorised. The BEGIN/COMMIT wrapper
+-- below exists so a future reviewer can rehearse safely; this document does not
+-- authorise it. Only SELECT statements are sanctioned today.
 BEGIN;
   -- 1. Show the current row and the version to restore.
   SELECT africa_eligibility, africa_confidence, africa_evidence, model_version, last_verified_at

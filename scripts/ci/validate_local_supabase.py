@@ -237,6 +237,32 @@ def install_instrumentation() -> None:
 
 # ── seeding ─────────────────────────────────────────────────────────────────
 
+
+def job_check_literals() -> list[tuple[str, str]]:
+    """
+    For each CHECK constraint on public.jobs shaped like `col IN (...)` or
+    `col = ANY (ARRAY[...])`, return (column, first allowed literal).
+
+    Constraint definitions are parsed rather than hardcoded so a schema change is
+    followed automatically instead of costing a CI cycle per column.
+    """
+    import re
+    rows = psql_rows("""
+      select coalesce(json_agg(t), '[]'::json)::text from (
+        select conname, pg_get_constraintdef(oid) as def
+        from pg_constraint
+        where conrelid = 'public.jobs'::regclass and contype = 'c'
+      ) t;
+    """)
+    out: list[tuple[str, str]] = []
+    for row in rows:
+        d = row.get("def") or ""
+        m = re.search(r"([a-z_]+)\s*(?:=\s*ANY\s*\(\s*ARRAY\s*\[|IN\s*\()\s*'([^']*)'", d, re.I)
+        if m:
+            out.append((m.group(1), m.group(2)))
+    return out
+
+
 def seed_job() -> str:
     """
     Return an existing job id, or insert one that satisfies the schema.
@@ -278,6 +304,13 @@ def seed_job() -> str:
             fills[name] = "1"
         else:
             unfillable.append(name)
+
+    # CHECK constraints narrow the fill for some columns (measured: employment_type
+    # must be one of a fixed set, so the generic 'validation seed' text was rejected
+    # with jobs_employment_type_check). Take the first literal each check allows
+    # instead of guessing a value.
+    for rule, allowed in job_check_literals():
+        fills[rule] = f"'{allowed}'"
 
     if unfillable:
         print(f"NOTE  cannot seed public.jobs; unhandled NOT NULL columns: {unfillable}")

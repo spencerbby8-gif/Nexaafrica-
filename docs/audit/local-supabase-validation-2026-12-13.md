@@ -5,9 +5,13 @@
 Production application and rollback are specified separately, from read-only
 inspection of the live project: `docs/audit/production-apply-rollback-2026-12-13.md`.
 
-Workflow `Migration validation (local Supabase)` run **49126494782** — the current
-verified run, at commit `c03b914e40be542687574fdc4958a76cad2d6ea8`. (Superseded:
-`49126059165` and `49120296070`, which validated earlier revisions of the migration.)
+Workflow `Migration validation (local Supabase)` run **49134940543** at commit
+`d37bd1cc6614f4abf7aa3338c13498fb530d6021` — **26 passed, 0 failed, 2 unrelated
+findings**, on Supabase CLI **3.6.0** (printed by the run's own `Show versions` step;
+`supabase/setup-cli@v1` is pinned to `version: latest`, so the version is recorded from
+the run rather than assumed). Superseded: `49130950590`, `49126494782`, `49126059165`
+and `49120296070`, each of which validated an earlier revision of the migration.
+Commits after `d37bd1c` touch documentation only.
 On a free
 GitHub-hosted `ubuntu-latest` runner, against a **real local Supabase stack**
 (`supabase start`: real Postgres 15, real GoTrue, real PostgREST, real Kong).
@@ -80,7 +84,7 @@ immediately and visibly (`42501 anonymous insert is not permitted`) rather than
 silently widening the exemption — the failure mode is fail-closed, and rollback is one
 transaction. See `docs/audit/production-apply-rollback-2026-12-13.md` §2 Step 2.5.
 
-## 2. Criteria results (run 49126494782)
+## 2. Criteria results (run 49134940543)
 
 | # | Criterion | Result | Evidence |
 |---|---|---|---|

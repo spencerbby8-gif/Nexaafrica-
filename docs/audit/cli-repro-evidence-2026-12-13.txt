@@ -1,0 +1,67 @@
+CLI reproduction evidence — 2026-12-13
+=====================================
+
+Method: disposable PostgreSQL 17.12 cluster (postgresql-17 17.12-0+deb13u1),
+supabase CLI 3.6.0. Production ledger exported read-only from
+ydjnobnddcevbwytdvyw (43 rows) and inserted verbatim. No production writes.
+
+### S1: exact 43-row replica, NO repair -- db push --dry-run
+Target: custom Postgres (127.0.0.1:55432)
+DRY RUN: migrations will *not* be pushed to the database.
+Remote migration versions not found in local migrations directory.
+
+Make sure your local git repo is up-to-date. If the error persists, try repairing the migration history table:
+supabase migration repair --status reverted 20260727050000 --remote=<db-url>
+
+And update local migrations to match remote database:
+supabase db pull --remote=<db-url>
+
+EXIT=1
+
+### S2: after 'migration repair --status reverted 20260727050000' -- db push --dry-run
+Repaired migration history: [20260727050000] => reverted
+Target: custom Postgres (127.0.0.1:55432)
+DRY RUN: migrations will *not* be pushed to the database.
+Found local migration files to be inserted before the last migration on remote database.
+
+Rerun the command with --include-all flag to apply these migrations:
+supabase/migrations/20260727000000_truth_intelligence_cleanup.sql
+supabase/migrations/20260728000000_orch_health_and_analytics.sql
+supabase/migrations/20260728000000_pipeline_metadata.sql
+supabase/migrations/20260728050000_quality_evaluation.sql
+supabase/migrations/20260801000000_stabilization_admission_queue_learning.sql
+supabase/migrations/20260803000000_secure_internal_views.sql
+supabase/migrations/20260803010000_add_ai_provider_log.sql
+supabase/migrations/20260804000000_intelligence_v2_learning.sql
+supabase/migrations/20260804010000_pipeline_trace.sql
+supabase/migrations/20260804020000_search_trgm_indexes.sql
+supabase/migrations/20260804030000_company_intel_v4.sql
+supabase/migrations/20260805000000_evidence_intelligence_v1.sql
+supabase/migrations/20260812000000_intelligence_honesty.sql
+supabase/migrations/20260819000000_phase2_job_integrity.sql
+supabase/migrations/20260819100000_phase4d_content_change_detection.sql
+
+EXIT=1
+
+### S3: --include-all --dry-run
+Target: custom Postgres (127.0.0.1:55432)
+DRY RUN: migrations will *not* be pushed to the database.
+Would push these migrations:
+ • 20260727000000_truth_intelligence_cleanup.sql
+ • 20260728000000_orch_health_and_analytics.sql
+ • 20260728000000_pipeline_metadata.sql
+ • 20260728050000_quality_evaluation.sql
+ • 20260801000000_stabilization_admission_queue_learning.sql
+ • 20260803000000_secure_internal_views.sql
+ • 20260803010000_add_ai_provider_log.sql
+ • 20260804000000_intelligence_v2_learning.sql
+ • 20260804010000_pipeline_trace.sql
+ • 20260804020000_search_trgm_indexes.sql
+ • 20260804030000_company_intel_v4.sql
+ • 20260805000000_evidence_intelligence_v1.sql
+ • 20260812000000_intelligence_honesty.sql
+ • 20260819000000_phase2_job_integrity.sql
+ • 20260819100000_phase4d_content_change_detection.sql
+ • 20261212000000_hardening_anonymous_inserts.sql
+Finished supabase db push.
+EXIT=0

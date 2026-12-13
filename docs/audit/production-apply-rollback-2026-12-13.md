@@ -4,9 +4,10 @@
 written, nothing deployed. This is a procedure for a human to run after separate
 approval.
 
-Written against **Supabase CLI 3.6.0**, the exact version the validation run 3.6.0 uses
-(`supabase/setup-cli@v1` with `version: latest`; the run's `Show versions` step printed
-`3.6.0`). Reproduced locally — see §1.
+Written against **Supabase CLI 3.6.0** — the version run `49134940543` reports (the repo
+pins `supabase/setup-cli@v1` with `version: latest`, so the version is read off the run's
+`Show versions` step rather than assumed, and it is the same 3.6.0 used for the
+reproduction here). Raw command output: `docs/audit/cli-repro-evidence-2026-12-13.txt`.
 
 > **This document replaces an earlier version of itself that was wrong.** The previous
 > revision claimed "one remote row skips both local files, so a push cannot collide."

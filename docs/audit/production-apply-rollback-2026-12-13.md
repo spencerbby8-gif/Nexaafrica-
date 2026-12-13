@@ -4,14 +4,14 @@
 nothing deployed, nothing merged. This is a procedure for a human to run after separate
 approval.
 
-Applies to the pushed tip **`379e520f01684c067c04514771f35b7918dedb8a`**.
+Applies to the pushed tip **`058042b2af17d6c048e2471b3edb1bd842b3844e`**.
 
 **Two runs matter, and they are different things:**
 
 | run | commit | what it validated | result |
 |---|---|---|---|
 | `49139733133` | `d981733` | **procedure-validation run** — the run in force while the psql/repair reproduction and evidence file were produced | 26 passed / 0 failed / 2 unrelated |
-| `49141169051` | `379e520` | **latest documentation revalidation** — re-run after this consistency pass touched only docs | 26 passed / 0 failed / 2 unrelated |
+| `49141411223` | `058042b` | **latest documentation revalidation** — re-run after this consistency pass touched only docs | 26 passed / 0 failed / 2 unrelated |
 
 The executable migration is byte-identical across both (documentation-only commits), and
 the two runs agree exactly. The reproduction evidence below was produced against
@@ -21,7 +21,7 @@ CLI 3.6.0 during the `49139733133` period; nothing about it changed in the later
 
 The repository does **not** pin a Supabase CLI version.
 `.github/workflows/migration-validation.yml` uses `supabase/setup-cli@v1` with
-`version: latest`. **3.6.0** is the version *observed* from run `49141169051`'s own
+`version: latest`. **3.6.0** is the version *observed* from run `49141411223`'s own
 `Show versions` step, and it is the version every reproduction below used
 (`npx supabase@3.6.0`). It is a snapshot of `latest` on 2026-12-13, **not** a
 repo-enforced pin — a future run may resolve a different CLI, and any behavioural claim

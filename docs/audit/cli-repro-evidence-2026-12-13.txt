@@ -5,7 +5,7 @@ Environment
 -----------
   Supabase CLI : 3.6.0  (npx supabase@3.6.0)
                  Runs: procedure-validation run 49139733133 at d981733; latest
-                 documentation revalidation 49141169051 at 379e520. Both green
+                 documentation revalidation 49141411223 at 058042b. Both green
                  (26 passed / 0 failed / 2 unrelated), identical executable SQL.
                  NOTE: this repo does NOT pin a CLI version. .github/workflows/
                  migration-validation.yml uses supabase/setup-cli@v1 with

@@ -228,10 +228,28 @@ def recreate_scratch_db() -> None:
     application tables. That is the database the project's migrations have always
     run against.
     """
+    # What is available to clone? Recorded either way, because "no template" was a
+    # silent dead end on the tenth run.
+    dbs = psql_rows("""
+      select coalesce(json_agg(json_build_object('name', datname, 'template', datistemplate)), '[]'::json)::text
+      from pg_database order by datname;
+    """)
+    evidence["databases"] = dbs
+
     template = psql(
         "select datname from pg_database where datistemplate and datname not in "
         "('template0','template1') limit 1;", db=ADMIN_URL,
     ).strip()
+
+    # The local stack does not mark a Supabase bootstrap database as a template, so
+    # the query above returns nothing (observed: "no Supabase template database
+    # found"). `postgres` is the right source anyway: `supabase start` was given an
+    # EMPTY migrations directory, so it holds Supabase's own objects (auth schema,
+    # auth.users, auth.uid(), supabase_auth_admin, supabase_migrations) and no
+    # application tables. Cloning it reproduces the starting point the project's
+    # migrations have always had.
+    if not template:
+        template = "postgres"
     psql(f'drop database if exists "{SCRATCH_DB}" with (force);', db=ADMIN_URL)
     if template:
         psql(f'create database "{SCRATCH_DB}" template "{template}";', db=ADMIN_URL)

@@ -238,20 +238,20 @@ def install_instrumentation() -> None:
 # ── seeding ─────────────────────────────────────────────────────────────────
 
 
-def job_check_literals() -> list[tuple[str, str]]:
+def check_literals(table: str) -> list[tuple[str, str]]:
     """
-    For each CHECK constraint on public.jobs shaped like `col IN (...)` or
+    For each CHECK constraint on `table` shaped like `col IN (...)` or
     `col = ANY (ARRAY[...])`, return (column, first allowed literal).
 
     Constraint definitions are parsed rather than hardcoded so a schema change is
-    followed automatically instead of costing a CI cycle per column.
+    followed automatically instead of costing a CI cycle per constrained column.
     """
     import re
-    rows = psql_rows("""
+    rows = psql_rows(f"""
       select coalesce(json_agg(t), '[]'::json)::text from (
         select conname, pg_get_constraintdef(oid) as def
         from pg_constraint
-        where conrelid = 'public.jobs'::regclass and contype = 'c'
+        where conrelid = 'public.{table}'::regclass and contype = 'c'
       ) t;
     """)
     out: list[tuple[str, str]] = []
@@ -263,63 +263,106 @@ def job_check_literals() -> list[tuple[str, str]]:
     return out
 
 
-def seed_job() -> str:
-    """
-    Return an existing job id, or insert one that satisfies the schema.
-
-    Deriving the required columns instead of hardcoding them: two successive runs
-    failed on jobs.slug then jobs.company, and guessing the next NOT NULL column
-    would have cost another two-minute CI cycle each time. Fill every column that is
-    NOT NULL with no default, by type.
-    """
-    existing = psql("select id from public.jobs limit 1;")
-    if existing:
-        return existing
-
-    required = psql_rows("""
+def foreign_keys(table: str) -> list[dict[str, str]]:
+    """FKs on `table`, with the referenced table/column."""
+    return psql_rows(f"""
       select coalesce(json_agg(t), '[]'::json)::text from (
-        select column_name, data_type
-        from information_schema.columns
-        where table_schema = 'public' and table_name = 'jobs'
+        select a.attname as column_name,
+               c.confrelid::regclass::text as ref_table,
+               (select a2.attname from pg_attribute a2
+                 where a2.attrelid = c.confrelid and a2.attnum = c.confkey[1]) as ref_column
+        from pg_constraint c
+        join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+        where c.conrelid = 'public.{table}'::regclass and c.contype = 'f'
+      ) t;
+    """)
+
+
+def required_columns(table: str) -> list[tuple[str, str]]:
+    rows = psql_rows(f"""
+      select coalesce(json_agg(t), '[]'::json)::text from (
+        select column_name, data_type from information_schema.columns
+        where table_schema = 'public' and table_name = '{table}'
           and is_nullable = 'NO' and column_default is null
         order by ordinal_position
       ) t;
     """)
+    return [(r["column_name"], (r["data_type"] or "").lower()) for r in rows]
+
+
+def seed_row(table: str, overrides: dict[str, str], depth: int = 0) -> bool:
+    """
+    Insert one row into `table` satisfying NOT NULL, CHECK and FK constraints.
+
+    Deliberately generic. Four consecutive runs each died on one more constraint -
+    jobs.slug, jobs.company, jobs_employment_type_check, jobs_category_fkey - and
+    hardcoding them one at a time costs two minutes of CI per column. Required
+    columns are read from information_schema, allowed CHECK values are parsed out of
+    pg_get_constraintdef, and FK targets are seeded recursively (depth-limited).
+    """
+    if depth > 2:
+        return False
 
     fills: dict[str, str] = {}
-    unfillable: list[str] = []
-    for col in required:
-        name, dtype = col["column_name"], (col["data_type"] or "").lower()
-        if dtype in ("uuid",):
+    for name, dtype in required_columns(table):
+        if dtype == "uuid":
             fills[name] = "gen_random_uuid()"
         elif dtype in ("text", "character varying", "character"):
-            fills[name] = "'validation seed'"
+            fills[name] = "'" + f"validation {table}"[:60].replace("'", "") + "'"
         elif "timestamp" in dtype:
             fills[name] = "now()"
-        elif dtype in ("boolean",):
+        elif dtype == "boolean":
             fills[name] = "true"
         elif dtype in ("jsonb", "json"):
             fills[name] = "'{}'::jsonb"
         elif dtype in ("integer", "bigint", "smallint", "numeric", "double precision", "real"):
             fills[name] = "1"
-        else:
-            unfillable.append(name)
 
-    # CHECK constraints narrow the fill for some columns (measured: employment_type
-    # must be one of a fixed set, so the generic 'validation seed' text was rejected
-    # with jobs_employment_type_check). Take the first literal each check allows
-    # instead of guessing a value.
-    for rule, allowed in job_check_literals():
-        fills[rule] = f"'{allowed}'"
+    for rule, allowed in check_literals(table):
+        fills[rule] = "'" + allowed.replace("'", "") + "'"
 
-    if unfillable:
-        print(f"NOTE  cannot seed public.jobs; unhandled NOT NULL columns: {unfillable}")
-        return ""
+    for fk in foreign_keys(table):
+        col, ref_table, ref_col = fk["column_name"], fk["ref_table"], fk["ref_column"]
+        schema_table = ref_table.split(".")[-1]
+        try:
+            val = psql(f"select {ref_col} from {ref_table} limit 1;")
+        except RuntimeError:
+            val = ""
+        if not val:
+            if not seed_row(schema_table, {}, depth + 1):
+                print(f"NOTE  could not satisfy FK {table}.{col} -> {ref_table}")
+                return False
+            val = psql(f"select {ref_col} from {ref_table} limit 1;")
+        if not val:
+            return False
+        numeric = re_is_numeric(val)
+        fills[col] = val if numeric else "'" + val.replace("'", "") + "'"
 
+    fills.update(overrides)
     cols = ", ".join(fills)
     vals = ", ".join(fills.values())
-    psql(f"insert into public.jobs ({cols}) values ({vals});")
-    evidence["seeded_job_columns"] = sorted(fills)
+    try:
+        psql(f"insert into public.{table} ({cols}) values ({vals});")
+        return True
+    except RuntimeError as e:
+        print(f"NOTE  could not seed public.{table}: {str(e)[:200]}")
+        return False
+
+
+def re_is_numeric(v: str) -> bool:
+    try:
+        float(v)
+        return True
+    except ValueError:
+        return False
+
+
+def seed_job() -> str:
+    """Return an existing job id, or seed one that satisfies the schema."""
+    existing = psql("select id from public.jobs limit 1;")
+    if existing:
+        return existing
+    evidence["seeded_job"] = seed_row("jobs", {})
     return psql("select id from public.jobs limit 1;")
 
 

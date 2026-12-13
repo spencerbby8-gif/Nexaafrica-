@@ -166,7 +166,7 @@ info "corpus: feed=$n sitemap=$n_loc seo.roles=$roles seo.rolesIndexable=$idx (d
 
 # 8. Pipeline routes must refuse unauthenticated callers and do no work.
 #    The AI processing endpoint is POST-only: a GET must be refused by the
-#    framework (405 + Allow: POST) and must never reach the handler. Asserting
+#    framework (405; no Allow header is emitted) and must never reach the handler. Asserting
 #    401 here would silently accept a re-introduced `export const GET = POST`.
 for p in "/api/ingest/run?tier=1" "/api/pipeline/status"; do
   c=$(code "$BASE$p")
@@ -181,11 +181,16 @@ done
 # GET must be 405, not 401 and never 200.
 c=$(code "$BASE/api/ai/process?batch=1")
 [ "$c" = "405" ] && ok "GET /api/ai/process -> 405 (POST-only; handler never runs)" || bad "GET /api/ai/process -> $c (want 405: a GET alias must not exist)"
+# MEASURED: neither Vercel nor Next.js emits an `Allow` header on this 405, so the
+# status code is the whole contract. Recorded as advisory rather than asserted -
+# an earlier revision of this script demanded `Allow: POST`, which the platform
+# never sends, and that produced a false FAIL.
 allow=$(code_allow "$BASE/api/ai/process?batch=1")
-case "$allow" in
-  *POST*) ok "GET /api/ai/process advertises Allow: $allow" ;;
-  *) bad "GET /api/ai/process Allow header = '$allow' (want POST)" ;;
-esac
+if [ -n "$allow" ]; then
+  info "GET /api/ai/process Allow header = $allow"
+else
+  info "GET /api/ai/process returned no Allow header (expected: Vercel/Next do not set it; 405 is the contract)"
+fi
 
 printf '\n=== %d passed, %d failed, %d advisory ===\n' "$pass" "$fail" "$note"
 [ "$fail" -eq 0 ] || exit 1

@@ -420,8 +420,9 @@ export async function POST(req: Request) {
 // reachable with a plain GET. That is wrong for a mutating, budget-spending
 // endpoint: it can be triggered from a browser address bar, a prefetcher, a link
 // preview or a crawler, and it contradicts the documented contract ("POST only").
-// Next.js answers a request for an unimplemented method with 405 and an `Allow`
-// header listing what is supported, so GET is refused before this handler — and
-// before any authentication, queue read, database write or provider call.
+// An unimplemented method is answered with 405 (measured on the preview; note that
+// no `Allow` header is actually emitted, despite what the framework docs imply),
+// so GET is refused before this handler — and before any authentication, queue
+// read, database write or provider call.
 //
 // `lib/pipeline/__tests__/process-route-method.test.ts` pins this.

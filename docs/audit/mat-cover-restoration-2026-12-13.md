@@ -145,8 +145,10 @@ perform a single-job re-verification, and it is withdrawn.**
    the route used to end with `export const GET = POST`, which made the endpoint
    reachable by a plain GET (browser address bar, prefetcher or crawler) from a
    mutating, budget-spending handler. The alias is **removed**. The verifier
-   asserts GET returns **405** with `Allow: POST` and that an unauthenticated POST
-   returns 401 with no work performed. An earlier revision of this document
+   asserts GET returns **405** and that an unauthenticated POST returns 401 with no
+   work performed. (Measured: the 405 carries **no `Allow` header** — Vercel/Next
+   do not emit one — so the status code is the entire contract; do not assert the
+   header.) An earlier revision of this document
    claimed POST-only on the strength of a grep for `export function`, which does
    not match `export const` — that is why the alias survived review.
 

@@ -239,7 +239,14 @@ def duplicate_versions() -> dict[str, list[str]]:
 # fails. Pulling the table's creation forward lets the rest of the set apply, so the
 # validator can test against a schema that resembles production instead of stopping
 # at the first pre-existing defect. The file is skipped in its normal slot.
-PREREQUISITE_FILES = ["20260803010000_add_ai_provider_log.sql"]
+# EMPTY, deliberately. An earlier attempt pulled 20260803010000_add_ai_provider_log
+# forward so the orphan view would resolve. That made things WORSE: that file
+# references public.jobs, which is created earlier in alphabetical order, so
+# applying it first cascaded into 11 failures instead of 1. Plain filename order is
+# the correct order; a handful of later files fail on pre-existing dependencies and
+# are recorded as findings. Crucially, 20260526091749_004_profiles_schema.sql is
+# early and applies, so the schema this validation needs is present.
+PREREQUISITE_FILES: list[str] = []
 
 
 def apply_all_migrations() -> tuple[int, list[str]]:

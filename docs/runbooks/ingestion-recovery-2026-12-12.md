@@ -1,8 +1,21 @@
-# NEXA — Controlled Ingestion Recovery Runbook (v3)
+# NEXA — Controlled Ingestion Recovery Runbook (v4)
 
 **Status: PREPARED. NOT EXECUTED. No ingestion run, no AI processing, no database write has been performed.**
 Supersedes v1 (2026-12-12). Requires its own explicit authorization.
 
+**Patch under review:** PR #67, branch `recovery/2026-12-12-marketplace`,
+HEAD **`9b489bb`**. Preview `dpl_6wX3wK1UjuLQeCrJa5sVnk7Nv2sy`
+(`https://v0-nexa-platform-architecture-4a4jh7kfv.vercel.app`), verified
+20 passed / 0 failed. **Not merged, not deployed.**
+
+> **Why v4 exists.** v3 still described the *old* restore list: it told an
+> operator to copy **two** crons including `/api/ai/process?batch=150&chain=true`.
+> That schedule cannot execute — `BUDGETS.chainEnabled` is `false`, so
+> `planAiExecution()` refuses it with `400 chain_disabled` on every run. v3 also
+> quoted a "≤2 cron entries" Hobby limit that does not exist, cited a verifier
+> path outside the repository, and carried stale corpus baselines. All corrected
+> below, and pinned by `lib/pipeline/__tests__/cron-runtime-parity.test.ts`.
+>
 > **Why v3 exists.** v2 fixed the request layer. v3 fixes the *engine* layer,
 > where three further leaks were found: the provider-request budget was
 > post-hoc, single-source ingestion had no record cap, and queue maintenance
@@ -114,7 +127,17 @@ GROUP BY event ORDER BY n DESC;
 
 Record the numbers in a log file before step 3. Without B1 you cannot prove "bounded".
 
-**Known state at time of writing:** queue is empty (12,232 rows, all `completed`, **0 pending**), so there is no backlog to drain today. Every risk below is created by *starting* ingestion.
+**Known state at time of writing (measured 2026-12-13):** jobs 13,068 total /
+2,464 active; queue 13,068 rows, **0 pending**; 5,912 intelligence rows. There is
+no AI backlog to drain today. Every risk below is created by *starting* ingestion.
+
+Of 25 publicly visible rows whose `location` names an African country, **0** carry a
+`restricted` verdict and **23** are abstained — the exposure class is broader than the
+one investigated row.
+
+Note the corpus is **not** static: production still runs PR #66 (`d61cd058`) on a
+platform-level daily cron at 04:55Z, and the 13 Dec run added 836 jobs. Re-measure
+B1–B4 immediately before any recovery step rather than trusting these figures.
 
 ### Verdict preservation (added 2026-12-13)
 
@@ -136,9 +159,24 @@ emits a `verdict_preserved` row in `ai_pipeline_trace`.
 Real case this closes — job `27abe1dc-c59a-4c7e-8222-34d5f7d3bef9`:
 
 ```
-2026-10-25  mistral:codestral-latest   restricted / 100  (evidence)
-2026-12-13  cohere:command-a-03-2025   unknown    /   0  (no evidence)  ← published a restricted role
+2026-10-25  mistral:codestral-latest   restricted / 100  "This role is UK-based."
+2026-12-13  cohere:command-a-03-2025   unknown    /   0  ""              ← abstention replaced it
 ```
+
+The role was published as a result. **The correct verdict for this row is not
+established** — its `location` is "South Africa", the evidence says UK, and the
+description mentions neither. Full evidence and the unexecuted restoration options
+are in `docs/audit/mat-cover-restoration-2026-12-13.md`. The code now fails closed
+on it, but deployment does not repair the existing row.
+
+### Widening threshold (added 2026-12-13)
+
+Preservation stops abstentions. It does **not** stop a decisive result from
+widening a restriction. `lib/ai/verdict-evidence.ts` adds that gate: a
+`restricted` → `likely`/`explicit` change requires a mechanical basis
+(`quote`/`regex`/`metadata`), a page that was actually read, a source URL beyond
+the provider listing, confidence ≥ 70, and no unresolved evidence-vs-location
+conflict. Closing (`→ restricted`) is always allowed.
 
 ---
 
@@ -167,17 +205,43 @@ still prevent work, but the invoke attempts will continue.
 
 ### Re-enabling after recovery (both steps, in this order)
 
-1. **Restore the schedules:** copy the `crons` array from `vercel.crons.disabled.json` into `vercel.json`, keeping the same two entries, and deploy.
-   The kept definitions are:
-   - `/api/ingest/run?tier=1` — `0 4 * * *`
-   - `/api/ai/process?batch=150&chain=true` — `0 5 * * *`
-2. **Enable the switches:** set `PIPELINE_INGEST_SCHEDULE_ENABLED=1` and `PIPELINE_AI_SCHEDULE_ENABLED=1` in Production. `CRON_SECRET` is captured per deployment, so redeploy after changing it.
+**The restore list contains exactly ONE cron.** `vercel.crons.disabled.json` holds:
 
-Step 1 alone → invocations arrive and return 423 (safe, and visible in logs).
-Step 2 alone → nothing is scheduled; manual calls still work. Neither step alone
-starts the pipeline. `lib/pipeline/__tests__/cron-posture.test.ts` pins all of
-this, including "`chain=0` must never appear in a schedule again" and the Hobby
-limits (≤2 entries, daily interval).
+| Cron | Schedule | State |
+|---|---|---|
+| `/api/ingest/run?tier=1` | `0 4 * * *` | **the only active entry** |
+| `/api/ai/process?batch=25` | `0 6 * * *` | **DISABLED** — retained as documented intent under `_disabled_ai_cron`, not in `crons` |
+
+1. **Restore the schedule:** copy the `crons` array from `vercel.crons.disabled.json`
+   into `vercel.json` (one entry: the 04:00 UTC ingest) and deploy.
+2. **Enable only the ingest switch:** set `PIPELINE_INGEST_SCHEDULE_ENABLED=1`.
+   **Leave `PIPELINE_AI_SCHEDULE_ENABLED` unset (off).** `CRON_SECRET` is captured
+   per deployment, so redeploy after changing it.
+
+**Why no AI cron, and no chaining:**
+
+- **Chaining is disabled in code** (`BUDGETS.chainEnabled = false`). Any schedule
+  carrying `chain=true` is refused with `400 chain_disabled` on every run, so it
+  would be automation that can never succeed. `batch=150&chain=true` is
+  therefore not a valid restore value and appears nowhere in this runbook.
+- **The AI cron stays disabled** because the provider budget bounds *one
+  invocation*, and a scheduled drain has no durable queue-wide spend ledger
+  (see §1, B5). `ai_model_requests` records nothing for the queue route.
+- Even when the AI cron is eventually restored, it must be **bounded**:
+  `batch` ≤ `BUDGETS.aiMaxModelRequestsPerInvocation` (25), because one job may
+  attempt up to 7 providers. The 150 ceiling is a *route* limit for a scheduled
+  call, not a safe spend figure, and is not used here.
+
+Step 1 alone → the ingest invocation arrives and returns **423** (safe, visible in
+logs). Step 2 alone → nothing is scheduled; manual calls still work. Neither step
+alone starts the pipeline.
+
+Pinned by two tests: `cron-posture.test.ts` (restore list shape, once-daily,
+denies `chain=true`) and `cron-runtime-parity.test.ts` (every declared path is
+pushed through the real `planAiExecution()`, so a schedule the runtime would
+refuse fails CI). Hobby limits are stated correctly there: **100 cron jobs per
+project on all plans including Hobby; the real Hobby constraint is once-daily
+scheduling.**
 
 ---
 
@@ -236,7 +300,7 @@ durable ledger does not record queue-route calls at all.
 
 ### Step 3 — Verify the public surface moved correctly
 ```bash
-/home/user/audit/verify-production-2026-12-13.sh https://v0-nexaafrica.vercel.app
+./docs/audit/verify-production-2026-12-13.sh https://v0-nexaafrica.vercel.app
 ```
 The v2 verifier asserts invariants rather than a pinned count (the corpus grows
 daily). Expect 0 hard failures. It must not *lose* URLs that were rendering, and the
@@ -254,12 +318,12 @@ to 0.
 | Dimension | Enforced by | Value |
 |---|---|---|
 | Manual AI batch | route rejects `batch > 25` with 400 | 25 |
-| Scheduled AI batch | route rejects `batch > 150` with 400 | 150 |
+| Scheduled AI batch | route rejects `batch > 150` with 400 — **route ceiling only; no AI cron is restored, and a bounded schedule uses 25** | 150 ceiling, 25 used |
 | Provider requests per invocation | **reserved before each call**; refused calls are never made | ≤ budget cap |
 | Provider budget figure | `budget.spent` = real reservations, NOT `processed` (one job can attempt up to 7 providers) | reported per run |
 | Chained/unscheduled chaining | `chain=true` → **400 `chain_disabled`** | disabled |
-| Chaining | refused for manual; `shouldChain()` requires schedule + switch + queue + depth + time | off by default |
-| Chain depth | `AI_DRAIN_CHAIN_MAX` | 40 |
+| Chaining | **master switch `BUDGETS.chainEnabled = false`** → `chain=true` is a 400 for every trigger; `shouldChain()` additionally requires schedule + switch + queue + depth + time | **disabled** |
+| Chain depth | `AI_DRAIN_CHAIN_MAX` — inert while chaining is disabled | 40 (not used) |
 | Ingest-launched AI | `autoAi=true` + switch + budget, batch ≤ 25 | off by default |
 | Ingest records per source | loop stops at the cap; remainder reported as `truncated` | 400 |
 | Ingest / AI wall clock | `maxDuration = 300` | 300 s |
@@ -300,9 +364,11 @@ It is now gated: `stale=true` **and** `PIPELINE_STALE_DEACTIVATION_ENABLED=on`.
 During recovery both stay off, so **no recovery step can deactivate anything** —
 including ingestion, which never had that power and still does not.
 
-When you do enable it, note that all 2,785 currently-active jobs were last seen
-on or before 2026-11-01, so the first sweep after re-ingestion can deactivate
-the bulk of the corpus. That is a deliberate, separate decision: take B1
+When you do enable it, note that the corpus has two very different vintages: 2,464
+jobs are active, but only **40** were seen in the last 14 days (the 13 Dec run) —
+the rest were last seen on or before 2026-11-01. The first sweep after a small
+re-ingestion would therefore deactivate most of the catalogue. Measure B1
+immediately before and after. That is a deliberate, separate decision: take B1
 immediately before and after, and prefer a small ingest first so the sweep has
 fresh evidence to work with. If the drop is unacceptable, the sweep policy — not
 the ingest — is what needs a decision, and that is a code change, out of scope here.

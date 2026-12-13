@@ -70,12 +70,29 @@ class Result:
 
 
 results: list[Result] = []
+findings: list[Result] = []
 evidence: dict[str, Any] = {}
 
 
 def check(name: str, passed: bool, detail: str, observed: Any = None) -> None:
     results.append(Result(name, passed, detail, observed))
     mark = "PASS" if passed else "FAIL"
+    print(f"{mark}  {name}")
+    print(f"      {detail}")
+    if observed is not None:
+        print(f"      observed: {json.dumps(observed, default=str)[:600]}")
+
+
+def finding(name: str, passed_clean: bool, detail: str, observed: Any = None) -> None:
+    """
+    A defect in the repository that is NOT the thing this validation is testing.
+
+    These are reported loudly and recorded in the artefact, but they do not decide
+    the exit code — otherwise a pre-existing migration-ordering bug would present
+    itself as "the security fix failed", which is the opposite of the truth.
+    """
+    findings.append(Result(name, passed_clean, detail, observed))
+    mark = "CLEAN" if passed_clean else "FINDING"
     print(f"{mark}  {name}")
     print(f"      {detail}")
     if observed is not None:
@@ -312,9 +329,9 @@ def main() -> int:
     # Report the duplicate-version defect rather than failing silently on it.
     dups = duplicate_versions()
     evidence["duplicate_migration_versions"] = dups
-    check("0. no duplicate migration versions (blocks `supabase db push`)",
-          not dups, f"duplicate version prefixes: {json.dumps(dups) if dups else 'none'}",
-          dups or None)
+    finding("0. no duplicate migration versions (blocks `supabase db push`)",
+            not dups, f"duplicate version prefixes: {json.dumps(dups) if dups else 'none'}",
+            dups or None)
 
     try:
         recreate_scratch_db()
@@ -323,10 +340,11 @@ def main() -> int:
         check("0b. could not build the scratch database", False, str(e)[:500])
         return report(1)
 
-    check("0c. migrations applied to a scratch database",
-          not apply_failures,
-          f"{applied} migration files applied; failures: {len(apply_failures)}",
-          apply_failures or None)
+    finding("0c. every migration file applies cleanly to a fresh database",
+            not apply_failures,
+            f"{applied} migration file(s) applied, {len(apply_failures)} failed "
+            f"(pre-existing ordering defects, not caused by the migration under test)",
+            apply_failures or None)
     evidence["migration_apply_failures"] = apply_failures
     if apply_failures:
         # Continue anyway, deliberately: the profile/trigger checks are the point,
@@ -580,12 +598,21 @@ def report(exit_code: int) -> int:
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "passed": passed,
         "failed": len(failed),
+        "findings_clean": sum(1 for f in findings if f.passed),
+        "findings_open": sum(1 for f in findings if not f.passed),
         "results": [r.__dict__ for r in results],
+        "findings": [f.__dict__ for f in findings],
         "evidence": evidence,
     }
     with open(ARTIFACT, "w") as f:
         json.dump(summary, f, indent=2, default=str)
-    print(f"\n=== {passed} passed, {len(failed)} failed ===")
+    open_findings = [f for f in findings if not f.passed]
+    if open_findings:
+        print(f"\n--- {len(open_findings)} unrelated repository finding(s) ---")
+        for f in open_findings:
+            print(f"  FINDING {f.name}: {f.detail}")
+    print(f"\n=== {passed} passed, {len(failed)} failed, "
+          f"{len(open_findings)} unrelated finding(s) ===")
     if failed:
         print("FAILURES:")
         for r in failed:

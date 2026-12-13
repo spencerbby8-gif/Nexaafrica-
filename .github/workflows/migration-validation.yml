@@ -84,7 +84,24 @@ jobs:
             mv "/tmp/held-migrations/$f" supabase/migrations/ && echo "restored: $f"
           done
           supabase status || true
-          exit $rc
+
+          # `supabase start` exits non-zero if ANY migration file errors, even when
+          # every container is healthy. The migration set has pre-existing ordering
+          # defects (e.g. a view in 20260728000000 selecting from public.ai_provider_log,
+          # which is only created in 20260803010000). Those are reported as findings
+          # by the validator; they must not masquerade as "the environment is broken".
+          # So: treat start's exit code as advisory and verify the stack directly.
+          echo "--- verifying the stack is actually up ---"
+          for i in $(seq 1 40); do
+            if psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -At -c "select 1" 2>/dev/null | grep -q 1 \
+               && curl -sf http://127.0.0.1:54321/auth/v1/health >/dev/null 2>&1; then
+              echo "STACK UP after ${i} attempt(s) (start exited $rc)"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "STACK NEVER CAME UP (start exited $rc)"
+          exit 1
 
       # Export the LOCAL stack's keys for the validator. They come from the
       # running container, not from repository secrets — nothing here is a

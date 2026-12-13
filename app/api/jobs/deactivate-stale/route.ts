@@ -6,8 +6,11 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 /**
- * Manual entry point for stale-job cleanup (daily execution is folded into
- * /api/ai/process on the Hobby plan's 2-cron limit). Logic lives in
+ * Manual entry point for stale-job cleanup. It is folded into /api/ai/process
+ * behind an explicit switch (`PIPELINE_STALE_DEACTIVATION_ENABLED`), not because
+ * of a cron-count limit: Vercel documents 100 cron jobs per project on all plans
+ * including Hobby. The historical "Hobby allows only 2 crons" note was wrong; the
+ * real Hobby constraint is once-daily scheduling. Logic lives in
  * lib/jobs/deactivateStale so both paths share one implementation.
  */
 export async function POST(req: Request) {

@@ -7,9 +7,16 @@ export interface DeactivateResult {
 }
 
 /**
- * Shared stale-job cleanup used by /api/jobs/deactivate-stale and folded into
- * the daily AI-process cron (Hobby plan only allows 2 cron jobs, so the
- * standalone deactivate cron entry had to be merged into an existing one).
+ * Shared stale-job cleanup used by /api/jobs/deactivate-stale and optionally
+ * folded into the daily AI-process cron behind
+ * `PIPELINE_STALE_DEACTIVATION_ENABLED`.
+ *
+ * Correction (2026-12-13): this used to justify the folding with "Hobby plan
+ * only allows 2 cron jobs". That is not a documented Vercel limit — 100 cron
+ * jobs per project is allowed on all plans, including Hobby. The real Hobby
+ * restriction is once-daily scheduling. The folding is retained as a deliberate
+ * safety default (a bulk write should not run implicitly), not as a workaround
+ * for a limit that does not exist.
  */
 export async function runDeactivateStale(days = 60, notSeenDays = 14): Promise<DeactivateResult> {
   const thresholdDays = Math.max(7, Math.min(365, days))

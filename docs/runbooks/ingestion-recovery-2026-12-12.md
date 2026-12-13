@@ -82,16 +82,63 @@ FROM public.job_ai_intelligence;
 SELECT ran_at, source, ok, fetched, inserted, skipped, rejected, left(error,120) AS err
 FROM public.ingest_runs ORDER BY ran_at DESC LIMIT 10;
 
--- B5: AI request ledger (usage proxy)
+-- B5: AI request ledger — NOT OPERATIONAL FOR THE QUEUE ROUTE
 SELECT count(*) FILTER (WHERE outcome='success') AS ok_requests,
        count(*) FILTER (WHERE outcome='failure') AS failed_requests,
        max(started_at) AS last_request
 FROM public.ai_model_requests;
 ```
 
+> **B5 is currently blind for `/api/ai/process`. Do not use it as an AI spend proxy.**
+>
+> `ai_model_requests.run_id` is `NOT NULL` and references `ai_pilot_runs`. A row can
+> only exist inside a *pilot run*, and only `app/api/ai/pilot/route.ts` opens one via
+> `withPilotBudget(run.id, ...)`. `processAIQueue()` is not wrapped, so
+> `reserveModelRequest()` returns early (`{id, runId:null}`) and neither the RPC nor
+> the insert ever happens.
+>
+> Measured on 2026-12-13: **102 `completed` pipeline traces, 0 `ai_model_requests`
+> rows.** The ledger under-reports the queue path by everything.
+>
+> Use **B3** (`ai_pipeline_trace`, one `completed` event per accepted verification,
+> and a `deferred` event when the budget stopped a link) as the queue-path signal.
+> The durable ledger is a planned fix, not a current capability.
+
+```sql
+-- B5b: what the queue route ACTUALLY records (use this instead of B5)
+SELECT event, count(*) AS n, max(created_at) AS last_seen
+FROM public.ai_pipeline_trace
+WHERE created_at > now() - interval '2 hours'
+GROUP BY event ORDER BY n DESC;
+```
+
 Record the numbers in a log file before step 3. Without B1 you cannot prove "bounded".
 
 **Known state at time of writing:** queue is empty (12,232 rows, all `completed`, **0 pending**), so there is no backlog to drain today. Every risk below is created by *starting* ingestion.
+
+### Verdict preservation (added 2026-12-13)
+
+Re-verification must never downgrade a decision into an abstention. The rule,
+enforced in `lib/ai/verdict-preservation.ts` and applied in `engine.ts` before the
+`job_ai_intelligence` upsert:
+
+| previous | incoming | result |
+|---|---|---|
+| decisive (explicit/likely/restricted) + confidence > 0 | abstention (`unknown`, conf 0, or no evidence) | **previous preserved** |
+| decisive | decisive but **no evidence** | **previous preserved** |
+| decisive | decisive **and** evidence-backed | incoming accepted (reversal) |
+| none | anything | incoming accepted |
+
+The previous row is never destroyed: `ai_verification_history` records every
+write via the `archive_ai_verification_after_write` trigger. A preserved verdict
+emits a `verdict_preserved` row in `ai_pipeline_trace`.
+
+Real case this closes — job `27abe1dc-c59a-4c7e-8222-34d5f7d3bef9`:
+
+```
+2026-10-25  mistral:codestral-latest   restricted / 100  (evidence)
+2026-12-13  cohere:command-a-03-2025   unknown    /   0  (no evidence)  ← published a restricted role
+```
 
 ---
 
@@ -181,13 +228,19 @@ those jobs were admission-rejected before any model call (the cheap path).
 - `400 chain_requires_schedule` → remove `chain=true`; chaining is refused for manual calls.
 - `423` → you used `CRON_SECRET` without `trigger=manual`, or the AI schedule switch is on when it should be off.
 
-Record `processed`, `pendingAfter`, then **B2** and **B5**. Model requests must not exceed `batch`.
+Record `processed`, `pendingAfter`, then **B2** and **B5b**. Provider requests must not exceed
+the invocation budget (`BUDGETS.aiMaxModelRequestsPerInvocation`, 25) — the route's
+`providerBudget.spent` is the authoritative number, and `processed` is not a spend
+figure because one job may attempt up to 7 providers. **Do not** use B5 for this: the
+durable ledger does not record queue-route calls at all.
 
 ### Step 3 — Verify the public surface moved correctly
 ```bash
-/home/user/audit/verify-production-2026-12-12.sh https://v0-nexaafrica.vercel.app
+/home/user/audit/verify-production-2026-12-13.sh https://v0-nexaafrica.vercel.app
 ```
-Expect the feed count to change from 89. It must not *lose* URLs that were rendering.
+The v2 verifier asserts invariants rather than a pinned count (the corpus grows
+daily). Expect 0 hard failures. It must not *lose* URLs that were rendering, and the
+sitemap must never advertise a URL that returns non-200.
 
 ### Step 4 — Hand back to the schedule
 Only after steps 1–3 are clean: follow §2, then watch one full cycle
@@ -224,7 +277,7 @@ is a **400**, not a quiet `0`.
 |---|---|---|
 | Ingest health | B4 | one row per probe; `rejected` not exploding |
 | Queue depth | B2 | returns to 0 within the run |
-| AI spend proxy | B5 | `ok_requests` grows by ≈`processed`, never by `processed × 40` |
+| AI spend proxy | **not B5** (blind for the queue route) | use B3 traces; `deferred` events must appear if the budget stopped the link |
 | Corpus | B1 | `jobs_total` up by the expected amount for the sources run |
 | Public surface | verification script | zero non-200 sitemap URLs |
 | Posture | `/api/pipeline/status` | all switches as intended, before and after |
@@ -238,7 +291,9 @@ provider error_type rate exceeds 50%.
 ## 6. The deactivation coupling — now opt-in
 
 `runDeactivateStale()` deactivates jobs not re-seen recently, and it was folded
-into the AI route to work around the Hobby 2-cron limit. It was therefore
+into the AI route (originally justified by a "Hobby 2-cron limit" that is NOT a documented
+Vercel limit — 100 crons per project on all plans; Hobby's real constraint is once-daily
+scheduling). It was therefore
 impossible to run a 1-item AI test without also sweeping the entire corpus.
 
 It is now gated: `stale=true` **and** `PIPELINE_STALE_DEACTIVATION_ENABLED=on`.

@@ -453,9 +453,11 @@ export function planIngestHandoff(input: {
 
 /**
  * Stale deactivation is a bulk `is_active = false` write. It was folded into
- * the AI route to work around the Hobby 2-cron limit, which meant a 1-item AI
- * test could deactivate thousands of jobs. It now requires its own switch and
- * reports why it was skipped.
+ * the AI route, which meant a 1-item AI test could deactivate thousands of jobs.
+ * (The original justification — a "Hobby 2-cron limit" — was incorrect: Vercel
+ * documents 100 cron jobs per project on all plans; Hobby's real constraint is
+ * once-daily scheduling.) The folding is removed as a *safety* decision: a bulk
+ * write now requires its own switch and reports why it was skipped.
  */
 export function planStaleDeactivation(input: {
   automation: AutomationSwitches

@@ -22,9 +22,13 @@ const root = path.resolve(__dirname, '../../..')
 const read = (p: string) => JSON.parse(readFileSync(path.join(root, p), 'utf8'))
 const readRaw = (p: string) => readFileSync(path.join(root, p), 'utf8')
 
-const HOSTORY_CRONS = [
+// The restore list must be EXECUTABLE under the runtime policy. The previous
+// value pinned `/api/ai/process?batch=150&chain=true`, which `planAiExecution`
+// now refuses with 400 chain_disabled (BUDGETS.chainEnabled = false) — a cron
+// that could never succeed. Chaining parity is enforced in
+// cron-runtime-parity.test.ts; here we pin the bounded shape.
+const RESTORE_CRONS = [
   { path: '/api/ingest/run?tier=1', schedule: '0 4 * * *' },
-  { path: '/api/ai/process?batch=150&chain=true', schedule: '0 5 * * *' },
 ]
 
 describe('the deployed cron list is empty during recovery', () => {
@@ -33,9 +37,11 @@ describe('the deployed cron list is empty during recovery', () => {
     expect(cfg.crons).toEqual([])
   })
 
-  it('the retired definitions are preserved in version control', () => {
+  it('the restore definitions are preserved in version control', () => {
     const kept = read('vercel.crons.disabled.json')
-    expect(kept.crons).toEqual(HOSTORY_CRONS)
+    expect(kept.crons).toEqual(RESTORE_CRONS)
+    // No restored cron may request a chained drain while chaining is disabled.
+    for (const c of kept.crons) expect(c.path).not.toMatch(/chain=true/)
   })
 
   it('no other file declares a crons array for the deploy', () => {
@@ -88,13 +94,20 @@ describe('the deployed cron list is empty during recovery', () => {
     }
   })
 
-  it('the scheduled AI path uses the explicit chain opt-in, not chain=0', () => {
+  it('no restored schedule requests a chained drain while chaining is disabled', () => {
     const kept = read('vercel.crons.disabled.json')
     const ai = kept.crons.find((c: any) => c.path.includes('/api/ai/process'))
-    expect(ai).toBeDefined()
-    // chain=0 used to START the chain; it must never appear in a schedule again.
+    // Chaining is off (BUDGETS.chainEnabled = false), so an AI cron must not be
+    // scheduled at all. It is retained as documented intent under
+    // `_disabled_ai_cron`, bounded at batch=25 <= the request ceiling.
+    if (!ai) {
+      expect(kept._disabled_ai_cron).toBeTruthy()
+      expect(JSON.stringify(kept._disabled_ai_cron)).toMatch(/batch=25/)
+      return
+    }
     expect(ai.path).not.toMatch(/chain=0(&|$)/)
-    expect(ai.path).toContain('chain=true')
+    expect(ai.path).not.toMatch(/chain=true/)
+    expect(ai.path).toMatch(/batch=\d+/)
   })
 })
 

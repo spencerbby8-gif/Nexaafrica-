@@ -1,32 +1,49 @@
 {
   "_comment": [
-    "Canonical cron definitions for the NEXA pipeline, kept OUTSIDE vercel.json on purpose.",
-    "vercel.json currently declares `crons: []` so the first production recovery deployment",
-    "does not reactivate scheduled ingestion or AI processing. Vercel cron is declared in",
-    "version control, not just in project settings, so an empty array removes the schedule",
-    "from the deployment that is serving production.",
+    "Canonical cron definitions for the NEXA pipeline, kept OUTSIDE vercel.json on",
+    "purpose. vercel.json declares `crons: []` so a deployment of this branch does",
+    "not reactivate scheduled ingestion or AI processing. Vercel reads cron from the",
+    "deployment, so an empty array removes the schedule from whatever is serving.",
     "",
-    "Hobby plan limits that constrain what may be restored (corrected 2026-12-12):",
-    "  - 100 cron jobs per project (all plans) — NOT a 2-entry platform cap.",
-    "    This project historically kept 2 because a legacy Hobby restriction",
-    "    limited it; that is not a current documented platform limit;",
-    "  - minimum interval once per day (this one is real and still applies);",
-    "  - delivery anywhere within the scheduled hour (+/-59 min), no retries.",
+    "CORRECTED 2026-12-13 (supersedes the 2026-12-12 note):",
+    "  The previous revision scheduled `/api/ai/process?batch=150&chain=true` while",
+    "  BUDGETS.chainEnabled is false. Restoring that file would have produced a cron",
+    "  that is refused at runtime with 400 chain_disabled EVERY DAY — a schedule that",
+    "  can never succeed, and a runbook that lies about what the system does.",
+    "  A restored schedule MUST be expressible under the runtime policy, so this file",
+    "  now declares only bounded, non-chained work and is enforced by",
+    "  lib/pipeline/__tests__/cron-runtime-parity.test.ts.",
     "",
-    "Re-enabling requires BOTH of the following, in this order:",
-    "  1. copy the entries below into vercel.json `crons` and merge;",
+    "Documented Vercel limits that constrain what may be restored:",
+    "  - 100 cron jobs per project, on ALL plans including Hobby (documented limit);",
+    "  - Hobby is restricted to ONCE-DAILY scheduling — the real Hobby constraint;",
+    "  - delivery lands anywhere inside the scheduled hour (+/-59 min), no retries.",
+    "",
+    "Why batch=25 and not 150:",
+    "  `planAiExecution` caps a scheduled run at BUDGETS.aiScheduledBatchMax (150)",
+    "  but the provider budget is BUDGETS.aiMaxModelRequestsPerInvocation (25). One",
+    "  job can attempt up to 7 providers, so a 150-item batch would be refused by the",
+    "  budget long before it drained. 25 matches the request ceiling exactly, so the",
+    "  link finishes on budget instead of aborting mid-run with deferred work.",
+    "",
+    "Re-enabling requires BOTH, in this order:",
+    "  1. copy the `crons` entries below into vercel.json and merge;",
     "  2. set PIPELINE_INGEST_SCHEDULE_ENABLED=1 and PIPELINE_AI_SCHEDULE_ENABLED=1.",
     "Without step 2 the invocations still arrive but return 423 and do no work, which",
-    "is the intended fail-safe. Without step 1 nothing is invoked at all."
+    "is the intended fail-safe. Without step 1 nothing is invoked at all.",
+    "",
+    "The AI entry stays commented out below until chaining is either wired with a",
+    "durable ledger or the bounded path is verified end to end in production."
   ],
   "crons": [
     {
       "path": "/api/ingest/run?tier=1",
       "schedule": "0 4 * * *"
-    },
-    {
-      "path": "/api/ai/process?batch=150&chain=true",
-      "schedule": "0 5 * * *"
     }
+  ],
+  "_disabled_ai_cron": [
+    "Deliberately NOT active. Kept here so the intent is in version control.",
+    "Enable only after the provider budget is proven in production for a bounded link.",
+    "{ \"path\": \"/api/ai/process?batch=25\", \"schedule\": \"0 6 * * *\" }"
   ]
 }

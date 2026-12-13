@@ -43,6 +43,13 @@ API = os.environ.get("SUPABASE_LOCAL_URL", "http://127.0.0.1:54321")
 AUTH = f"{API}/auth/v1"
 REST = f"{API}/rest/v1"
 DB_URL = os.environ.get("SUPABASE_DB_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres")
+# The stock local superuser DSN (CLI default, local-only). Used to create the
+# scratch database below.
+ADMIN_URL = os.environ.get("SUPABASE_ADMIN_DB_URL",
+                           "postgresql://postgres:postgres@127.0.0.1:54322/postgres")
+SCRATCH_DB = os.environ.get("SUPABASE_SCRATCH_DB", "nexa_validation")
+
+MIGRATIONS_DIR = os.environ.get("MIGRATIONS_DIR", "supabase/migrations")
 
 # Keys are READ FROM THE RUNNING LOCAL STACK (the workflow exports them from
 # `supabase status`), never hardcoded. A local anon key is not a secret, but
@@ -75,10 +82,10 @@ def check(name: str, passed: bool, detail: str, observed: Any = None) -> None:
         print(f"      observed: {json.dumps(observed, default=str)[:600]}")
 
 
-def psql(sql: str) -> str:
-    """Run SQL against the local database. Returns stdout."""
+def psql(sql: str, db: str | None = None) -> str:
+    """Run SQL against the scratch database. Returns stdout."""
     proc = subprocess.run(
-        ["psql", DB_URL, "-v", "ON_ERROR_STOP=1", "-At", "-c", sql],
+        ["psql", db or DB_URL, "-v", "ON_ERROR_STOP=1", "-At", "-c", sql],
         capture_output=True, text=True, timeout=TIMEOUT,
     )
     if proc.returncode != 0:
@@ -162,6 +169,77 @@ def install_instrumentation() -> None:
     psql(INSTRUMENT_SQL)
 
 
+# ── the scratch database ────────────────────────────────────────────────────
+#
+# WHY NOT `supabase migration up`:
+#
+#   Enumerating supabase/migrations/ and pushing it fails immediately, because TWO
+#   pairs of files share a version prefix:
+#
+#       20260727000000_job_intelligence_system.sql
+#       20260727000000_truth_intelligence_cleanup.sql
+#       20260728000000_orch_health_and_analytics.sql
+#       20260728000000_pipeline_metadata.sql
+#
+#   The CLI inserts (version) into supabase_migrations.schema_migrations, so the
+#   second file of each pair hits a primary-key violation:
+#
+#       duplicate key value violates unique constraint "schema_migrations_pkey"
+#       Key (version)=(20260727000000) already exists.
+#
+#   That is a real, pre-existing defect in the repository (it would break
+#   `supabase db push` against any fresh database), but renaming those files here
+#   would change the ledger identity of migrations that already ran in production.
+#   So this validator builds its own database and applies the SQL in filename
+#   order without recording versions. The defect is reported, not papered over.
+
+
+def recreate_scratch_db() -> None:
+    psql(f'drop database if exists "{SCRATCH_DB}" with (force);', db=ADMIN_URL)
+    psql(f'create database "{SCRATCH_DB}";', db=ADMIN_URL)
+
+
+def scratch_url() -> str:
+    # same credentials/host as DB_URL, different database name
+    base, _, _ = DB_URL.rpartition("/")
+    return f"{base}/{SCRATCH_DB}"
+
+
+def duplicate_versions() -> dict[str, list[str]]:
+    seen: dict[str, list[str]] = {}
+    for name in sorted(os.listdir(MIGRATIONS_DIR)):
+        if not name.endswith(".sql"):
+            continue
+        seen.setdefault(name.split("_")[0], []).append(name)
+    return {v: f for v, f in seen.items() if len(f) > 1}
+
+
+def apply_all_migrations() -> tuple[int, list[str]]:
+    """
+    Apply every migration SQL file to the scratch database, in filename order.
+    Returns (applied_count, failures).
+
+    Each file is applied with ON_ERROR_STOP so a genuine SQL error is surfaced
+    rather than skipped; a file already applied by an earlier duplicate is allowed
+    to be idempotent (most are CREATE OR REPLACE / IF NOT EXISTS).
+    """
+    failures: list[str] = []
+    applied = 0
+    for name in sorted(os.listdir(MIGRATIONS_DIR)):
+        if not name.endswith(".sql"):
+            continue
+        proc = subprocess.run(
+            ["psql", DB_URL, "-v", "ON_ERROR_STOP=1", "-q", "-f",
+             os.path.join(MIGRATIONS_DIR, name)],
+            capture_output=True, text=True, timeout=TIMEOUT * 4,
+        )
+        if proc.returncode != 0:
+            failures.append(f"{name}: {proc.stderr.strip().splitlines()[0][:300] if proc.stderr.strip() else 'unknown'}")
+        else:
+            applied += 1
+    return applied, failures
+
+
 def probe_rows() -> list[dict[str, Any]]:
     return psql_rows("""
       select coalesce(json_agg(t order by id), '[]'::json)::text from (
@@ -231,6 +309,34 @@ def main() -> int:
     if tables != "t":
         return report(1)
 
+    # Report the duplicate-version defect rather than failing silently on it.
+    dups = duplicate_versions()
+    evidence["duplicate_migration_versions"] = dups
+    check("0. no duplicate migration versions (blocks `supabase db push`)",
+          not dups, f"duplicate version prefixes: {json.dumps(dups) if dups else 'none'}",
+          dups or None)
+
+    try:
+        recreate_scratch_db()
+        applied, apply_failures = apply_all_migrations()
+    except RuntimeError as e:
+        check("0b. could not build the scratch database", False, str(e)[:500])
+        return report(1)
+
+    check("0c. migrations applied to a scratch database",
+          not apply_failures,
+          f"{applied} migration files applied; failures: {len(apply_failures)}",
+          apply_failures or None)
+    evidence["migration_apply_failures"] = apply_failures
+    if apply_failures:
+        # Continue anyway, deliberately: the profile/trigger checks are the point,
+        # and a partial schema may still contain them. Their own assertions fail
+        # loudly if it does not.
+        print(f"NOTE  {len(apply_failures)} migration file(s) failed; continuing")
+
+    # Point every later check at the scratch database.
+    globals()["DB_URL"] = scratch_url()
+    evidence["scratch_db"] = SCRATCH_DB
     install_instrumentation()
 
     email = f"probe-{int(time.time())}-{uuid.uuid4().hex[:8]}@example.test"

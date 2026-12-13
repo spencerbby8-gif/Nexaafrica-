@@ -85,13 +85,24 @@ jobs:
             echo "SUPABASE_DB_URL=${DB_URL:-postgresql://postgres:postgres@127.0.0.1:54322/postgres}"
           } >> "$GITHUB_ENV"
 
-      - name: Apply every migration, including the one under test
+      # Migrations are applied by the validator itself, into a scratch database,
+      # NOT via `supabase migration up --local`. Reason: two pairs of files in
+      # supabase/migrations/ share a version prefix (20260727000000_* and
+      # 20260728000000_*), and the CLI records one row per version, so the second
+      # file of each pair hits:
+      #
+      #   duplicate key value violates unique constraint "schema_migrations_pkey"
+      #   Key (version)=(20260727000000) already exists.
+      #
+      # That is a pre-existing repository defect — it would break `supabase db
+      # push` against any fresh database — but renaming those files would change
+      # the ledger identity of migrations that already ran in production. The
+      # validator therefore builds its own database and applies the SQL in
+      # filename order, and reports the defect as a check of its own.
+      - name: Note the migration application strategy
         run: |
-          # `migration up` applies supabase/migrations/ in filename order to the
-          # LOCAL database only.
-          supabase migration up --local
-          echo "--- migrations applied ---"
-          supabase migration list --local
+          echo "migrations applied by scripts/ci/validate_local_supabase.py into: ${SUPABASE_SCRATCH_DB:-nexa_validation}"
+          ls supabase/migrations | wc -l
 
       - name: Install test client dependencies
         run: |

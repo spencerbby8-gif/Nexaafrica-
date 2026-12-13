@@ -50,7 +50,11 @@ supabase db pull --remote=<db-url>
 
 EXIT=1
 
-RESULT: FAILS. The remote-only check runs BEFORE any pending-selection logic,
+RESULT: FAILS, exit 1. Combined with the plain-push and full-workdir runs, the
+verdict is: EVERY tested db push path fails — plain, --include-all, and one-file
+workdir. There is no db push invocation that reaches 20261212000000.
+
+Cause. The remote-only check runs BEFORE any pending-selection logic,
 and with a one-file directory ALL 43 remote versions are "not found in local
 migrations directory" — the workdir lacks the files they came from. --include-all
 does not bypass it: the check is not a pending-selection problem, it is a

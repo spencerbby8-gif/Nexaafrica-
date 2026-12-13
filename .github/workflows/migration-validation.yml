@@ -63,10 +63,28 @@ jobs:
           echo "--- config.toml (first 30 lines) ---"
           head -30 supabase/config.toml
 
+      # `supabase start` applies supabase/migrations/ while initialising, so the
+      # duplicate-version defect (see the note further down) breaks STARTUP, not
+      # just `db push`. The second file of each duplicate pair is held aside for
+      # the duration of `supabase start` only, then restored so the validator can
+      # apply every file itself. Nothing is deleted and the repo is unchanged.
       - name: Start local Supabase
         run: |
+          set -uo pipefail
+          mkdir -p /tmp/held-migrations
+          HELD="20260727000000_truth_intelligence_cleanup.sql 20260728000000_pipeline_metadata.sql"
+          for f in $HELD; do
+            mv "supabase/migrations/$f" /tmp/held-migrations/ && echo "held: $f"
+          done
+          set +e
           supabase start
-          supabase status
+          rc=$?
+          set -e
+          for f in $HELD; do
+            mv "/tmp/held-migrations/$f" supabase/migrations/ && echo "restored: $f"
+          done
+          supabase status || true
+          exit $rc
 
       # Export the LOCAL stack's keys for the validator. They come from the
       # running container, not from repository secrets — nothing here is a

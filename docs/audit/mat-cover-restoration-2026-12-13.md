@@ -82,6 +82,13 @@ Earlier revisions compared it against a list of strings such as `'blocked'`, so
 rejection, and a missing/empty description can no longer clear an unresolved
 location conflict.
 
+One measured nuance worth recording: `lib/ai/gateway.ts` memoises a **successful**
+gateway result for 24h, keyed on `agentId:jobId:prompt`. A repeated verification of
+the same job inside that window can therefore complete **without spending any
+provider request**, and it is visible in the budget snapshot as `spent: 0` rather
+than as a failure. That is not a defect, but an operator reading `spent: 0` should
+not conclude the run was skipped.
+
 So the code now fails **closed** on this row for every input except one that
 carries genuinely corroborated evidence. That is the intended behaviour, and it is
 what makes the manual action below a *review*, not a *repair*.
@@ -134,10 +141,14 @@ perform a single-job re-verification, and it is withdrawn.**
    POST /api/ai/process?jobId=27abe1dc-c59a-4c7e-8222-34d5f7d3bef9&trigger=manual
    ```
 
-   The handler is `POST` only (`export async function POST` — there is no `GET`,
-   so a browser address bar cannot trigger it), it requires the same credential as
-   an ordinary process call, and the verifier confirms an unauthenticated call
-   returns 401 with no work performed.
+   The handler is **`POST` only**, and this is now enforced rather than assumed:
+   the route used to end with `export const GET = POST`, which made the endpoint
+   reachable by a plain GET (browser address bar, prefetcher or crawler) from a
+   mutating, budget-spending handler. The alias is **removed**. The verifier
+   asserts GET returns **405** with `Allow: POST` and that an unauthenticated POST
+   returns 401 with no work performed. An earlier revision of this document
+   claimed POST-only on the strength of a grep for `export function`, which does
+   not match `export const` — that is why the alias survived review.
 
    The route guarantees, and a route-level test plus a real-engine isolation test
    assert:
@@ -151,7 +162,22 @@ perform a single-job re-verification, and it is withdrawn.**
    - `chain`, `maintenance` and `stale` are refused with 400 rather than silently
      ignored, and model sync, learning refresh, stale deactivation and queue
      maintenance are all forced off;
-   - provider spend is bounded by a `ProviderBudget` of the targeted batch size.
+   - provider spend is bounded by a `ProviderBudget` whose cap is
+     `min(named jobs, BUDGETS.aiMaxModelRequestsPerInvocation)`. For **one** job
+     that is a cap of **exactly one provider request**. Measured against the real
+     engine, not assumed:
+     * a single successful provider response completes the verification
+       (one transport call, one budget unit, queue row `completed`/`persisted`);
+     * a provider failure is **deferred** — the row returns to `pending` with
+       `Deferred: provider request budget exhausted`, is **not** marked `failed`,
+       and no retry is scheduled; the fallback chain is not walked, so the
+       failing job costs exactly one request and no unrelated job is touched;
+     * if the target has no pending queue row, **zero** requests are spent.
+     The single-request cap is therefore a deliberate policy, not an accident: it
+     trades away provider fallback for a hard bound on spend per targeted call. A
+     verification that needs a second provider cannot complete on a targeted run
+     and will defer instead — which is the safe direction, and is what the
+     deferral path above is for.
 2. Queue the job for re-verification first, or the request returns 409. Queueing
    is a **write** and needs its own authorisation; it is out of scope here.
 3. Read the outcome from `ai_pipeline_trace` for that job:

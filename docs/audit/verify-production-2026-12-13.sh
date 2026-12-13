@@ -58,6 +58,10 @@ ok()   { pass=$((pass+1)); printf 'PASS  %s\n' "$*"; }
 bad()  { fail=$((fail+1)); printf 'FAIL  %s\n' "$*"; }
 info() { note=$((note+1)); printf 'NOTE  %s\n' "$*"; }
 code() { curl -s -o /dev/null -w '%{http_code}' -m 45 "$1"; }
+# Method-aware variant: the AI processing endpoint is POST-only, so its negative
+# checks must use the method the contract actually allows.
+code_post() { curl -s -o /dev/null -w '%{http_code}' -m 45 -X POST "$1"; }
+code_allow() { curl -s -o /dev/null -D - -m 45 "$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="allow:"{print $2}'; }
 
 printf '=== NEXA production verification v2 ===\nhost: %s\nzero_tolerance=%s\n\n' "$BASE" "$ZERO_TOLERANCE"
 
@@ -160,11 +164,28 @@ idx=$(printf '%s' "$seo" | python3 -c 'import sys,json;print(json.load(sys.stdin
 [ "$idx" -le "$n_loc" ] && ok "/api/seo-status rolesIndexable=$idx <= sitemap $n_loc" || bad "/api/seo-status rolesIndexable=$idx > sitemap $n_loc (advertising more than it can render)"
 info "corpus: feed=$n sitemap=$n_loc seo.roles=$roles seo.rolesIndexable=$idx (drift is expected; counts are daily-growing)"
 
-# 8. Pipeline routes must refuse unauthenticated callers and do no work
-for p in "/api/ingest/run?tier=1" "/api/ai/process?batch=1" "/api/ai/process?batch=1&chain=true" "/api/ai/process?batch=1&maintenance=true" "/api/pipeline/status"; do
+# 8. Pipeline routes must refuse unauthenticated callers and do no work.
+#    The AI processing endpoint is POST-only: a GET must be refused by the
+#    framework (405 + Allow: POST) and must never reach the handler. Asserting
+#    401 here would silently accept a re-introduced `export const GET = POST`.
+for p in "/api/ingest/run?tier=1" "/api/pipeline/status"; do
   c=$(code "$BASE$p")
   [ "$c" = "401" ] && ok "GET $p -> 401 (no credential; no work performed)" || bad "GET $p -> $c (want 401)"
 done
+
+for p in "/api/ai/process?batch=1" "/api/ai/process?batch=1&chain=true" "/api/ai/process?batch=1&maintenance=true" "/api/ai/process?jobId=27abe1dc-c59a-4c7e-8222-34d5f7d3bef9"; do
+  c=$(code_post "$BASE$p")
+  [ "$c" = "401" ] && ok "POST $p -> 401 (no credential; no work performed)" || bad "POST $p -> $c (want 401)"
+done
+
+# GET must be 405, not 401 and never 200.
+c=$(code "$BASE/api/ai/process?batch=1")
+[ "$c" = "405" ] && ok "GET /api/ai/process -> 405 (POST-only; handler never runs)" || bad "GET /api/ai/process -> $c (want 405: a GET alias must not exist)"
+allow=$(code_allow "$BASE/api/ai/process?batch=1")
+case "$allow" in
+  *POST*) ok "GET /api/ai/process advertises Allow: $allow" ;;
+  *) bad "GET /api/ai/process Allow header = '$allow' (want POST)" ;;
+esac
 
 printf '\n=== %d passed, %d failed, %d advisory ===\n' "$pass" "$fail" "$note"
 [ "$fail" -eq 0 ] || exit 1

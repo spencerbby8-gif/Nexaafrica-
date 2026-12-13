@@ -48,24 +48,20 @@ jobs:
           docker info --format '{{.ServerVersion}}'
 
       # The repo has no supabase/config.toml; generate one so `supabase start`
-      # knows what to run. We only need db + auth + rest for this validation.
+      # knows what to run.
+      #
+      # Do NOT hand-edit the generated TOML. An earlier revision rewrote section
+      # headers with a regex and produced "Invalid TOML document: trying to
+      # redefine an already defined table" (line 13) — `supabase start` then failed
+      # before anything was tested. A slower, unmodified stack is worth more than a
+      # faster one that cannot parse its own config.
       - name: Initialise local stack config
         run: |
           if [ ! -f supabase/config.toml ]; then
-            supabase init --force
+            supabase init
           fi
-          # Trim the stack to what the test needs: faster, and fewer moving parts.
-          python3 - <<'PY'
-          import re, pathlib
-          p = pathlib.Path('supabase/config.toml')
-          s = p.read_text()
-          for section, enabled in [('storage', 'false'), ('realtime', 'false'),
-                                   ('edge_runtime', 'false'), ('studio', 'false'),
-                                   ('inbucket', 'false'), ('analytics', 'false')]:
-              s = re.sub(rf'(?m)^\[{section}\][^\n]*\n', f'[{section}]\nenabled = {enabled}\n', s)
-          p.write_text(s)
-          print(s[:400])
-          PY
+          echo "--- config.toml (first 30 lines) ---"
+          head -30 supabase/config.toml
 
       - name: Start local Supabase
         run: |

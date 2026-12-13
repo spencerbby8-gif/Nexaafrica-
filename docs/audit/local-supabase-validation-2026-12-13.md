@@ -5,13 +5,15 @@
 Production application and rollback are specified separately, from read-only
 inspection of the live project: `docs/audit/production-apply-rollback-2026-12-13.md`.
 
-Workflow `Migration validation (local Supabase)` run **49134940543** at commit
-`d37bd1cc6614f4abf7aa3338c13498fb530d6021` — **26 passed, 0 failed, 2 unrelated
-findings**, on Supabase CLI **3.6.0** (printed by the run's own `Show versions` step;
-`supabase/setup-cli@v1` is pinned to `version: latest`, so the version is recorded from
-the run rather than assumed). Superseded: `49130950590`, `49126494782`, `49126059165`
-and `49120296070`, each of which validated an earlier revision of the migration.
-Commits after `d37bd1c` touch documentation only.
+Workflow `Migration validation (local Supabase)` run **49136911114** at commit
+`2db618c16ce330ea79f18f1c1fcad6dc097dd71a` — **26 passed, 0 failed, 2 unrelated
+findings**. Supabase CLI **3.6.0**, *observed* from the run's own `Show versions` step —
+this repo does **not** pin a CLI version (`supabase/setup-cli@v1` with
+`version: latest`), so 3.6.0 is a snapshot of `latest` on 2026-12-13 and not an enforced
+pin. Superseded: `49135278316`, `49134940543`, `49130950590`, `49126494782`,
+`49126059165` and `49120296070`, each of which validated an earlier revision.
+Post-migration changes are comments and documentation only — verified: zero executable
+SQL lines differ.
 On a free
 GitHub-hosted `ubuntu-latest` runner, against a **real local Supabase stack**
 (`supabase start`: real Postgres 15, real GoTrue, real PostgREST, real Kong).

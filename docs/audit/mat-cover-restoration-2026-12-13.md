@@ -131,8 +131,13 @@ perform a single-job re-verification, and it is withdrawn.**
    anything that is not a canonical UUID:
 
    ```
-   POST/PUT /api/ai/process?jobId=27abe1dc-c59a-4c7e-8222-34d5f7d3bef9&trigger=manual
+   POST /api/ai/process?jobId=27abe1dc-c59a-4c7e-8222-34d5f7d3bef9&trigger=manual
    ```
+
+   The handler is `POST` only (`export async function POST` — there is no `GET`,
+   so a browser address bar cannot trigger it), it requires the same credential as
+   an ordinary process call, and the verifier confirms an unauthenticated call
+   returns 401 with no work performed.
 
    The route guarantees, and a route-level test plus a real-engine isolation test
    assert:

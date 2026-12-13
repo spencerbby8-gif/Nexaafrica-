@@ -110,6 +110,24 @@ def psql(sql: str, db: str | None = None) -> str:
     return proc.stdout.strip()
 
 
+def psql_as_service(sql: str) -> str:
+    """
+    Run SQL as the service_role, inside one transaction.
+
+    Needed for seeding profile rows: the hardening guard refuses ANY subject-less
+    insert, including from psql as the database owner -
+
+        profiles.insert: anonymous insert is not permitted
+        CONTEXT: PL/pgSQL function nexa_profiles_insert_guard() line 28 at RAISE
+
+    which is the guard working as designed (a bare session is not a signup). This is
+    also a genuine operational consequence worth reporting: after this migration, a
+    plain `insert into public.profiles` from psql is refused, so any future seed or
+    repair must set role service_role first.
+    """
+    return psql(f"begin; set local role service_role; {sql} commit;")
+
+
 def psql_rows(sql: str) -> list[dict[str, Any]]:
     """Run SQL and parse JSON rows. The query must use json_agg/json_build_object."""
     out = psql(sql)
@@ -690,7 +708,8 @@ def main() -> int:
         # nothing", so the rows are checked directly.
         token = f"probe-{uuid.uuid4().hex[:12]}"
         for pid in (uid, other_id):
-            psql(f"insert into public.profiles (id) values ('{pid}') on conflict (id) do nothing;")
+            psql_as_service(
+                f"insert into public.profiles (id) values ('{pid}') on conflict (id) do nothing;")
 
         first_ok = False
         try:

@@ -212,8 +212,34 @@ def install_instrumentation() -> None:
 
 
 def recreate_scratch_db() -> None:
+    """
+    Build the scratch database by CLONING the Supabase template, not from nothing.
+
+    `create database x` yields a bare Postgres: no auth schema, no auth.users, no
+    auth.uid(), no supabase_auth_admin role, no supabase_migrations schema. The
+    first migration (20260526091749_004_profiles_schema.sql) then fails on its very
+    first statement, because public.profiles has a foreign key to auth.users:
+
+        create table if not exists public.profiles (
+          id uuid primary key references auth.users (id) on delete cascade, ...
+
+    Cloning template0 is no better; cloning the cluster's actual template (named by
+    datistemplate) inherits every Supabase bootstrap object while starting empty of
+    application tables. That is the database the project's migrations have always
+    run against.
+    """
+    template = psql(
+        "select datname from pg_database where datistemplate and datname not in "
+        "('template0','template1') limit 1;", db=ADMIN_URL,
+    ).strip()
     psql(f'drop database if exists "{SCRATCH_DB}" with (force);', db=ADMIN_URL)
-    psql(f'create database "{SCRATCH_DB}";', db=ADMIN_URL)
+    if template:
+        psql(f'create database "{SCRATCH_DB}" template "{template}";', db=ADMIN_URL)
+    else:
+        # Fall back, but say so: the schema under test may then be unreachable.
+        print("NOTE  no Supabase template database found; creating a bare database")
+        psql(f'create database "{SCRATCH_DB}";', db=ADMIN_URL)
+    return template
 
 
 def scratch_url() -> str:
@@ -349,7 +375,8 @@ def main() -> int:
             dups or None)
 
     try:
-        recreate_scratch_db()
+        template = recreate_scratch_db()
+        evidence["scratch_template"] = template
         applied, apply_failures = apply_all_migrations()
     except RuntimeError as e:
         check("0b. could not build the scratch database", False, str(e)[:500])

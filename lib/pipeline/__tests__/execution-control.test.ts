@@ -35,6 +35,7 @@ const ALL_OFF: AutomationSwitches = {
   aiScheduleEnabled: false,
   ingestAutoAiDrainEnabled: false,
   staleDeactivationEnabled: false,
+  queueMaintenanceEnabled: false,
 }
 
 const ALL_ON: AutomationSwitches = {
@@ -42,6 +43,7 @@ const ALL_ON: AutomationSwitches = {
   aiScheduleEnabled: true,
   ingestAutoAiDrainEnabled: true,
   staleDeactivationEnabled: true,
+  queueMaintenanceEnabled: true,
 }
 
 describe('source selection — exactly one source, never a silent fallback', () => {
@@ -155,6 +157,7 @@ describe('automation switches — recovery defaults are OFF (fail-safe)', () => 
       aiScheduleEnabled: false,
       ingestAutoAiDrainEnabled: true,
       staleDeactivationEnabled: false,
+      queueMaintenanceEnabled: false,
     })
   })
 })

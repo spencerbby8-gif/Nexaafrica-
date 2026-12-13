@@ -157,6 +157,8 @@ export type AutomationSwitches = {
   aiScheduleEnabled: boolean
   ingestAutoAiDrainEnabled: boolean
   staleDeactivationEnabled: boolean
+  /** Orphan requeue + stale re-verification inside processAIQueue. */
+  queueMaintenanceEnabled: boolean
 }
 
 /** Presence-based boolean env parsing. Unset → default. "0"/"false"/"no"/"off" → false. */
@@ -173,11 +175,13 @@ export const AUTOMATION_ENV = {
   aiSchedule: 'PIPELINE_AI_SCHEDULE_ENABLED',
   ingestAutoAiDrain: 'PIPELINE_INGEST_AUTO_AI_ENABLED',
   staleDeactivation: 'PIPELINE_STALE_DEACTIVATION_ENABLED',
+  queueMaintenance: 'PIPELINE_QUEUE_MAINTENANCE_ENABLED',
 } as const
 
 /**
  * Defaults are chosen for recovery: scheduled automation OFF, ingestion-launched
- * AI OFF, stale deactivation OFF. Manual, authenticated calls still work.
+ * AI OFF, stale deactivation OFF, queue maintenance OFF. Manual, authenticated
+ * calls still work.
  *
  * This inverts the prior behaviour (everything ON by default) deliberately. A
  * forgotten switch now fails safe — it does less, not more. Each switch must be
@@ -190,6 +194,7 @@ export function resolveAutomation(env: Record<string, string | undefined> = proc
     aiScheduleEnabled: envFlag(env[AUTOMATION_ENV.aiSchedule], false),
     ingestAutoAiDrainEnabled: envFlag(env[AUTOMATION_ENV.ingestAutoAiDrain], false),
     staleDeactivationEnabled: envFlag(env[AUTOMATION_ENV.staleDeactivation], false),
+    queueMaintenanceEnabled: envFlag(env[AUTOMATION_ENV.queueMaintenance], false),
   }
 }
 
@@ -237,6 +242,15 @@ export const BUDGETS = {
   aiScheduledBatchMax: 150,
   /** A chained run is only ever allowed from the schedule, never a manual call. */
   chainRequiresSchedule: true,
+  /**
+   * Master switch for chained drains. OFF because a cumulative, cross-invocation
+   * provider-request budget cannot yet be guaranteed: each chain link is a
+   * separate serverless invocation, so an in-process cap bounds one link and a
+   * chain multiplies it. Chain tokens (lib/ai/provider-budget.ts) carry the
+   * spend forward, but until that is the only path and is verified end to end,
+   * `chain=true` is rejected outright.
+   */
+  chainEnabled: false,
 } as const
 
 export type AiExecutionPlan =
@@ -304,6 +318,19 @@ export function planAiExecution(input: {
         code: 'chain_requires_schedule',
         message:
           'Chaining is refused for manual invocations: it makes cost and duration unbounded. Process one bounded batch at a time.',
+      }
+    }
+    // Chaining is only admitted when the cumulative cap can actually be
+    // enforced. Until a cumulative ledger exists that is provable across
+    // processes, scheduled chaining stays DISABLED and chain=true is rejected
+    // rather than accepted with a per-invocation cap that a chain can multiply.
+    if (!BUDGETS.chainEnabled) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'chain_disabled',
+        message:
+          'Scheduled chaining is disabled. A per-invocation cap cannot bound a chain, because each link is a separate invocation; the cumulative ledger needed to enforce a chain-wide cap is not yet in place. Process bounded batches instead.',
       }
     }
     const maxModelRequests = Math.min(batch * BUDGETS.aiChainMax, BUDGETS.aiMaxModelRequestsPerChain)
@@ -437,6 +464,29 @@ export function planStaleDeactivation(input: {
   if (!input.requested) return { run: false, reason: 'not requested by this invocation' }
   if (!input.automation.staleDeactivationEnabled) {
     return { run: false, reason: `${AUTOMATION_ENV.staleDeactivation} is off` }
+  }
+  return { run: true, reason: 'explicitly requested and enabled' }
+}
+
+/**
+ * Queue maintenance — orphan requeue (`requeue_orphan_ai`) plus stale
+ * re-verification (`requeue_stale_ai`). Both are bulk writes that *expand* the
+ * queue, and both used to run on every `processAIQueue()` call because the
+ * engine's guard was `options.maintenance !== false`. A one-item recovery probe
+ * could therefore requeue up to 200 orphans and 150 stale rows — the opposite
+ * of keeping a run bounded.
+ *
+ * Now doubly opt-in: the route must ask (`maintenance=true`) AND the environment
+ * switch must be on. The engine's default is also off, so any other caller that
+ * forgets the flag gets no maintenance rather than surprise writes.
+ */
+export function planMaintenance(input: {
+  automation: AutomationSwitches
+  requested: boolean
+}): { run: boolean; reason: string } {
+  if (!input.requested) return { run: false, reason: 'not requested by this invocation' }
+  if (!input.automation.queueMaintenanceEnabled) {
+    return { run: false, reason: `${AUTOMATION_ENV.queueMaintenance} is off` }
   }
   return { run: true, reason: 'explicitly requested and enabled' }
 }

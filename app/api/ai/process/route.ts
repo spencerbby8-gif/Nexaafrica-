@@ -4,11 +4,12 @@ import { runDeactivateStale } from '@/lib/jobs/deactivateStale'
 import { isPipelineAuthorized, pipelineAuthConfigured } from '@/lib/server/auth'
 import { createServiceClient } from '@/lib/supabase/service'
 import { pipelinePreflight } from '@/lib/server/pipeline-config'
+import { ProviderBudget, admitChainLink, signChainBudget } from '@/lib/ai/provider-budget'
 import {
   BUDGETS,
-  budgetAfterRun,
   parseFlag,
   planAiExecution,
+  planMaintenance,
   planStaleDeactivation,
   resolveAutomation,
   resolveTrigger,
@@ -77,6 +78,13 @@ export async function POST(req: Request) {
   if (!staleFlag.ok) {
     return NextResponse.json({ error: staleFlag.code, message: `stale: ${staleFlag.message}` }, { status: 400 })
   }
+  const maintenanceFlag = parseFlag(url.searchParams.get('maintenance'), false)
+  if (!maintenanceFlag.ok) {
+    return NextResponse.json(
+      { error: maintenanceFlag.code, message: `maintenance: ${maintenanceFlag.message}` },
+      { status: 400 },
+    )
+  }
   // Chain depth is an internal continuation counter, never operator input.
   const chainDepth = Math.max(0, Number(url.searchParams.get('chainDepth')) || 0)
 
@@ -92,6 +100,36 @@ export async function POST(req: Request) {
       { error: plan.code, message: plan.message, trigger, automation, budgets: BUDGETS },
       { status: plan.status },
     )
+  }
+
+  // ── Cumulative provider-request budget ───────────────────────────
+  // A bounded run gets its own budget. A chained run must present a signed
+  // token carrying how much of the chain's cap earlier links already spent;
+  // the link is refused if it cannot be enforced, and the token is re-signed
+  // with the updated spend for the next link.
+  const chainSecret = process.env.CRON_SECRET || process.env.INGEST_TOKEN
+  let providerBudget: ProviderBudget
+  let chainBudget: { cap: number; spent: number; depth: number } | null = null
+  let linkReason: string
+
+  if (plan.chain) {
+    const admitted = admitChainLink({
+      chainBudgetToken: url.searchParams.get('chainBudget'),
+      secret: chainSecret,
+      perLinkCap: Math.min(plan.batch, BUDGETS.aiMaxModelRequestsPerChain),
+    })
+    if (!admitted.ok) {
+      return NextResponse.json(
+        { error: admitted.code, message: admitted.message, budgets: BUDGETS },
+        { status: 400 },
+      )
+    }
+    chainBudget = admitted.budget
+    providerBudget = new ProviderBudget(admitted.linkCap)
+    linkReason = `chain link ${admitted.budget.depth}: ${admitted.linkCap} of ${admitted.budget.cap - admitted.budget.spent} remaining chain requests`
+  } else {
+    providerBudget = new ProviderBudget(Math.min(plan.batch, BUDGETS.aiMaxModelRequestsPerInvocation))
+    linkReason = `bounded: ${providerBudget.cap} provider requests permitted this invocation`
   }
 
   // Preflight: an invocation with no provider key cannot produce a single
@@ -139,8 +177,16 @@ export async function POST(req: Request) {
   }
 
   const started = Date.now()
-  const result = await processAIQueue(plan.batch)
-  const budget = budgetAfterRun(plan.maxModelRequests, result.processed ?? 0)
+  // maintenance is opt-in at the engine AND gated here: recovery runs must not
+  // orphan-requeue or stale-reverify unrelated jobs.
+  const maintenancePlan = planMaintenance({ automation, requested: maintenanceFlag.value })
+  const result = await processAIQueue(plan.batch, {
+    maintenance: maintenancePlan.run,
+    maxRecords: plan.batch,
+    budget: providerBudget,
+  })
+  // REAL spend: reservations made before provider calls, not processed jobs.
+  const budget = providerBudget.snapshot()
 
   // ── Stale deactivation: independently controlled ─────────────────
   const stalePlan = planStaleDeactivation({ automation, requested: staleFlag.value })
@@ -204,6 +250,18 @@ export async function POST(req: Request) {
       nextUrl.searchParams.set('chain', 'true')
       nextUrl.searchParams.set('chainDepth', String(chainDepth + 1))
       nextUrl.searchParams.set('stale', 'false')
+      nextUrl.searchParams.set('maintenance', 'false')
+      // Carry the cumulative spend forward, signed: the next link can only
+      // continue if the chain still has capacity.
+      if (chainBudget && chainSecret) {
+        nextUrl.searchParams.set(
+          'chainBudget',
+          signChainBudget(
+            { cap: chainBudget.cap, spent: chainBudget.spent + budget.spent, depth: chainDepth + 1 },
+            chainSecret,
+          ),
+        )
+      }
       const auth = req.headers.get('authorization') ?? ''
       const ctrl = new AbortController()
       const t = setTimeout(() => ctrl.abort(), 4000)
@@ -231,6 +289,11 @@ export async function POST(req: Request) {
         reason: plan.reason,
       },
       budget,
+      link: linkReason,
+      chainBudget: chainBudget
+        ? { cap: chainBudget.cap, spentBefore: chainBudget.spent, spentAfter: chainBudget.spent + budget.spent }
+        : null,
+      maintenance: maintenancePlan,
       stale,
       chained,
       chainDecision,

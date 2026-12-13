@@ -303,9 +303,31 @@ describe('AI batch limits are respected', () => {
     expect(aiProcessCalls).toEqual([])
   })
 
-  it('reports the enforced budget', async () => {
+  it('reports a provider-request budget, not a processed-job guess', async () => {
     const body = await (await aiPOST(req(BASE_A + '?batch=10', INGEST))).json()
-    expect(body.budget).toMatchObject({ planned: 10, processed: 10, remaining: 0, exhausted: true })
+    // The budget is a reservation counter with a cap. It deliberately does NOT
+    // report `processed`: the AI engine is mocked in this suite (processed = 10)
+    // while the mocked engine makes no provider calls, so spend is 0. Asserting
+    // `spent === processed` here would re-introduce the exact confusion this
+    // patch removes — one job may attempt up to 7 providers.
+    expect(body.budget).toMatchObject({ cap: 10, spent: 0, exhausted: false })
+    expect(body.budget).not.toHaveProperty('processed')
+  })
+
+  it('exposes the bounded execution link and maintenance gate in the response', async () => {
+    const body = await (await aiPOST(req(BASE_A + '?batch=5', INGEST))).json()
+    expect(body.execution.bounded).toBe(true)
+    expect(body.maintenance).toMatchObject({ run: false })
+    expect(String(body.link)).toContain('bounded')
+  })
+
+  it('rejects chain=true outright while scheduled chaining is disabled', async () => {
+    process.env.PIPELINE_AI_SCHEDULE_ENABLED = '1'
+    const res = await aiPOST(req(BASE_A + '?batch=5&chain=true', CRON))
+    expect(res.status).toBe(400)
+    const body = await res.json()
+    expect(body.error).toBe('chain_disabled')
+    expect(aiProcessCalls).toEqual([])
   })
 })
 

@@ -1,231 +1,154 @@
 # Production application & rollback procedure
 
-**Status: PREPARED, NOT EXECUTED.** No migration has been applied, no production row
-written, nothing deployed. This is a procedure for a human to run after separate
+**Status: PREPARED, NOT EXECUTED.** No migration applied, no production row written,
+nothing deployed, nothing merged. This is a procedure for a human to run after separate
 approval.
 
-Written against **Supabase CLI 3.6.0** — the version run `49134940543` reports (the repo
-pins `supabase/setup-cli@v1` with `version: latest`, so the version is read off the run's
-`Show versions` step rather than assumed, and it is the same 3.6.0 used for the
-reproduction here). Raw command output: `docs/audit/cli-repro-evidence-2026-12-13.txt`.
+Applies to the pushed tip **`205f282ae30201a6182c5f804e4fdf51e94655eb`** and valid for
+validation run **`49135278316`** (26 passed / 0 failed / 2 unrelated findings).
 
-> **This document replaces an earlier version of itself that was wrong.** The previous
-> revision claimed "one remote row skips both local files, so a push cannot collide."
-> That claim was tested against the real CLI and **failed**. The correction is §1.
+## CLI version — a floating `latest`, not a pin
+
+The repository does **not** pin a Supabase CLI version.
+`.github/workflows/migration-validation.yml` uses `supabase/setup-cli@v1` with
+`version: latest`. **3.6.0** is the version *observed* from run `49135278316`'s own
+`Show versions` step, and it is the version every reproduction below used
+(`npx supabase@3.6.0`). It is a snapshot of `latest` on 2026-12-13, **not** a
+repo-enforced pin — a future run may resolve a different CLI, and any behavioural claim
+here is specific to 3.6.0.
 
 ---
 
-## 1. Reproduced with the real CLI (not reasoned about)
+## 1. `supabase db push` is NOT usable here — tested, and it fails
 
-### 1.1 Method
+The previous revision of this document recommended a one-file workdir plus
+`db push --include-all`. **That recommendation is withdrawn: it was tested against the
+exact production ledger and it fails.**
 
-A disposable **PostgreSQL 17.12** cluster was created in the sandbox (`postgresql-17
-17.12-0+deb13u1`, real server binaries — no Docker, no production access). The 43 rows
-of production's `supabase_migrations.schema_migrations` were exported read-only from
-`ydjnobnddcevbwytdvyw` and inserted verbatim, then the repo's own 58 migration files
-were targeted with `supabase db push` using `--remote=<url>`, which the CLI documents as
-a valid target and which requires no Docker.
+Reproduction: a disposable **PostgreSQL 17.12** cluster (`replica43`) holding
+production's **exact 43-row** ledger, exported read-only from `ydjnobnddcevbwytdvyw`,
+**including the remote-only `20260727050000_ai_provider_diagnostics`** which has no file
+in this repo. Supabase CLI **3.6.0**, one-file workdir exactly as the old procedure
+described:
 
-*(This is a reproduction of the **ledger**, not of the schema. Production's application
-tables were not rebuilt; conclusions below are limited accordingly and labelled.)*
+```bash
+tmp=$(mktemp -d); mkdir -p "$tmp/supabase/migrations"
+cp supabase/config.toml "$tmp/supabase/"
+cp supabase/migrations/20261212000000_*.sql "$tmp/supabase/migrations/"
+cd "$tmp"
+supabase db push --include-all --dry-run --remote "$DB_URL"
+```
 
-### 1.2 Result A — the unmodified push does not "skip", it **aborts**
-
-Against the exact 43-row replica, before any repair:
+Result — **exit 1**:
 
 ```
-$ supabase db push --dry-run --remote=<url>
+Target: custom Postgres
+DRY RUN: migrations will *not* be pushed to the database.
 Remote migration versions not found in local migrations directory.
 
 Make sure your local git repo is up-to-date. If the error persists, try repairing the
 migration history table:
-supabase migration repair --status reverted 20260727050000 --remote=<db-url>
-EXIT=1
+supabase migration repair --status reverted 20260526091530 20260526091542 ...
+20260727050000 ... 20261014000800 --remote=<db-url>
+
+And update local migrations to match remote database:
+supabase db pull --remote=<db-url>
 ```
 
-`db push` **refuses to run at all**. The cause is not the duplicate prefixes — it is the
-one remote row with no local file: `20260727050000_ai_provider_diagnostics`. The CLI
-treats a remote version it cannot find locally as a hard error, because it cannot reason
-about history it cannot see.
+**Why it can never pass.** The remote-only check runs *before* pending-selection, and it
+does not look at the target migration at all. A one-file directory makes **all 43** remote
+versions "not found locally", because the workdir does not contain the files they came
+from. `--include-all` does not bypass it — `--include-all` widens *selection*, while this
+check is about *history completeness*. Conversely, a full-migrations workdir still hits
+the same check for the genuinely missing `20260727050000`, as the earlier `S1` evidence
+showed. **There is no `db push` invocation that reaches this migration**, which is why the
+CLI path is removed rather than worked around.
 
-**So my earlier claim was wrong in both parts**: production's ledger does *not* cause
-the duplicate pair to be skipped cleanly, and a naive `db push` does not proceed at all.
-
-### 1.3 Result B — after repairing that one version, the duplicate pair is still not skipped
-
-```
-$ supabase migration repair --status reverted 20260727050000 --yes --remote=<url>
-Repaired migration history: [20260727050000] => reverted
-
-$ supabase db push --dry-run --remote=<url>
-Found local migration files to be inserted before the last migration on remote database.
-Rerun the command with --include-all flag to apply these migrations:
-  supabase/migrations/20260727000000_truth_intelligence_cleanup.sql
-  supabase/migrations/20260728000000_orch_health_and_analytics.sql
-  supabase/migrations/20260728000000_pipeline_metadata.sql
-  ... (12 more)
-EXIT=1
-```
-
-**`20260727000000_truth_intelligence_cleanup.sql` is listed as pending**, even though
-version `20260727000000` *is* recorded remotely. So the "one remote row skips both local
-files" claim is **false**: the CLI resolves pending-ness by version, and because the two
-files share the recorded version it offers the one whose basename matches the recorded
-name and defers the other. Every other duplicate-prefix file and all 13 further
-unrecorded files are also pending. **15 files, not 0.**
-
-### 1.4 Result C — `--include-all` does list the new migration, but 16th of 16
-
-```
-$ supabase db push --dry-run --include-all --remote=<url>
-Would push these migrations:
- • 20260727000000_truth_intelligence_cleanup.sql
- • 20260728000000_orch_health_and_analytics.sql
- • 20260728000000_pipeline_metadata.sql
- • 20260728050000_quality_evaluation.sql
- • 20260801000000_stabilization_admission_queue_learning.sql
- • 20260803000000_secure_internal_views.sql
- • 20260803010000_add_ai_provider_log.sql
- • 20260804000000_intelligence_v2_learning.sql
- • 20260804010000_pipeline_trace.sql
- • 20260804020000_search_trgm_indexes.sql
- • 20260804030000_company_intel_v4.sql
- • 20260805000000_evidence_intelligence_v1.sql
- • 20260812000000_intelligence_honesty.sql
- • 20260819000000_phase2_job_integrity.sql
- • 20260819100000_phase4d_content_change_detection.sql
- • 20261212000000_hardening_anonymous_inserts.sql
-EXIT=0
-```
-
-Production's highest recorded version is `20261014000800`, yet `20261212000000` is
-listed **only** under `--include-all` and **not** under a plain push. Empirically, in
-CLI 3.6.0, a migration whose version is above everything remote but which sits behind
-unrecorded lower versions is **not** treated as an ordinary push candidate — it is
-ordered *after* them. This is the opposite of what I previously asserted.
-
-**Conclusion: the duplicate prefixes and the out-of-order files DO prevent the new
-migration from reaching production by the ordinary path.** A plain `db push` aborts
-(Result A) and offers nothing; with the blocker repaired it still refuses (Result B);
-only `--include-all` reaches the new file, and only after applying 15 unwanted ones.
-
-### 1.5 Does a duplicate prefix physically collide? — Yes
-
-Tested separately on a fresh empty database with three synthetic files, two sharing
-version `20260727000000`:
-
-```
-Applying migration 20260727000000_alpha.sql...
-Applying migration 20260727000000_beta.sql...
-ERROR: duplicate key value violates unique constraint "schema_migrations_pkey" (SQLSTATE 23505)
-Key (version)=(20260727000000) already exists.
-```
-
-Post-failure state:
-
-```
-alpha_exists=true  beta_exists=false  gamma_exists=false  ledger_rows=1
-```
-
-Two facts follow, and both matter:
-
-- The `schema_migrations` primary key **does** collide on a duplicate version.
-- **The migration's SQL is committed before its ledger row is written.** `alpha`'s table
-  exists while only one ledger row does, and the run aborted before `gamma`. The CLI does
-  **not** wrap a push in one transaction. A partially-applied push therefore leaves the
-  database ahead of its own history, which is exactly the state production is already in
-  (§2).
-
-Running `--include-all` against the real repo's files on the replica aborted at the very
-first file (`relation "public.job_ai_intelligence" does not exist`), because the replica
-has production's ledger but not production's tables. That is expected and is **not**
-evidence about production — with the real schema the first file would likely succeed and
-the run would continue to the duplicate. The collision above is the proof that it would
-then fail.
+Two further reasons not to use it, both measured (see
+`docs/audit/cli-repro-evidence-2026-12-13.txt` §2): a duplicate version **collides**
+(`23505` on `schema_migrations_pkey`), and the migration's SQL commits **before** its
+ledger row, so `db push` is **not transactional as a whole**. A failed push leaves the
+database ahead of its own history — which is already production's condition.
 
 ---
 
-## 2. What this means for applying the migration
+## 2. The supported path: `psql`, one transaction, then `migration repair`
 
-**Do not run `db push` against production in any form** — not plain, not
-`--include-all`. Plain push aborts; `--include-all` would replay 15 unrecorded
-migrations against a schema that already contains some of their objects.
+Reproduced end to end against a disposable schema clone carrying **both** the exact
+43-row ledger **and** production's real definition of the affected objects: `profiles`
+(including `status text NOT NULL` and the `created_at`/`updated_at` NOT NULL columns),
+`saved_jobs` (`job_id uuid NOT NULL`), `handle_new_user()` SECURITY DEFINER, the
+`on_auth_user_created` trigger, `profiles_share_token_unique` as
+`UNIQUE (share_token) WHERE share_token IS NOT NULL`, the four roles, and Supabase
+default grants.
 
-Production was partly built out-of-band. Verified read-only: `ai_provider_log` and
-`ai_pipeline_trace` and the `ai_provider_analytics` view **exist**, while
-`20260803010000_add_ai_provider_log.sql` and `20260804010000_pipeline_trace.sql` are
-**absent** from the ledger; `20260727000000` is recorded as `truth_intelligence_cleanup`
-while `job_intelligence_system` is not recorded. The ledger is not a description of the
-schema. Replaying files would at best be redundant and at worst destructive.
-
-### The supported path: apply one file
-
-Reproduced end to end on a disposable database that has the migration's preconditions
-(`profiles`, `saved_jobs`, `handle_new_user()`, `on_auth_user_created`,
-`profiles_share_token_unique`, `supabase_auth_admin`):
-
-1. Create a workdir containing **only** the target migration:
-
-```bash
-tmp=$(mktemp -d)
-mkdir -p "$tmp/supabase/migrations"
-cp supabase/config.toml                        "$tmp/supabase/"
-cp supabase/migrations/20261212000000_*.sql    "$tmp/supabase/migrations/"
-cd "$tmp"
-```
-
-2. Apply it:
-
-```bash
-supabase db push --include-all --yes --remote "$SUPABASE_DB_URL"
-```
-
-Which printed, on the reproduction:
-
-```
-Confirmed by --yes: Apply 1 migration on custom Postgres
-Applying migration 20261212000000_hardening_anonymous_inserts.sql...
-Finished supabase db push.
-```
-
-3. Verify — this is the post-state that reproduction produced:
-
-```
-ledger=20261212000000|hardening_anonymous_inserts
-guard_triggers=2
-nexa_funcs=6
-share_index_still=1
-handle_new_user_calls_mark=true
-```
-
-`--include-all` is required here even though the workdir holds one file: without it the
-CLI still compares against remote history and refuses (Result A). Because the workdir
-contains only the target file, `--include-all` can only ever apply that one.
-
-An explicit `psql` apply inside a single `BEGIN/COMMIT`, as the earlier revision of this
-document described, is equally valid and gives a real transaction boundary the CLI does
-not provide. Both are recorded; only the CLI path was reproduced here.
-
----
-
-## 3. Post-apply verification queries
+### Step 1 — capture rollback state (read-only)
 
 ```sql
--- a. guards attached, exactly one per table
+select pg_get_functiondef('public.handle_new_user()'::regprocedure);
+```
+
+Verbatim from production, 2026-12-13, for restore in §3:
+
+```sql
+CREATE OR REPLACE FUNCTION public.handle_new_user() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public'
+AS $function$
+begin
+  insert into public.profiles (id, full_name)
+  values (new.id, coalesce(new.raw_user_meta_data->>'full_name', new.raw_user_meta_data->>'name'))
+  on conflict (id) do nothing;
+  return new;
+end;
+$function$
+```
+
+### Step 2 — apply, one transaction, fail-closed
+
+```bash
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -1 \
+  -f supabase/migrations/20261212000000_hardening_anonymous_inserts.sql
+```
+
+- `-1` (`--single-transaction`) wraps the whole file in one transaction.
+- `-v ON_ERROR_STOP=1` makes the first error abort the run.
+- Together they give what `db push` does not: **a failure rolls back every statement.**
+
+Measured on the clone — `EXIT=0`, three NOTICEs, and the state:
+
+```
+guards=2   nexa_funcs=6   share_index=1   ledger=43 (unchanged)
+NOTICE: relation "profiles_share_token_unique" already exists, skipping
+```
+
+That last NOTICE is the proof the index clause is a **no-op** in production: the index is
+pre-existing and this migration neither creates nor owns it.
+
+**Atomicity, proven by forced failure.** The migration was copied with `select 1/0;`
+appended, so all 444 real lines executed before the error:
+
+```
+EXIT=3
+ERROR:  division by zero
+guards=0   nexa_funcs=0   ledger=43   handle_new_user_marked=false
+```
+
+Everything rolled back — including the `CREATE OR REPLACE` of `handle_new_user()` above
+the failure point. No partial state is possible.
+
+### Step 3 — verify before recording history
+
+```sql
+-- a. guards attached, one per table
 select tgname from pg_trigger
 where tgrelid = 'public.profiles'::regclass and not tgisinternal order by 1;
 select tgname from pg_trigger
 where tgrelid = 'public.saved_jobs'::regclass and not tgisinternal order by 1;
--- expect: nexa_profiles_insert_guard (+ profiles_set_updated_at) and
---         nexa_saved_jobs_insert_guard
+-- expect: nexa_profiles_insert_guard (+ profiles_set_updated_at), nexa_saved_jobs_insert_guard
 
--- b. the exemption is not self-service
-select proname,
-       has_function_privilege('anon', p.oid, 'EXECUTE')          as anon_can_call,
-       has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_can_call
-from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-where n.nspname = 'public' and p.proname = 'nexa_mark_signup';
--- expect: anon_can_call = false, auth_can_call = false
+-- b. the exemption is not self-service  (measured: both false)
+select has_function_privilege('anon',          'public.nexa_mark_signup(uuid)','EXECUTE') as anon_can_call,
+       has_function_privilege('authenticated', 'public.nexa_mark_signup(uuid)','EXECUTE') as auth_can_call;
 
 -- c. only handle_new_user is SECURITY DEFINER and touches profiles
 select n.nspname, p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -234,7 +157,7 @@ where p.prosecdef and p.prokind <> 'a'
   and pg_get_functiondef(p.oid) ilike '%profiles%' order by 1,2;
 -- expect exactly: public.handle_new_user
 
--- d. the signup marker is invoked by nothing else, in any schema
+-- d. the marker is invoked by nothing else, in any schema
 select n.nspname, p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
 where p.prokind <> 'a'
   and n.nspname not in ('pg_catalog','information_schema')
@@ -243,74 +166,32 @@ where p.prokind <> 'a'
 order by 1,2;
 -- expect: public.handle_new_user, public.nexa_mark_signup
 
--- e. the share-token rule survived — and was NOT created by this migration
+-- e. the share-token rule survived, and was not created here
 select indexdef from pg_indexes
 where schemaname='public' and indexname='profiles_share_token_unique';
 ```
 
-Then **perform one real hosted signup**. That is the only way to validate §5.
+Then **one real hosted signup** — the only test that validates §4.
 
----
-
-## 4. Rollback
-
-Two layers, and the distinction matters: the CLI's repair command is **bookkeeping
-only** — reproduced, it deleted the ledger row and left both guard triggers in place:
-
-```
-after 'repair --status reverted 20261212000000':  ledger_rows=0  guard_triggers=2
-```
-
-So repair alone does not undo the migration. The schema must be reverted first, then the
-history repaired.
-
-### 4.1 Schema revert (one transaction)
-
-```sql
-begin;
-
-  -- 1. remove the guard triggers this migration added
-  drop trigger if exists nexa_profiles_insert_guard on public.profiles;
-  drop trigger if exists nexa_saved_jobs_insert_guard on public.saved_jobs;
-
-  -- 2. restore handle_new_user() to its UNMARKED body — captured verbatim from
-  --    production, read-only, on 2026-12-13:
-  create or replace function public.handle_new_user() returns trigger
-  language plpgsql security definer set search_path to 'public' as $$
-  begin
-    insert into public.profiles (id, full_name)
-    values (new.id, coalesce(new.raw_user_meta_data->>'full_name', new.raw_user_meta_data->>'name'))
-    on conflict (id) do nothing;
-    return new;
-  end;
-  $$;
-
-  -- 3. drop the helpers
-  drop function if exists public.nexa_profiles_insert_guard();
-  drop function if exists public.nexa_saved_jobs_insert_guard();
-  drop function if exists public.nexa_is_trusted_signup(uuid);
-  drop function if exists public.nexa_mark_signup(uuid);
-  drop function if exists public.nexa_is_service_role();
-  drop function if exists public.nexa_jwt_subject();
-
-  -- NO index statement here. profiles_share_token_unique is PRE-EXISTING
-  -- (20260723080000_profile_versions_and_share.sql) and is not this
-  -- migration's to remove. See §4.3.
-
-commit;
-```
-
-Order matters: restoring `handle_new_user()` must precede dropping
-`nexa_mark_signup()`, because the migrated `handle_new_user()` calls it. Doing both in
-one transaction means no window exists where signup is broken.
-
-### 4.2 Then repair history
+### Step 4 — record history, bookkeeping only
 
 ```bash
-supabase migration repair --status reverted 20261212000000 --yes --remote "$SUPABASE_DB_URL"
+supabase migration repair --status applied 20261212000000 --yes --remote "$SUPABASE_DB_URL"
 ```
 
-Confirmed syntax (CLI 3.6.0):
+Measured (`EXIT=0`):
+
+```
+Confirmed by --yes: Mark 1 migration as applied
+Repaired migration history: [20261212000000] => applied
+Finished supabase migration repair.
+```
+
+It wrote `20261212000000 | hardening_anonymous_inserts` plus all **14** statement strings,
+and touched **no schema object** (`guards_still=0` on the rolled-back database it was run
+against). It is bookkeeping.
+
+Confirmed syntax (CLI 3.6.0, from `--help`):
 
 ```
 USAGE
@@ -318,79 +199,155 @@ USAGE
 FLAGS
   --status choice                Version status to update. (choices: applied, reverted)
   --remote[=<ref|branch|url>]    Target a remote database
-  --password, -p string          Database password
+  --yes                          answer yes to all prompts
 ```
 
-Ordering: **schema down first, then `--status reverted`** — a reverted row while the
-triggers still exist is a database that silently refuses legitimate inserts with no
-history entry explaining it. On the way in, the reverse: apply, verify (§3), *then*
-`--status applied` if the CLI did not record it.
-
-Without a TTY the command refuses and changes nothing — `--yes` (or `SUPABASE_YES`) is
-required. Observed:
-
-```
-Confirmation required: Mark 1 migration as reverted ... This run can't ask because
-stdout is not a terminal. Nothing was changed. Re-run with --yes to confirm.
-```
-
-That refusal is itself a good property: it exits non-zero without `--yes`.
+Without a TTY it refuses and changes nothing (`--yes` or `SUPABASE_YES` is required) —
+a good property: it exits non-zero rather than half-applying.
 
 **Do not hand-write `insert`/`delete` against `supabase_migrations.schema_migrations`.**
-The CLI maintains that table (`version`, `name`, `statements`); `repair` is the supported
-interface and is what `db push`'s own error message recommends. Reproduced: `repair`
-correctly wrote `Repaired migration history: [20260727050000] => reverted` and the row
-disappeared, where a manual `delete` would leave the CLI's expectations unverified.
+`repair` is the supported interface, maintains `version`/`name`/`statements` correctly,
+and is what the CLI's own error message recommends.
 
-### 4.3 `profiles_share_token_unique` must never be dropped
+### Lock analysis
 
-It was created by `20260723080000_profile_versions_and_share.sql` on 2026-07-23 and has
-been enforcing share-token uniqueness since. Verified in production read-only:
+`auth.users` **28**, `profiles` **28**, `saved_jobs` **3** rows (production, read-only).
+Two `BEFORE INSERT` triggers are a catalogue-only change, the index clause is a no-op, and
+three functions are replaced: sub-second. Against a large `auth.users`, `CREATE TRIGGER`
+takes a brief `ACCESS EXCLUSIVE` lock on `profiles` and `saved_jobs` — schedule off peak.
+
+### The behaviour change to plan for
+
+After applying, `handle_new_user()` sets a transaction-local marker before inserting. If
+hosted GoTrue's connection identity differs from the local measurement, **every signup
+fails** with `42501 profiles.insert: anonymous insert is not permitted` — on the first
+attempt, visibly. Measured on the clone: a bare `INSERT into auth.users` (i.e. a
+`session_user = 'postgres'` session, not GoTrue's) is refused and the `auth.users` insert
+rolls back. That is the correct fail-closed behaviour, and it is exactly why §4 is
+mandatory.
+
+---
+
+## 3. Rollback
+
+Two layers, and the order matters. `repair` is bookkeeping only — measured, it removed the
+ledger row and left both guard triggers in place (`ledger_rows=0`, `guard_triggers=2`).
+So the schema is reverted **first**, then history is repaired.
+
+### 3.1 Schema revert — one transaction
+
+```bash
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -1 -f rollback.sql
+```
+
+```sql
+drop trigger if exists nexa_profiles_insert_guard on public.profiles;
+drop trigger if exists nexa_saved_jobs_insert_guard on public.saved_jobs;
+
+-- restore the UNMARKED body from §2 step 1
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path to 'public' as $$
+begin
+  insert into public.profiles (id, full_name)
+  values (new.id, coalesce(new.raw_user_meta_data->>'full_name', new.raw_user_meta_data->>'name'))
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop function if exists public.nexa_profiles_insert_guard();
+drop function if exists public.nexa_saved_jobs_insert_guard();
+drop function if exists public.nexa_is_trusted_signup(uuid);
+drop function if exists public.nexa_mark_signup(uuid);
+drop function if exists public.nexa_is_service_role();
+drop function if exists public.nexa_jwt_subject();
+
+-- NO index statement. profiles_share_token_unique is PRE-EXISTING. See §3.3.
+```
+
+**Order is load-bearing**: `handle_new_user()` must be restored *before*
+`nexa_mark_signup()` is dropped, because the migrated `handle_new_user()` calls it.
+Inside one transaction there is no window where signup is broken.
+
+Measured — `EXIT=0`:
+
+```
+guards=0   nexa_funcs=0   share_index=1   profiles_rows_preserved=1
+handle_new_user_marked=false   ledger=43 (untouched by the schema step)
+```
+
+All six helpers the migration creates are dropped; all six are listed above (verified
+1:1 against the file). No user data is lost: the migration writes no rows and alters no
+column.
+
+### 3.2 Then repair history
+
+```bash
+supabase migration repair --status reverted 20261212000000 --yes --remote "$SUPABASE_DB_URL"
+```
+
+**Ordering rule:** schema down **first**, then `--status reverted`. A reverted row while
+the triggers still exist is a database that silently refuses legitimate inserts with no
+history entry to explain it. Coming back up, the reverse: apply → verify (§2 step 3) →
+`--status applied`.
+
+### 3.3 `profiles_share_token_unique` must never be dropped
+
+Created by `20260723080000_profile_versions_and_share.sql` on 2026-07-23, enforcing
+share-token uniqueness since. Verified in production read-only:
 
 ```
 CREATE UNIQUE INDEX profiles_share_token_unique ON public.profiles USING btree (share_token)
   WHERE (share_token IS NOT NULL)
 ```
 
-This migration's `CREATE UNIQUE INDEX IF NOT EXISTS` targets that existing name and
-predicate, so in production it is a **no-op** — it does not create the index. Dropping it
-on rollback would remove a constraint that predates this change and that other code
-relies on. Reproduced post-apply: `share_index_still=1`.
+This migration's `CREATE UNIQUE INDEX IF NOT EXISTS` targets that name and predicate and
+is a **no-op** in production (`NOTICE: relation ... already exists, skipping`). Dropping it
+on rollback would remove a constraint that predates this change. Measured after rollback:
+`share_index=1`.
+
+### 3.4 Full round trip — measured on a pristine replica
+
+| step | command | result |
+|---|---|---|
+| 1 | `psql -1 … -f migration` | `EXIT=0` |
+| 2 | `repair --status applied` | `ledger=44`, `guards=2`, `nexa_funcs=6`, `applied=1` |
+| 3 | `psql -1 … -f rollback` | `EXIT=0` |
+| 4 | `repair --status reverted` | `ledger=43`, `guards=0`, `share_index=1` |
 
 ---
 
-## 5. Hosted GoTrue compatibility: UNVERIFIED
+## 4. Hosted GoTrue compatibility: UNVERIFIED
 
-**Not validated, and it must not be claimed as validated.** Every measurement in this PR
-is from a **local** Supabase stack on a GitHub-hosted runner:
+**Not validated, and must not be described as validated.** Every measurement is from a
+**local** Supabase stack on a GitHub-hosted runner:
 
 ```
-real GoTrue signup   session_user = 'supabase_auth_admin'   <- identity the guard requires
+real GoTrue signup   session_user = 'supabase_auth_admin'   <- the identity the guard requires
 PostgREST request    session_user = 'authenticator'
 ```
 
-Hosted production has **not** been observed. The role `supabase_auth_admin` exists in
-production (verified read-only), which is supporting evidence and **not** proof — a role
-existing is not a connection authenticating as it. A hosted project fronted by Supavisor
-or pgBouncer could present a different `session_user`, most plausibly in
-transaction-pooling mode.
+Hosted production has **not** been observed. The role `supabase_auth_admin` exists there
+(verified read-only), which is supporting evidence and **not** proof: a role existing is
+not a connection authenticating as it. A hosted project fronted by Supavisor/pgBouncer
+could present a different `session_user`, most plausibly in transaction-pooling mode.
 
-The one test that settles it is a real signup against hosted Auth after applying. If
-hosted identity differs, signup fails **closed** — immediately, with
-`42501 profiles.insert: anonymous insert is not permitted` — rather than silently
-widening the exemption. Rollback is §4, one transaction.
+The reproduction in §2 sharpens this rather than resolving it: a simulated signup on a
+plain `psql` session is refused, so the exemption is confirmed to be narrow — but nothing
+in a disposable clone can present GoTrue's credential.
 
-Until that signup is performed and recorded, this document and every other artefact in
-this PR must state: **hosted GoTrue compatibility is unverified.**
+Settling test: one real signup against hosted Auth after applying. If identity differs,
+signup fails **closed** (`42501`), immediately and visibly; rollback is §3, one
+transaction. Until that signup is performed and recorded, this document, the migration
+header and the PR all state **hosted GoTrue compatibility is unverified**.
 
 ---
 
-## 6. Out of scope
+## 5. Out of scope
 
 - Nothing here has been executed against production.
-- The ledger drift (§2) is **not** repaired. Reconciling 43 recorded versions against 58
-  files is a separate change with its own risk and needs its own approval. The 15 files
-  stay unapplied; none is renamed.
-- `20260727050000_ai_provider_diagnostics` has no repo file. §1.2 shows this is what
-  hard-blocks a push. Recovering that file (or reverting the row) is part of the separate
-  reconciliation, not this migration.
+- The ledger drift is **not** repaired. Reconciling 43 recorded versions against 58 files
+  is a separate change needing its own approval; no historical migration is renamed.
+- `20260727050000_ai_provider_diagnostics` has no repo file, and §1 shows that this alone
+  makes `db push` impossible. Recovering the file (or reverting the row) belongs to that
+  separate reconciliation.

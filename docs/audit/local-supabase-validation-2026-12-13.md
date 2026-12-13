@@ -207,6 +207,9 @@ PostgreSQL 17.12 cluster and running the real `supabase db push`:
 
 - a plain push **aborts** (`Remote migration versions not found in local migrations
   directory`, exit 1) — because of `20260727050000`, the row with no repo file;
+- a **one-file workdir** push (the previously recommended production command) also
+  **aborts, exit 1**, listing all 43 remote versions as missing locally — so no
+  `db push` invocation reaches this migration at all;
 - after repairing that row, the duplicate pair is **still not skipped**:
   `20260727000000_truth_intelligence_cleanup.sql` is listed as pending despite its
   version being recorded;

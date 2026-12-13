@@ -370,7 +370,10 @@ begin
   -- The auth.users AFTER INSERT trigger creates the profile inside a nested
   -- trigger with no JWT subject. Without this branch SIGNUP IS BROKEN (see the
   -- header). It cannot be reached by an anon/authenticated caller: those execute
-  -- at trigger depth 0.
+  -- at trigger depth 1 on a session_user='authenticator' connection, and
+  -- nexa_is_trusted_signup() requires BOTH depth > 1 AND
+  -- session_user='supabase_auth_admin'. (An earlier revision of this comment said
+  -- depth 0; the measured value is 1. The conclusion is unchanged.)
   if subj is null and public.nexa_is_trusted_signup(new.id) then
     if new.status is null then
       new.status := 'incomplete';

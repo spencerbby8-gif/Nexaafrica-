@@ -4,9 +4,17 @@
 Supersedes v1 (2026-12-12). Requires its own explicit authorization.
 
 **Patch under review:** PR #67, branch `recovery/2026-12-12-marketplace`,
-HEAD **`9b489bb`**. Preview `dpl_6wX3wK1UjuLQeCrJa5sVnk7Nv2sy`
-(`https://v0-nexa-platform-architecture-4a4jh7kfv.vercel.app`), verified
-20 passed / 0 failed. **Not merged, not deployed.**
+code commit **`0b4638fef2d6aff1a7ff307886e8d58e4411b657`** (the three
+release-blocker fixes). This documentation update is the commit immediately
+following it; consult PR #67's head for the exact branch tip. Preview and verifier
+results for this exact code commit are recorded below. **Not merged, not
+deployed.**
+
+> Every earlier revision of this runbook cited HEAD `9b489bb` with preview
+> `dpl_6wX3wK1UjuLQeCrJa5sVnk7Nv2sy`
+> (`https://v0-nexa-platform-architecture-4a4jh7kfv.vercel.app`). Both are
+> **superseded** — that commit predates the three release-blocker fixes and must
+> not be used as the reference point.
 
 > **Why v4 exists.** v3 still described the *old* restore list: it told an
 > operator to copy **two** crons including `/api/ai/process?batch=150&chain=true`.

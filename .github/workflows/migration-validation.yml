@@ -103,10 +103,11 @@ jobs:
           git status --porcelain supabase/migrations | sed 's/^/dirty: /' || true
           supabase status || true
 
-          echo "--- verifying the stack is actually up ---"
-          for i in $(seq 1 40); do
+          echo "--- waiting for Postgres, GoTrue API and PostgREST ---"
+          for i in $(seq 1 60); do
             if psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -At -c "select 1" 2>/dev/null | grep -q 1 \
-               && curl -sf http://127.0.0.1:54321/auth/v1/health >/dev/null 2>&1; then
+               && curl -sf http://127.0.0.1:54321/auth/v1/health >/dev/null 2>&1 \
+               && curl -sf -o /dev/null -H "apikey: ${ANON_KEY:-placeholder}" http://127.0.0.1:54321/rest/v1/ ; then
               echo "STACK UP after ${i} attempt(s) (start exited $rc)"
               exit 0
             fi

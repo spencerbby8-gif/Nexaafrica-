@@ -43,11 +43,11 @@ API = os.environ.get("SUPABASE_LOCAL_URL", "http://127.0.0.1:54321")
 AUTH = f"{API}/auth/v1"
 REST = f"{API}/rest/v1"
 DB_URL = os.environ.get("SUPABASE_DB_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres")
-# The stock local superuser DSN (CLI default, local-only). Used to create the
-# scratch database below.
+# The stock local superuser DSN (CLI default, local-only). Only used for
+# admin-level reads; migrations are applied here too (see the note below).
 ADMIN_URL = os.environ.get("SUPABASE_ADMIN_DB_URL",
                            "postgresql://postgres:postgres@127.0.0.1:54322/postgres")
-SCRATCH_DB = os.environ.get("SUPABASE_SCRATCH_DB", "nexa_validation")
+
 
 MIGRATIONS_DIR = os.environ.get("MIGRATIONS_DIR", "supabase/migrations")
 
@@ -100,7 +100,7 @@ def finding(name: str, passed_clean: bool, detail: str, observed: Any = None) ->
 
 
 def psql(sql: str, db: str | None = None) -> str:
-    """Run SQL against the scratch database. Returns stdout."""
+    """Run SQL against the local stack's database. Returns stdout."""
     proc = subprocess.run(
         ["psql", db or DB_URL, "-v", "ON_ERROR_STOP=1", "-At", "-c", sql],
         capture_output=True, text=True, timeout=TIMEOUT,
@@ -211,67 +211,28 @@ def install_instrumentation() -> None:
 #   order without recording versions. The defect is reported, not papered over.
 
 
-def recreate_scratch_db() -> str:
-    """
-    Build the scratch database, then populate Supabase's bootstrap objects by
-    dumping the schema of `postgres` into it.
-
-    Two approaches were tried and failed first, both worth recording:
-
-    * `create database x` from nothing -> a BARE Postgres. No auth schema, no
-      auth.users, no auth.uid(). 20260526091749_004_profiles_schema.sql then dies on
-      its first statement, because public.profiles has a foreign key to auth.users.
-      (runs 8 and 10)
-
-    * `create database x template postgres` -> refused while the stack is running:
-          ERROR: source database "postgres" is being accessed by other users
-          DETAIL: There are 13 other sessions using the database.
-      (run 12). Terminating the stack's own sessions to clone is not acceptable.
-
-    So: create an empty database (always allowed) and restore only the SCHEMA of
-    `postgres` into it with pg_dump --schema-only. `postgres` was started with an
-    EMPTY migrations directory, so its schema is exactly Supabase's bootstrap plus
-    no application tables - the starting point the project's migrations expect.
-    ACLs are included, so anon/authenticated keep the grants they need.
-    """
-    psql(f'drop database if exists "{SCRATCH_DB}" with (force);', db=ADMIN_URL)
-    psql(f'create database "{SCRATCH_DB}";', db=ADMIN_URL)
-    return "postgres(schema-only dump)"
-
-
-def clone_bootstrap_schema() -> None:
-    """
-    Copy Supabase's bootstrap schema from `postgres` into the scratch database.
-
-    The dump is piped through a filter that drops `SET transaction_timeout`, which
-    pg_dump >= 17 emits but a PG15 local server rejects:
-
-        ERROR: unrecognized configuration parameter "transaction_timeout"
-
-    Individual SET failures are advisory anyway, so the restore runs with
-    ON_ERROR_STOP=0 and the stderr is recorded rather than aborting.
-    """
-    proc = subprocess.run(
-        ["bash", "-c",
-         f'set -o pipefail; pg_dump --schema-only --no-owner "{ADMIN_URL}" '
-         f'| grep -v "transaction_timeout" '
-         f'| psql "{scratch_url()}" -q'],
-        capture_output=True, text=True, timeout=TIMEOUT * 3,
-    )
-    errors = (proc.stderr or "").strip()
-    if proc.returncode != 0 or "ERROR:" in errors:
-        # Report, but continue: the precondition checks below will fail loudly if
-        # the schema really is unusable.
-        print(f"NOTE  schema clone reported problems (exit {proc.returncode}): {errors[:600]}")
-    evidence["schema_clone_exit"] = proc.returncode
-    evidence["schema_clone_errors"] = errors[:2000]
-
-
-def scratch_url() -> str:
-    # same credentials/host as DB_URL, different database name
-    base, _, _ = DB_URL.rpartition("/")
-    return f"{base}/{SCRATCH_DB}"
-
+# ── where migrations are applied ─────────────────────────────────────────────
+#
+# APPLIED IN PLACE, to the local stack's own `postgres` database.
+#
+# Three attempts used a separate scratch database, and every one failed for the same
+# underlying reason: GoTrue and PostgREST are connected to `postgres`. A real signup
+# creates its auth.users row THERE, PostgREST serves public.profiles from THERE, and a
+# copy of the schema in another database is invisible to both:
+#
+#   run 8/10  bare `create database` -> no auth schema, so 004_profiles_schema.sql
+#             (which has `references auth.users`) died on its first statement
+#   run 12    `create database ... template postgres` -> refused while the stack runs:
+#               ERROR: source database "postgres" is being accessed by other users
+#               DETAIL: There are 13 other sessions using the database.
+#   run 13    pg_dump --schema-only | psql -> cloned the schema, but GoTrue still
+#             wrote its users to `postgres`, so `auth.users` in the copy stayed empty
+#             and 10 checks failed against a database no API could reach.
+#
+# This run therefore applies the migrations where the services actually look. The
+# local stack is a disposable CI container that `supabase stop --no-backup` destroys
+# at the end of the job; nothing here is persistent, and no hosted project is
+# involved. A file that fails is recorded as a finding and the run continues.
 
 def duplicate_versions() -> dict[str, list[str]]:
     seen: dict[str, list[str]] = {}
@@ -302,7 +263,7 @@ PREREQUISITE_FILES: list[str] = []
 
 def apply_all_migrations() -> tuple[int, list[str]]:
     """
-    Apply every migration SQL file to the scratch database, in filename order.
+    Apply every migration SQL file in filename order.
     Returns (applied_count, failures).
 
     Each file is applied with ON_ERROR_STOP so a genuine SQL error is surfaced
@@ -400,18 +361,10 @@ def main() -> int:
             dups or None)
 
     try:
-        evidence["scratch_source"] = recreate_scratch_db()
-        # Point DB_URL at the scratch database BEFORE anything is applied or
-        # cloned. An earlier ordering created the scratch DB, applied all 56
-        # migrations into `postgres` (DB_URL had not moved yet) and then checked
-        # the empty scratch database — which is why public.profiles appeared
-        # missing while 56 files reported success.
-        globals()["DB_URL"] = scratch_url()
-        evidence["scratch_db"] = SCRATCH_DB
-        clone_bootstrap_schema()
+        evidence["migration_target"] = DB_URL.rsplit("/", 1)[-1]
         applied, apply_failures = apply_all_migrations()
     except RuntimeError as e:
-        check("0b. could not build the scratch database", False, str(e)[:500])
+        check("0b. could not apply migrations", False, str(e)[:500])
         return report(1)
 
     finding("0c. every migration file applies cleanly to a fresh database",

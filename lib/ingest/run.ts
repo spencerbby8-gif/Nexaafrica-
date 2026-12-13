@@ -62,6 +62,20 @@ function enrichIntelligence(job: NormalizedJob): {
   }
 }
 
+/**
+ * Hard ceiling on records one ingestion worker may ask the database to write.
+ *
+ * Recovery safety requirement: a bounded probe must not write an unbounded
+ * number of rows just because the source returned a large feed. This is
+ * enforced structurally — the per-job loop stops at the cap and the remainder
+ * is reported as `truncated`, so a caller can always tell "fewer records exist"
+ * from "the cap stopped me".
+ *
+ * With the cap in place, at most CAP jobs can enter ai_processing_queue from a
+ * single source run, which also bounds how much AI work an ingest can queue.
+ */
+export const INGEST_MAX_RECORDS_PER_SOURCE = 400
+
 export interface SourceResult {
   source: string
   ok: boolean
@@ -69,6 +83,10 @@ export interface SourceResult {
   inserted: number
   skipped: number
   rejected: number
+  /** Records the source returned that were never processed because of the cap. */
+  truncated?: number
+  /** Per-source write ceiling actually applied. */
+  cap?: number
   error?: string
 }
 
@@ -231,7 +249,17 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
       }
     } catch {}
 
+    // Hard record cap (see INGEST_MAX_RECORDS_PER_SOURCE). Counts loop
+    // iterations, which is what bounds database writes and queue inserts.
+    if (jobs.length > INGEST_MAX_RECORDS_PER_SOURCE) {
+      result.truncated = jobs.length - INGEST_MAX_RECORDS_PER_SOURCE
+      result.cap = INGEST_MAX_RECORDS_PER_SOURCE
+      console.log(`[ingest] ${sourceLabel} truncated: ${jobs.length} fetched, processing first ${INGEST_MAX_RECORDS_PER_SOURCE}`)
+    }
+    let loopCount = 0
     for (const job of jobs) {
+      if (loopCount >= INGEST_MAX_RECORDS_PER_SOURCE) break
+      loopCount += 1
       const err = validateNormalizedJob(job)
       if (err) {
         result.rejected += 1
@@ -605,7 +633,16 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
       for (const r of (si || []) as any[]) siMap.set(String(r.source).toLowerCase(), r)
     } catch {}
 
+    // Hard record cap — same bound as the ATS path.
+    if (jobs.length > INGEST_MAX_RECORDS_PER_SOURCE) {
+      result.truncated = jobs.length - INGEST_MAX_RECORDS_PER_SOURCE
+      result.cap = INGEST_MAX_RECORDS_PER_SOURCE
+      console.log(`[remote-board] ${source.id} truncated: ${jobs.length} fetched, processing first ${INGEST_MAX_RECORDS_PER_SOURCE}`)
+    }
+    let boardLoopCount = 0
     for (const job of jobs) {
+      if (boardLoopCount >= INGEST_MAX_RECORDS_PER_SOURCE) break
+      boardLoopCount += 1
       const err = validateNormalizedJob(job)
       if (err) {
         result.rejected += 1

@@ -1,0 +1,25 @@
+{
+  "name": "nexa-background-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "NEXA background engine - Phase 1 Cloudflare Workers service: health endpoint, durable Workflows foundation, development-only R2, secure internal triggering.",
+  "scripts": {
+    "dev": "wrangler dev --env dev",
+    "deploy:staging": "wrangler deploy --env staging",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "build": "wrangler deploy --dry-run --env staging",
+    "types": "wrangler types"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.0.0",
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8",
+    "wrangler": "^3.90.0"
+  }
+}

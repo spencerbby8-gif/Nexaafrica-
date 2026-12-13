@@ -1,0 +1,10 @@
+# Dependencies
+node_modules/
+
+# Local secrets -- NEVER commit
+.dev.vars
+
+# Wrangler / build artifacts
+.wrangler/
+dist/
+*.log

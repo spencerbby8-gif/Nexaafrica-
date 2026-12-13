@@ -1,0 +1,14 @@
+# ---------------------------------------------------------------------------
+# Local development secrets for `wrangler dev --env dev`.
+#
+# 1. Copy this file to `.dev.vars`  (which is git-ignored):  cp .dev.vars.example .dev.vars
+# 2. Replace the values with your own.
+# 3. NEVER commit `.dev.vars` and NEVER put real production secrets here.
+#
+# These are read by wrangler locally. For staging/production use:
+#   wrangler secret put INTERNAL_API_TOKEN --env staging
+# ---------------------------------------------------------------------------
+
+# Token required by the Worker to authorize /internal/v1/trigger/* calls.
+# Use a long random value, e.g.:  openssl rand -hex 32
+INTERNAL_API_TOKEN=dev-only-change-me-please-replace

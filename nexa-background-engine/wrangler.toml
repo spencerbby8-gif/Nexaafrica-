@@ -1,0 +1,47 @@
+name = "nexa-background-engine"
+main = "src/index.ts"
+compatibility_date = "2026-12-13"
+# Prevent accidental public publish; deploy explicitly with --env staging.
+workers_dev = false
+
+# ---- Observability (structured logs + traces) ----
+[observability]
+enabled = true
+
+# =====================================================================
+# DEV environment -- local development + CI.
+# The R2 bucket is DEVELOPMENT-ONLY (must never hold production data).
+# Run with:  wrangler dev --env dev
+# =====================================================================
+[env.dev]
+vars = { ENVIRONMENT = "development", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000" }
+[[env.dev.r2_buckets]]
+binding = "NEXA_OBJECTS"
+bucket_name = "nexa-dev-objects"
+[[env.dev.workflows]]
+name = "nexa-test-object-lifecycle"
+binding = "NEXA_TEST_WORKFLOW"
+class_name = "TestObjectLifecycleWorkflow"
+
+# =====================================================================
+# STAGING environment -- separate from production. Reuses the dev R2 bucket
+# for this phase. Deploy with:  wrangler deploy --env staging
+# (requires CLOUDFLARE_ACCOUNT_ID and secrets set via `wrangler secret put`)
+# =====================================================================
+[env.staging]
+vars = { ENVIRONMENT = "staging", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000" }
+[[env.staging.r2_buckets]]
+binding = "NEXA_OBJECTS"
+bucket_name = "nexa-dev-objects"
+[[env.staging.workflows]]
+name = "nexa-test-object-lifecycle"
+binding = "NEXA_TEST_WORKFLOW"
+class_name = "TestObjectLifecycleWorkflow"
+
+# =====================================================================
+# PRODUCTION -- intentionally minimal. NO R2 binding and NO workflow yet.
+# Phase 1 keeps production untouched: real buckets, Queues, cron and CV
+# migration are added in later phases. Do not point at production data.
+# =====================================================================
+[env.production]
+vars = { ENVIRONMENT = "production", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000" }

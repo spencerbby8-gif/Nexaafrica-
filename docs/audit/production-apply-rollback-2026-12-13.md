@@ -11,10 +11,12 @@ Applies to the pushed tip **`058042b2af17d6c048e2471b3edb1bd842b3844e`**.
 | run | commit | what it validated | result |
 |---|---|---|---|
 | `49139733133` | `d981733` | **procedure-validation run** — the run in force while the psql/repair reproduction and evidence file were produced | 26 passed / 0 failed / 2 unrelated |
-| `49141411223` | `058042b` | **latest documentation revalidation** — re-run after this consistency pass touched only docs | 26 passed / 0 failed / 2 unrelated |
+| `49141411223` | `058042b` | **documentation revalidation run** — re-run after this consistency pass touched only docs | 26 passed / 0 failed / 2 unrelated |
 
 The executable migration is byte-identical across both (documentation-only commits), and
-the two runs agree exactly. The reproduction evidence below was produced against
+the two runs agree exactly. Every commit after these is likewise documentation-only with
+zero executable-SQL difference, so these numbers hold at the current tip; the PR
+description records the run made at the final commit. The reproduction evidence below was produced against
 CLI 3.6.0 during the `49139733133` period; nothing about it changed in the later pass.
 
 ## CLI version — a floating `latest`, not a pin

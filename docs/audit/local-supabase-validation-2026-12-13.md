@@ -10,11 +10,12 @@ inspection of the live project: `docs/audit/production-apply-rollback-2026-12-13
 | run | commit | role | result |
 |---|---|---|---|
 | `49139733133` | `d981733` | **procedure-validation run** — in force while the psql/repair reproduction and `cli-repro-evidence-2026-12-13.txt` were produced | 26 passed / 0 failed / 2 unrelated |
-| `49141411223` | `058042b` | **latest documentation revalidation** — after the final consistency pass, which touched documentation only | 26 passed / 0 failed / 2 unrelated |
+| `49141411223` | `058042b` | **documentation revalidation run** — after the final consistency pass, which touched documentation only | 26 passed / 0 failed / 2 unrelated |
 
 Both agree exactly; the executable migration is byte-identical across the two commits
-(verified: zero executable SQL lines differ). The measured numbers in this document are
-therefore valid at the current tip and were not re-derived by the later run.
+(verified: zero executable SQL lines differ). Documentation-only commits after these are
+equally byte-identical, so the measured numbers here hold at the current tip and were not
+re-derived by later runs. The PR description records the run at the final commit.
 
 Supabase CLI **3.6.0**, *observed* from each run's own `Show versions` step — this repo
 does **not** pin a CLI version (`supabase/setup-cli@v1` with `version: latest`), so 3.6.0

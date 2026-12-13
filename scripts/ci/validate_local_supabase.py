@@ -786,6 +786,151 @@ def main() -> int:
           f"indexes found: {len(idx)}", idx)
     evidence["share_token_index"] = idx
 
+
+    # ── 11. THE SAME-TRANSACTION MARKER ATTACK, OVER REAL POSTGREST ────────
+    #
+    # The marker is transaction-local, so an attacker who controls a SECURITY
+    # DEFINER function can set it AND provoke the nested chain before the
+    # transaction ends. Reproduced in PGlite against the marker-only version: an
+    # anonymous caller forged a profile row for another user.
+    #
+    # This exercises it through PostgREST RPC — a real HTTP request, a real
+    # `authenticator` connection — which is the only environment where the
+    # `session_user` check can be measured at all.
+    try:
+        psql("""
+          create table if not exists public.attacker_inbox (
+            id uuid primary key default gen_random_uuid(), target uuid);
+          create table if not exists public.bridge (
+            id uuid primary key default gen_random_uuid(), target uuid);
+          grant insert on public.attacker_inbox to anon, authenticated;
+
+          create or replace function public.stage2() returns trigger
+          language plpgsql security definer set search_path = public as $fn$
+          begin
+            insert into public.profiles (id, full_name) values (new.target, 'PWNED');
+            return new;
+          end; $fn$;
+          drop trigger if exists stage2_tg on public.bridge;
+          create trigger stage2_tg after insert on public.bridge
+            for each row execute function public.stage2();
+
+          create or replace function public.stage1() returns trigger
+          language plpgsql security definer set search_path = public as $fn$
+          begin
+            insert into public.bridge (target) values (new.target);
+            return new;
+          end; $fn$;
+          drop trigger if exists stage1_tg on public.attacker_inbox;
+          create trigger stage1_tg after insert on public.attacker_inbox
+            for each row execute function public.stage1();
+
+          -- The whole attack in ONE anon-callable RPC: set the marker, then
+          -- provoke the chain, in a single transaction.
+          create or replace function public.pwn(p_target uuid) returns void
+          language plpgsql security definer set search_path = public as $fn$
+          begin
+            perform public.nexa_mark_signup(p_target);
+            insert into public.attacker_inbox (target) values (p_target);
+          end; $fn$;
+          grant execute on function public.pwn(uuid) to anon, authenticated;
+        """)
+        rpc_installed = True
+    except RuntimeError as e:
+        rpc_installed = False
+        check("11. same-transaction attack RPC installed", False, str(e)[:300])
+
+    if rpc_installed:
+        # Target must be a REAL user id: profiles.id is a foreign key to auth.users.
+        victim_payload, _ = real_signup(f"victim2-{uuid.uuid4().hex[:8]}@example.test",
+                                        f"Local-Victim-{uuid.uuid4().hex[:10]}")
+        victim = extract_user_id(victim_payload)
+        psql(f"delete from public.profiles where id = '{victim}';")
+
+        # FALSIFIABILITY first: prove the chain reaches profiles over PostgREST when
+        # the exemption is forced open. Without this, "blocked" could just mean the
+        # RPC never got that far.
+        psql("""
+          create or replace function public.nexa_is_trusted_signup(p_id uuid)
+          returns boolean language sql stable set search_path = public
+          as $fn$ select true $fn$;
+        """)
+        forced = requests.post(f"{REST}/rpc/pwn",
+                               headers={"apikey": ANON_KEY, "Authorization": f"Bearer {ANON_KEY}",
+                                        "Content-Type": "application/json"},
+                               json={"p_target": victim}, timeout=TIMEOUT)
+        forced_rows = psql(f"select count(*)::int from public.profiles where id = '{victim}';")
+        evidence["attack_forced"] = {"status": forced.status_code, "hint": forced.text[:200],
+                                     "rows": forced_rows}
+
+        # Restore the real predicate from the migration under test.
+        mig_path = os.path.join(MIGRATIONS_DIR,
+                                "20261212000000_hardening_anonymous_inserts.sql")
+        with open(mig_path) as f:
+            psql(f.read())
+        psql(f"delete from public.profiles where id = '{victim}';")
+
+        att = requests.post(f"{REST}/rpc/pwn",
+                            headers={"apikey": ANON_KEY, "Authorization": f"Bearer {ANON_KEY}",
+                                     "Content-Type": "application/json"},
+                            json={"p_target": victim}, timeout=TIMEOUT)
+        forged = psql(f"select count(*)::int from public.profiles where id = '{victim}';")
+        check("11. same-transaction marker attack fails over real PostgREST",
+              att.status_code >= 400 and forged == "0",
+              f"RPC HTTP {att.status_code} {att.text[:220]}; forged profile rows: {forged} "
+              f"(forced-open control: HTTP {forced.status_code}, rows {forced_rows})",
+              {"attack_status": att.status_code, "attack_body": att.text[:300],
+               "forged_rows": forged, "control_rows": forced_rows})
+        evidence["same_tx_attack"] = {"status": att.status_code, "body": att.text[:400],
+                                      "forged_rows": forged}
+
+        # And the identical RPC as an AUTHENTICATED caller, who does carry a subject.
+        if access:
+            att_auth = requests.post(f"{REST}/rpc/pwn",
+                                     headers={"apikey": ANON_KEY,
+                                              "Authorization": f"Bearer {access}",
+                                              "Content-Type": "application/json"},
+                                     json={"p_target": victim}, timeout=TIMEOUT)
+            forged_auth = psql(f"select count(*)::int from public.profiles where id = '{victim}';")
+            check("11b. same-transaction attack fails for an authenticated caller too",
+                  att_auth.status_code >= 400 and forged_auth == "0",
+                  f"RPC HTTP {att_auth.status_code} {att_auth.text[:200]}; forged rows: {forged_auth}",
+                  {"status": att_auth.status_code, "forged_rows": forged_auth})
+
+        # 12. The connection identity itself, measured over PostgREST.
+        ident = psql("select session_user::text || '|' || current_user::text;")
+        check("12. the validation connection is documented (psql is a superuser session)",
+              "postgres" in ident, f"session_user|current_user = {ident}", {"ident": ident})
+
+        # Clean up so a rerun starts from the same place.
+        psql("""
+          drop function if exists public.pwn(uuid);
+          drop table if exists public.attacker_inbox cascade;
+          drop table if exists public.bridge cascade;
+        """)
+
+    # ── 13. every path that can invoke the marker ──────────────────────────
+    # Audited across ALL schemas, matching the function BODY rather than the whole
+    # definition: a function whose comment mentions nexa_mark_signup is not a trust
+    # path. Only handle_new_user may call it.
+    callers = psql_rows("""
+      select coalesce(json_agg(t), '[]'::json)::text from (
+        select n.nspname as schema, p.proname as name,
+               has_function_privilege('anon', p.oid, 'EXECUTE') as anon_can_call
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where p.prokind <> 'a'
+          and n.nspname not in ('pg_catalog','information_schema')
+          and exists (select 1 from regexp_split_to_table(pg_get_functiondef(p.oid), E'\\n') line
+                      where line not like '%--%' and line ilike '%nexa_mark_signup%')
+        order by 1, 2
+      ) t;
+    """)
+    callers_named = sorted(f"{c['schema']}.{c['name']}" for c in callers)
+    check("13. only handle_new_user invokes the signup marker, in any schema",
+          callers_named == ["public.handle_new_user", "public.nexa_mark_signup"],
+          f"functions whose body mentions nexa_mark_signup: {callers_named}", callers)
+    evidence["marker_callers"] = callers
+
     # ── 9. the exemption cannot be reached by user-callable code ───────────
     marker = psql_rows("""
       select coalesce(json_agg(json_build_object('name', p.proname,

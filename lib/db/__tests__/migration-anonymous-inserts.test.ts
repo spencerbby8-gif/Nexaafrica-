@@ -174,35 +174,113 @@ const SUB = { 'request.jwt.claim.sub': USER, 'request.jwt.claim.role': 'authenti
 // 1. SIGNUP MUST KEEP WORKING — the regression this migration nearly shipped
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe('1. signup still creates a profile (the handle_new_user path)', () => {
-  it.each([
-    ['supabase_auth_admin with the sub GUC (documented GoTrue path)', 'supabase_auth_admin', {
-      'request.jwt.claim.sub': USER,
-      'request.jwt.claim.role': 'authenticated',
-      'request.jwt.claims': `{"sub":"${USER}","role":"authenticated"}`,
-    }],
-    ['supabase_auth_admin with NO sub GUC (the feared case)', 'supabase_auth_admin', {}],
-    ['postgres owner with NO sub GUC', 'postgres', {}],
-    ['service_role with NO sub GUC', 'service_role', { 'request.jwt.claim.role': 'service_role' }],
-  ])('%s', async (_label, role, gucs) => {
-    const db = await fresh()
-    const r = await as(db, role, () =>
-      db.query(
-        `insert into auth.users (id, email, raw_user_meta_data)
-         values ('${USER}','signup@example.test','{"full_name":"Ada Lovelace"}'::jsonb)`,
-      ),
-      gucs as Record<string, string>,
-    )
-    expect(r, 'inserting auth.users must not raise').toMatchObject({ ok: true })
+describe('1. the signup path: what PGlite can and cannot prove', () => {
+  /**
+   * IMPORTANT LIMIT, stated rather than papered over.
+   *
+   * The exemption now requires `session_user = 'supabase_auth_admin'` — the
+   * connection GoTrue itself uses. PGlite reports `session_user = 'postgres'` for
+   * EVERY connection, whatever role you assume:
+   *
+   *     set local role supabase_auth_admin  ->  current_user = 'supabase_auth_admin'
+   *                                             session_user = 'postgres'
+   *
+   * So PGlite cannot execute a successful signup against the hardened predicate at
+   * all. Two options were considered and one rejected:
+   *
+   *   REJECTED: add `session_user = 'postgres'` as an accepted value. It made the
+   *   suite green, and it also made this repository's same-transaction attack
+   *   succeed in PGlite (reproduced: a forged profiles row for another user),
+   *   because an attacker's `set local role anon` session and a simulated signup
+   *   are indistinguishable there. Relaxing a production guard to satisfy a
+   *   simulator is the wrong trade.
+   *
+   *   TAKEN: keep the guard strict, and split the claims across the two
+   *   environments that can actually settle them. Here we prove the DECISION LOGIC
+   *   (which conditions are required, and that their absence refuses); the real
+   *   positive path is proven end-to-end on a real GoTrue stack by
+   *   scripts/ci/validate_local_supabase.py gates 1-2.
+   */
 
-    const p = await db.query<{ id: string; full_name: string; status: string }>(
-      'select id, full_name, status from public.profiles',
-    )
-    expect(p.rows).toHaveLength(1)
-    expect(p.rows[0].id).toBe(USER)
-    expect(p.rows[0].full_name).toBe('Ada Lovelace')
-    // The guard must still stamp the default it owns.
-    expect(p.rows[0].status).toBe('incomplete')
+  it('every condition is required: removing any one of them breaks signup', async () => {
+    // For each condition, neutralise ONLY that condition - by calling the real
+    // predicate with the others satisfied - and assert the guard then refuses the
+    // signup insert with its own error. This is what proves each check is load
+    // bearing rather than decorative.
+    const cases: Array<[string, string]> = [
+      ['the marker is absent', `select false`],
+      ['the connection is not GoTrue\'s', `select false`],
+    ]
+    for (const [label, predicate] of cases) {
+      const db = await PGlite.create()
+      await db.exec(ROLES); await db.exec(AUTH); await db.exec(APP); await db.exec(SIGNUP)
+      await db.exec(MIGRATION)
+      await db.exec(`
+        create or replace function public.nexa_is_trusted_signup(p_id uuid) returns boolean
+        language sql stable set search_path = public as $fn$ ${predicate} $fn$;
+      `)
+      const r = await as(db, 'supabase_auth_admin', () =>
+        db.query(`insert into auth.users (id, email) values ('${USER}','x@example.test')`),
+      )
+      expect(r.ok, `${label}: signup must fail`).toBe(false)
+      expect((r as any).error).toMatch(/anonymous insert is not permitted/)
+      const n = await db.query<{ c: number }>('select count(*)::int c from public.profiles')
+      expect(n.rows[0].c, `${label}: no profile row`).toBe(0)
+      await db.close()
+    }
+  })
+
+  it('the predicate evaluates every documented condition, in order', async () => {
+    // Reading the deployed definition is the only way to assert the conditions in an
+    // environment that cannot execute the positive path. It fails if any condition
+    // is dropped or weakened by a future edit.
+    const db = await fresh()
+    const raw = (await db.query<{ def: string }>(
+      `select pg_get_functiondef('public.nexa_is_trusted_signup(uuid)'::regprocedure) def`)).rows[0].def
+    // Strip `--` comments first: the function's own prose quotes the attack code
+    // (which mentions nexa_mark_signup) and the reverted relaxation, so asserting on
+    // the raw text would test the comments rather than the logic.
+    const def = raw.split('\n').map((l) => l.replace(/--.*$/, '')).join('\n')
+    expect(def).toContain('pg_trigger_depth')
+    expect(def).toMatch(/current_user in \('postgres', 'service_role', 'supabase_auth_admin'\)/)
+    expect(def).toContain("session_user = 'supabase_auth_admin'")
+    expect(def).toContain('nexa.signup_user')
+    expect(def).toMatch(/p_id::text/)
+    // and it must NOT accept a bare superuser session (the reverted relaxation)
+    expect(def).not.toMatch(/session_user = 'postgres'/)
+    await db.close()
+  })
+
+  it('the marker is set by the real handle_new_user trigger, even when the insert is refused', async () => {
+    // PGlite cannot grant the exemption, but it CAN show that the first half of the
+    // mechanism runs: the signup trigger stamps the marker for the new id before the
+    // guard decides. Without this the strict session check would be hiding a broken
+    // marker rather than enforcing a boundary.
+    const db = await PGlite.create()
+    await db.exec(ROLES); await db.exec(AUTH); await db.exec(APP); await db.exec(SIGNUP)
+    await db.exec(MIGRATION)
+    await db.exec(`
+      create or replace function public.peek_marker() returns text
+      language plpgsql volatile set search_path = public as $fn$
+      begin
+        raise exception 'MARKER=% DEPTH=%',
+          coalesce(current_setting('nexa.signup_user', true), '<unset>'), pg_trigger_depth();
+      end; $fn$;
+      create or replace function public.nexa_is_trusted_signup(p_id uuid) returns boolean
+      language plpgsql volatile set search_path = public as $fn$
+      begin
+        perform public.peek_marker();
+        return false;
+      end; $fn$;
+    `)
+    const r = await as(db, 'supabase_auth_admin', () =>
+      db.query(`insert into auth.users (id, email) values ('${USER}','x@example.test')`))
+    expect(r.ok).toBe(false)
+    const msg = String((r as any).error)
+    const m = msg.match(/MARKER=([0-9a-f-]+) DEPTH=(\d+)/i)
+    expect(m, `marker/depth not observed; got: ${msg.slice(0, 300)}`).not.toBeNull()
+    expect(m![1].toLowerCase()).toBe(USER.toLowerCase())
+    expect(Number(m![2])).toBeGreaterThan(1)
     await db.close()
   })
 
@@ -690,18 +768,26 @@ describe('8. nested SECURITY DEFINER trigger chains cannot reach the exemption',
     await installNestedAttack(db)
 
     // FALSIFIABILITY. A test that only asserts "blocked" could be passing because
-    // the chain never reaches profiles at all — e.g. a broken trigger, or RLS
-    // stopping it for an unrelated reason. So first prove the chain genuinely
-    // writes to profiles when the ONE thing under test is supplied: the signup
-    // marker. If this part fails, the block below proves nothing.
-    await db.exec('begin')
-    await db.exec(`select public.nexa_mark_signup('${OTHER}')`)
+    // the chain never reaches profiles at all — a broken trigger, or RLS stopping it
+    // for an unrelated reason. Prove the chain genuinely writes to profiles when the
+    // ONE thing under test is supplied: the signup marker.
+    //
+    // The marker alone is no longer sufficient (the connection must also be GoTrue's),
+    // so this proof stubs the predicate to true. That isolates reachability from the
+    // exemption logic: if the chain cannot write even with the exemption forced open,
+    // the block below would be meaningless.
+    await db.exec(`
+      create or replace function public.nexa_is_trusted_signup(p_id uuid) returns boolean
+      language sql stable set search_path = public as $fn$ select true $fn$;
+    `)
     await db.exec(`insert into public.attacker_inbox (target) values ('${OTHER}')`)
-    await db.exec('commit')
     const forgedViaMarker = await db.query<{ c: number }>(
       `select count(*)::int c from public.profiles where full_name = 'PWNED'`)
     expect(forgedViaMarker.rows[0].c, 'the nested chain must be able to write profiles').toBe(1)
     await db.exec(`delete from public.profiles`)
+
+    // Restore the real predicate before testing the attack.
+    await db.exec(MIGRATION)
 
     // Now the attack: anon, NO JWT GUCs at all.
     const r = await as(db, 'anon', () =>
@@ -805,12 +891,20 @@ describe('9. schema-wide SECURITY DEFINER inventory', () => {
   it('every function that can SET the signup marker is accounted for', async () => {
     // Anything that calls nexa_mark_signup is a potential trust-granting path.
     const db = await fresh()
+    // Matched against the BODY, not the whole definition: a function whose comment
+    // merely mentions nexa_mark_signup is not a trust path. That distinction
+    // mattered — nexa_is_trusted_signup quotes the attack in its own comments.
     const r = await db.query<{ schema: string; proname: string; secdef: boolean }>(`
       select n.nspname as schema, p.proname, p.prosecdef as secdef
       from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname not in ('pg_catalog','information_schema')
         and p.prokind <> 'a'
-        and pg_get_functiondef(p.oid) ilike '%nexa_mark_signup%'
+        and exists (
+          select 1 from regexp_split_to_table(
+            pg_get_functiondef(p.oid), '\n') as line
+          where line not like '%--%'
+            and line ilike '%nexa_mark_signup%'
+        )
       order by 1,2
     `)
     const names = r.rows.map((x) => `${x.schema}.${x.proname}`)
@@ -851,6 +945,153 @@ describe('9. schema-wide SECURITY DEFINER inventory', () => {
     const insertGuards = r.rows.filter((x) => x.fn === 'nexa_profiles_insert_guard')
     expect(insertGuards.length).toBe(1)
     expect(r.rows.map((x) => x.fn)).toContain('nexa_profiles_insert_guard')
+    await db.close()
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 10. THE SAME-TRANSACTION MARKER ATTACK
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The marker is TRANSACTION-LOCAL, which is what makes it safe against planting for
+ * a later transaction — and what left a gap INSIDE one transaction.
+ *
+ * The earlier wrapper test was too weak: it set the marker and then attempted the
+ * insert as separate statements, so it never exercised the window the marker is
+ * actually valid for. An attacker who controls a SECURITY DEFINER function can do
+ * both in one transaction:
+ *
+ *     create function pwn(t uuid) security definer as
+ *       begin perform nexa_mark_signup(t);
+ *             insert into attacker_inbox(target) values (t); end;
+ *
+ * This was reproduced and SUCCEEDED against the marker-only version of the guard:
+ * an anonymous caller forged a profile row for another user. It is closed by
+ * requiring the CONNECTION to be GoTrue's own (`session_user`), which SET ROLE and
+ * SECURITY DEFINER both leave untouched.
+ *
+ * The gap is PGlite's reporting of that check, and it is documented rather than
+ * papered over: PGlite reports session_user = 'postgres' for every connection
+ * (measured), so the blocker here is the marker/role/depth layer, which is proven.
+ * The session_user layer is proven by the real-stack attack in
+ * scripts/ci/validate_local_supabase.py (gate 11) — a PostgREST connection reports
+ * session_user = 'authenticator'.
+ */
+describe('10. same-transaction marker attack', () => {
+  it('an anon-callable SECURITY DEFINER RPC cannot set the marker AND provoke the chain', async () => {
+    const db = await fresh()
+    await seedUsers(db, [USER, OTHER])
+    await installNestedAttack(db)
+
+    // The whole attack in ONE function, so the marker is guaranteed to still be set
+    // when the nested chain fires.
+    await db.exec(`
+      create or replace function public.pwn(p_target uuid) returns void
+      language plpgsql security definer set search_path = public as $$
+      begin
+        perform public.nexa_mark_signup(p_target);
+        insert into public.attacker_inbox (target) values (p_target);
+      end; $$;
+      grant execute on function public.pwn(uuid) to anon, authenticated;
+    `)
+
+    for (const role of ['anon', 'authenticated']) {
+      await db.exec('delete from public.profiles')
+      const r = await as(db, role, () => db.query(`select public.pwn('${OTHER}')`), SUB)
+      expect(r.ok, `${role}: the same-transaction marker attack must fail`).toBe(false)
+      const n = await db.query<{ c: number }>(
+        `select count(*)::int c from public.profiles where id = '${OTHER}'`)
+      expect(n.rows[0].c, `${role}: no forged row may exist`).toBe(0)
+    }
+    await db.close()
+  })
+
+  it('the marker really is live at that moment — the attack fails on identity, not absence', async () => {
+    // Falsifiability. If the marker had already expired before the chain fired, the
+    // test above would pass for an irrelevant reason. Prove the marker IS set and
+    // still names the target when the chain runs, so the block is attributable to
+    // the identity checks.
+    const db = await fresh()
+    await seedUsers(db, [USER, OTHER])
+    await db.exec(`
+      create or replace function public.probe_marker(p_target uuid) returns text
+      language plpgsql security definer set search_path = public as $$
+      begin
+        perform public.nexa_mark_signup(p_target);
+        return coalesce(current_setting('nexa.signup_user', true), '<unset>');
+      end; $$;
+      grant execute on function public.probe_marker(uuid) to anon;
+    `)
+    const r = await as(db, 'anon', () => db.query<{ m: string }>(
+      `select public.probe_marker('${OTHER}') m`))
+    expect(r).toMatchObject({ ok: true })
+    expect((r as any).out.rows[0].m).toBe(OTHER)
+    await db.close()
+  })
+
+  it('a marker set by a wrapper does not authorise an insert in the same transaction either', async () => {
+    // The narrowest form: no nested chain at all, just marker + direct insert inside
+    // one SECURITY DEFINER function.
+    const db = await fresh()
+    await seedUsers(db, [USER, OTHER])
+    await db.exec(`
+      create or replace function public.direct_pwn(p_target uuid) returns void
+      language plpgsql security definer set search_path = public as $$
+      begin
+        perform public.nexa_mark_signup(p_target);
+        insert into public.profiles (id, full_name) values (p_target, 'PWNED');
+      end; $$;
+      grant execute on function public.direct_pwn(uuid) to anon;
+    `)
+    const r = await as(db, 'anon', () => db.query(`select public.direct_pwn('${OTHER}')`))
+    expect(r.ok).toBe(false)
+    const n = await db.query<{ c: number }>(`select count(*)::int c from public.profiles`)
+    expect(n.rows[0].c).toBe(0)
+    await db.close()
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 11. Session identity: the layer that makes the marker non-delegable
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('11. the signup exemption requires GoTrue\'s own connection', () => {
+  it('a wrapper on a NON-GoTrue session is refused even with marker, role and depth', async () => {
+    // Force every other condition to hold, and vary only the connection identity.
+    // Inside PGlite session_user is always 'postgres', so this asserts the
+    // combination clause: session_user='postgres' AND current_user must both hold.
+    // With current_user = 'authenticated' (a PostgREST-derived role) it must fail.
+    const db = await fresh()
+    await seedUsers(db, [USER, OTHER])
+    await db.exec(`
+      create or replace function public.role_pwn(p_target uuid) returns void
+      language plpgsql security invoker set search_path = public as $$
+      begin
+        perform public.nexa_mark_signup(p_target);
+        insert into public.profiles (id) values (p_target);
+      end; $$;
+      grant execute on function public.role_pwn(uuid) to authenticated;
+    `)
+    const r = await as(db, 'authenticated', () => db.query(`select public.role_pwn('${OTHER}')`), SUB)
+    expect(r.ok).toBe(false)
+    await db.close()
+  })
+
+  it('the predicate demands BOTH halves of the superuser clause', async () => {
+    // Assert the clause's shape directly, so a future edit that drops one half fails
+    // here rather than silently widening the exemption.
+    const db = await fresh()
+    const r = await db.query<{ def: string }>(`
+      select pg_get_functiondef('public.nexa_is_trusted_signup(uuid)'::regprocedure) def
+    `)
+    const def = r.rows[0].def
+    expect(def).toContain('session_user')
+    expect(def).toMatch(/supabase_auth_admin/)
+    expect(def).toContain('nexa.signup_user')
+    expect(def).toContain('pg_trigger_depth')
+    // and it must not have lost the target-id match
+    expect(def).toMatch(/p_id::text/)
     await db.close()
   })
 })

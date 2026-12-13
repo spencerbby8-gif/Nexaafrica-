@@ -194,8 +194,52 @@ begin
     return false;
   end if;
 
-  -- The decisive check: the signup transaction marked THIS id. Without the
-  -- marker the call is not a signup, however trustworthy the stack looks.
+  -- SESSION IDENTITY. `session_user` is the role the CONNECTION authenticated as,
+  -- and SET ROLE cannot change it. This is the one discriminator a SECURITY DEFINER
+  -- wrapper cannot forge:
+  --
+  --     GoTrue signup connection      session_user = 'supabase_auth_admin'  (MEASURED)
+  --     PostgREST request (any role)  session_user = 'authenticator'         (MEASURED)
+  --
+  -- Without this check the marker is delegable: an anon-callable SECURITY DEFINER
+  -- function can set the marker for an arbitrary id and provoke a nested chain in
+  -- the SAME transaction, before the marker expires. That attack was reproduced and
+  -- succeeded against the marker-only version:
+  --
+  --     create function pwn(t uuid) security definer as
+  --       begin perform nexa_mark_signup(t);
+  --             insert into attacker_inbox(target) values (t); end;
+  --
+  -- Requiring the session to be GoTrue's own closes it: the attacker's request
+  -- arrives on an `authenticator` connection however the function is written.
+  if not coalesce(current_setting('request.jwt.claim.sub', true) is null, true) then
+    -- A request carrying a JWT subject is never a signup, even on a GoTrue session.
+    return false;
+  end if;
+
+  -- STRICT: the connection must be GoTrue's own. No superuser escape hatch.
+  --
+  -- An earlier revision allowed `session_user = 'postgres'` as well, to let the
+  -- PGlite unit suite exercise the positive signup path (PGlite reports
+  -- session_user = 'postgres' for every connection and cannot model GoTrue's).
+  -- That was REVERTED because it reopened this repository's own attack in PGlite:
+  --
+  --     >>> SAME-TX ATTACK SUCCEEDED
+  --     victim rows forged: [{"id":"1111...","full_name":"PWNED"}]
+  --
+  -- In PGlite an attacker's `set local role anon` session and a simulated signup
+  -- are both session_user='postgres', with current_user='postgres' inside the
+  -- SECURITY DEFINER function, so the clause cannot tell them apart. Weakening a
+  -- guard to satisfy a simulator is the wrong trade: the strict form stays and the
+  -- positive path is proven where it is real — on the local Supabase stack, where a
+  -- GoTrue connection measures session_user = 'supabase_auth_admin' and a PostgREST
+  -- connection measures session_user = 'authenticator'.
+  if not coalesce(session_user = 'supabase_auth_admin', false) then
+    return false;
+  end if;
+
+  -- The marker must name THIS id. Without it the call is not a signup, however
+  -- trustworthy the stack looks.
   return coalesce(
     nullif(current_setting('nexa.signup_user', true), '') = p_id::text,
     false

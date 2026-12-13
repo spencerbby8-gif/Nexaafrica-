@@ -334,13 +334,6 @@ def main() -> int:
         check("local stack reachable", False, f"no response from {AUTH}/health or psql")
         return report(1)
 
-    # Preconditions the migration depends on.
-    tables = psql("select to_regclass('public.profiles') is not null;")
-    check("public.profiles exists (earlier migrations applied)", tables == "t",
-          f"to_regclass('public.profiles') is not null -> {tables}")
-    if tables != "t":
-        return report(1)
-
     # Report the duplicate-version defect rather than failing silently on it.
     dups = duplicate_versions()
     evidence["duplicate_migration_versions"] = dups
@@ -370,6 +363,23 @@ def main() -> int:
     # Point every later check at the scratch database.
     globals()["DB_URL"] = scratch_url()
     evidence["scratch_db"] = SCRATCH_DB
+
+    # Preconditions, checked in the database the migrations were applied to. An
+    # earlier version ran this against `postgres` (which intentionally has no
+    # migrations, since supabase start was given an empty set) and reported a
+    # missing public.profiles as though the migration set were at fault.
+    tables = psql("select to_regclass('public.profiles') is not null;")
+    check("public.profiles exists after applying the migration set", tables == "t",
+          f"to_regclass('public.profiles') is not null -> {tables}")
+    if tables != "t":
+        return report(1)
+
+    guard = psql("select count(*)::int from pg_trigger where tgname = 'nexa_profiles_insert_guard';")
+    check("the migration under test is actually applied (guard trigger present)",
+          guard == "1", f"triggers named nexa_profiles_insert_guard: {guard}")
+    if guard != "1":
+        return report(1)
+
     install_instrumentation()
 
     email = f"probe-{int(time.time())}-{uuid.uuid4().hex[:8]}@example.test"

@@ -1,3 +1,4 @@
+import { runWithProviderBudget } from "./provider-budget"
 import { isProviderResult, shouldDeferReverification, retryOutcome } from './queue-policy'
 import { createServiceClient } from "@/lib/supabase/service"
 import type { Job } from "@/lib/types"
@@ -372,11 +373,37 @@ async function traceEvent(
   }
 }
 
-export async function processAIQueue(batchSize = 100, options: {jobIds?:string[]; maintenance?:boolean} = {}) {
+/**
+ * Process up to `batchSize` queue items.
+ *
+ * Options (all opt-in):
+ *   - `maintenance`   — orphan requeue + stale re-verification + stuck reset.
+ *                       DEFAULT OFF as of the recovery patch. It used to run on
+ *                       every call, so a 1-item test could requeue up to 200
+ *                       orphans and 150 stale rows — a bulk write that expanded
+ *                       the queue the operator was trying to keep bounded.
+ *   - `maxRecords`    — hard ceiling on how many queue items this invocation
+ *                       may *claim and process*. Enforced inside the claim
+ *                       loop, so it holds even if the pool races.
+ *   - `budget`        — a ProviderBudget. Reserved before every provider call
+ *                       in the orchestrator; a spent budget stops the run
+ *                       instead of silently continuing to call providers.
+ */
+export async function processAIQueue(
+  batchSize = 100,
+  options: {
+    jobIds?: string[]
+    maintenance?: boolean
+    maxRecords?: number
+    budget?: import("./provider-budget").ProviderBudget
+  } = {},
+) {
   const { createServiceClient } = await import("@/lib/supabase/service")
   const supabase = createServiceClient()
+  const cap = options.maxRecords === undefined ? batchSize : Math.max(0, Math.floor(options.maxRecords))
+  let claimed = 0
 
-  if (options.maintenance !== false) {
+  if (options.maintenance === true) {
   // [FIX #13] Single stuck-recovery query (was duplicated with overlapping windows).
   // Reset any items stuck in "processing" for >5 minutes or with NULL started_at.
   try {
@@ -408,7 +435,7 @@ export async function processAIQueue(batchSize = 100, options: {jobIds?:string[]
       if(reverifyError)throw new Error('Reverification maintenance unavailable')
     }
   }
-  } // end automatic maintenance; isolated pilots do not heal or requeue unrelated jobs
+  } // end opt-in maintenance; recovery runs do not heal or requeue unrelated jobs
   const nowIso = new Date().toISOString()
   let queueQuery = supabase
     .from("ai_processing_queue")
@@ -422,7 +449,19 @@ export async function processAIQueue(batchSize = 100, options: {jobIds?:string[]
   const {data:queueItems,error:queueError}=await queueQuery
   if(queueError)throw new Error("Queue selection failed")
 
-  if (!queueItems || queueItems.length === 0) return { processed: 0, failed: 0 }
+  if (!queueItems || queueItems.length === 0) {
+    // Same shape as the normal return so callers never have to branch on which
+    // path ran (an earlier version returned a 2-key object here, which made
+    // `maxRecords`/`claimed` silently undefined on an empty queue).
+    return {
+      processed: 0,
+      failed: 0,
+      skippedClaim: 0,
+      claimed: 0,
+      maxRecords: cap,
+      providerBudget: options.budget?.snapshot() ?? null,
+    }
+  }
 
   let processed = 0
   let failed = 0
@@ -696,15 +735,28 @@ export async function processAIQueue(batchSize = 100, options: {jobIds?:string[]
     if (workerIdx > 0) await new Promise(r => setTimeout(r, workerIdx * 900))
     while (Date.now() - loopStart < 240000) {
       if (consecutiveItemFailures >= 12) break
+      // Hard record cap: the increment happens synchronously before the first
+      // await, so N workers can never collectively claim more than the cap.
+      if (claimed >= cap) break
       const item = queueItems[cursor++]
       if (!item) break
+      claimed += 1
       await processOne(item)
     }
   })
-  await Promise.all(workers)
+  // Run the pool with the supplied provider budget in ambient scope, so the
+  // orchestrator's pre-call reservation sees it. Without this the budget would
+  // be advisory only. Promise.all keeps every worker inside the ALS context
+  // because the async chain is created inside run().
+  if (options.budget) {
+    await runWithProviderBudget(options.budget, () => Promise.all(workers))
+  } else {
+    await Promise.all(workers)
+  }
 
   // Log final stats
-  console.log(JSON.stringify({ scope: "ai_engine", event: "queue_done", processed, failed, skippedClaim, circuitTripped: consecutiveItemFailures >= 12, concurrency, elapsedMs: Date.now() - loopStart }))
+  const budgetSnapshot = options.budget?.snapshot() ?? null
+  console.log(JSON.stringify({ scope: "ai_engine", event: "queue_done", processed, failed, skippedClaim, claimed, maxRecords: cap, circuitTripped: consecutiveItemFailures >= 12, concurrency, elapsedMs: Date.now() - loopStart, providerBudget: budgetSnapshot }))
 
-  return { processed, failed, skippedClaim }
+  return { processed, failed, skippedClaim, claimed, maxRecords: cap, providerBudget: budgetSnapshot }
 }

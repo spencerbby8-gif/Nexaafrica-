@@ -540,7 +540,9 @@ def main() -> int:
 
         # Seed a job so the saved_jobs criteria can be exercised.
         if psql("select to_regclass('public.jobs') is not null;") == "t":
-            psql("insert into public.jobs (title) select 'validation seed job' "
+            # jobs.slug is NOT NULL, so a bare title insert violates the constraint.
+            psql("insert into public.jobs (title, slug) "
+                 "select 'validation seed job', 'validation-seed-job' "
                  "where not exists (select 1 from public.jobs);")
 
         # ── 6. share_token uniqueness across TWO DIFFERENT profiles ─────────
@@ -699,5 +701,25 @@ def report(exit_code: int) -> int:
     return exit_code
 
 
+def run() -> int:
+    """
+    Run main() with a crash barrier.
+
+    A previous run died on an unexpected NOT NULL violation (jobs.slug) and took the
+    artefact down with it - the workflow then printed "(no artefact)" and the evidence
+    for everything that HAD passed was lost. An unexpected error is itself a result,
+    so it is recorded as a failure and the artefact is always written.
+    """
+    try:
+        return main()
+    except Exception as exc:  # noqa: BLE001 - this is the crash barrier
+        import traceback
+        tb = traceback.format_exc()
+        check("harness completed without an unexpected error", False,
+              f"{type(exc).__name__}: {exc}", {"traceback": tb[-2000:]})
+        print(tb)
+        return report(1)
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run())

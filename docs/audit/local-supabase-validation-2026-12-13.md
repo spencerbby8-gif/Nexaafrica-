@@ -10,7 +10,7 @@ inspection of the live project: `docs/audit/production-apply-rollback-2026-12-13
 | run | commit | role | result |
 |---|---|---|---|
 | `49139733133` | `d981733` | **procedure-validation run** — in force while the psql/repair reproduction and `cli-repro-evidence-2026-12-13.txt` were produced | 26 passed / 0 failed / 2 unrelated |
-| `49139982535` | `9974883` | **latest documentation revalidation** — after the final consistency pass, which touched documentation only | 26 passed / 0 failed / 2 unrelated |
+| `49141169051` | `379e520` | **latest documentation revalidation** — after the final consistency pass, which touched documentation only | 26 passed / 0 failed / 2 unrelated |
 
 Both agree exactly; the executable migration is byte-identical across the two commits
 (verified: zero executable SQL lines differ). The measured numbers in this document are

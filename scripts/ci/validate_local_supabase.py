@@ -231,8 +231,9 @@ def recreate_scratch_db() -> None:
     # What is available to clone? Recorded either way, because "no template" was a
     # silent dead end on the tenth run.
     dbs = psql_rows("""
-      select coalesce(json_agg(json_build_object('name', datname, 'template', datistemplate)), '[]'::json)::text
-      from pg_database order by datname;
+      select coalesce(json_agg(t), '[]'::json)::text from (
+        select datname as name, datistemplate as template from pg_database order by datname
+      ) t;
     """)
     evidence["databases"] = dbs
 
@@ -327,7 +328,7 @@ def probe_rows() -> list[dict[str, Any]]:
     return psql_rows("""
       select coalesce(json_agg(t order by id), '[]'::json)::text from (
         select id, at, current_user_name, session_user_name, trigger_depth,
-               jwt_sub, jwt_claims, role_claim, candidate_id
+               jwt_sub, role_claim, candidate_id
         from public.nexa_guard_probe
       ) t;
     """)
@@ -484,7 +485,7 @@ def main() -> int:
               not p["jwt_sub"],
               f"request.jwt.claim.sub = {p['jwt_sub']!r} (NULL is expected: this is the "
               f"condition that broke signup before the trusted-signup branch)",
-              {"jwt_sub": p["jwt_sub"], "jwt_claims": (p["jwt_claims"] or "")[:200]})
+              {"jwt_sub": p["jwt_sub"]})
     else:
         check("2. guard execution context captured", False,
               "no probe rows: the signup insert never reached a BEFORE INSERT trigger "
@@ -652,13 +653,18 @@ def main() -> int:
     evidence["marker_privileges"] = marker
 
     # ── 10. cross-schema SECURITY DEFINER inventory ───────────────────────
+    # NB: the ORDER BY must live in an inner query. Wrapping it around the aggregate
+    # produced "ORDER BY position 2 is not in select list" — caught by dry-running
+    # these query shapes locally before spending another CI run.
     inv = psql_rows("""
-      select coalesce(json_agg(json_build_object('schema', n.nspname, 'name', p.proname)), '[]'::json)::text
-      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-      where p.prosecdef and p.prokind <> 'a'
-        and n.nspname not in ('pg_catalog','information_schema')
-        and pg_get_functiondef(p.oid) ilike '%profiles%'
-      order by 1,2;
+      select coalesce(json_agg(t), '[]'::json)::text from (
+        select n.nspname as schema, p.proname as name
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where p.prosecdef and p.prokind <> 'a'
+          and n.nspname not in ('pg_catalog','information_schema')
+          and pg_get_functiondef(p.oid) ilike '%profiles%'
+        order by 1, 2
+      ) t;
     """)
     evidence["secdef_profiles_inventory"] = inv
     expected = [{"schema": "public", "name": "handle_new_user"}]

@@ -323,6 +323,12 @@ def seed_row(table: str, overrides: dict[str, str], depth: int = 0) -> bool:
 
     for fk in foreign_keys(table):
         col, ref_table, ref_col = fk["column_name"], fk["ref_table"], fk["ref_column"]
+        # Only satisfy foreign keys on columns that actually need a value. A nullable
+        # FK can stay NULL - and filling every FK blindly recursed forever on
+        # jobs.duplicate_of, which references jobs itself:
+        #     NOTE  could not satisfy FK jobs.duplicate_of -> jobs   (x3, then fail)
+        if col not in fills:
+            continue
         schema_table = ref_table.split(".")[-1]
         try:
             val = psql(f"select {ref_col} from {ref_table} limit 1;")

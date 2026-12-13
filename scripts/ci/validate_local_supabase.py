@@ -138,6 +138,42 @@ def rest_headers(key: str) -> dict[str, str]:
     return {"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json"}
 
 
+
+# ── PostgREST RPC ───────────────────────────────────────────────────────────
+
+def reload_pgrst_schema() -> None:
+    """Ask PostgREST to re-read the schema after DDL."""
+    try:
+        psql("notify pgrst, 'reload schema';")
+    except RuntimeError:
+        pass
+
+
+def rpc(name: str, payload: dict[str, Any], *, bearer: str | None = None,
+        attempts: int = 10) -> requests.Response:
+    """
+    POST to /rest/v1/rpc/<name>, retrying while PostgREST's schema cache is stale.
+
+    PostgREST serves from a cached schema, so a function created moments ago returns
+    PGRST202 ("Could not find the function ... in the schema cache") until it
+    reloads. Retrying with a reload between attempts is more reliable than sleeping a
+    fixed amount, and it distinguishes a genuinely missing function from a stale
+    cache.
+    """
+    key = ANON_KEY
+    headers = {"apikey": key, "Authorization": f"Bearer {bearer or key}",
+               "Content-Type": "application/json"}
+    last: requests.Response | None = None
+    for _ in range(attempts):
+        last = requests.post(f"{REST}/rpc/{name}", headers=headers, json=payload,
+                             timeout=TIMEOUT)
+        if "PGRST202" not in (last.text or ""):
+            return last
+        reload_pgrst_schema()
+        time.sleep(2)
+    return last  # type: ignore[return-value]
+
+
 def wait_for_stack(timeout_s: int = 180) -> bool:
     deadline = time.time() + timeout_s
     while time.time() < deadline:
@@ -855,10 +891,8 @@ def main() -> int:
           returns boolean language sql stable set search_path = public
           as $fn$ select true $fn$;
         """)
-        forced = requests.post(f"{REST}/rpc/pwn",
-                               headers={"apikey": ANON_KEY, "Authorization": f"Bearer {ANON_KEY}",
-                                        "Content-Type": "application/json"},
-                               json={"p_target": victim}, timeout=TIMEOUT)
+        reload_pgrst_schema()
+        forced = rpc("pwn", {"p_target": victim})
         forced_rows = psql(f"select count(*)::int from public.profiles where id = '{victim}';")
         evidence["attack_forced"] = {"status": forced.status_code, "hint": forced.text[:200],
                                      "rows": forced_rows}
@@ -870,10 +904,7 @@ def main() -> int:
             psql(f.read())
         psql(f"delete from public.profiles where id = '{victim}';")
 
-        att = requests.post(f"{REST}/rpc/pwn",
-                            headers={"apikey": ANON_KEY, "Authorization": f"Bearer {ANON_KEY}",
-                                     "Content-Type": "application/json"},
-                            json={"p_target": victim}, timeout=TIMEOUT)
+        att = rpc("pwn", {"p_target": victim})
         forged = psql(f"select count(*)::int from public.profiles where id = '{victim}';")
         check("11. same-transaction marker attack fails over real PostgREST",
               att.status_code >= 400 and forged == "0",
@@ -886,11 +917,7 @@ def main() -> int:
 
         # And the identical RPC as an AUTHENTICATED caller, who does carry a subject.
         if access:
-            att_auth = requests.post(f"{REST}/rpc/pwn",
-                                     headers={"apikey": ANON_KEY,
-                                              "Authorization": f"Bearer {access}",
-                                              "Content-Type": "application/json"},
-                                     json={"p_target": victim}, timeout=TIMEOUT)
+            att_auth = rpc("pwn", {"p_target": victim}, bearer=access)
             forged_auth = psql(f"select count(*)::int from public.profiles where id = '{victim}';")
             check("11b. same-transaction attack fails for an authenticated caller too",
                   att_auth.status_code >= 400 and forged_auth == "0",
@@ -912,10 +939,8 @@ def main() -> int:
           end; $fn$;
           grant execute on function public.conn_ident() to anon, authenticated;
         """)
-        ident = requests.post(f"{REST}/rpc/conn_ident",
-                              headers={"apikey": ANON_KEY, "Authorization": f"Bearer {ANON_KEY}",
-                                       "Content-Type": "application/json"},
-                              json={}, timeout=TIMEOUT)
+        reload_pgrst_schema()
+        ident = rpc("conn_ident", {})
         ident_txt = ident.text.strip().strip('"')
         check("12. an API caller's connection is 'authenticator', not GoTrue's, even inside SECURITY DEFINER",
               "session_user=authenticator" in ident_txt,

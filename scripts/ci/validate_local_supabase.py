@@ -897,10 +897,32 @@ def main() -> int:
                   f"RPC HTTP {att_auth.status_code} {att_auth.text[:200]}; forged rows: {forged_auth}",
                   {"status": att_auth.status_code, "forged_rows": forged_auth})
 
-        # 12. The connection identity itself, measured over PostgREST.
-        ident = psql("select session_user::text || '|' || current_user::text;")
-        check("12. the validation connection is documented (psql is a superuser session)",
-              "postgres" in ident, f"session_user|current_user = {ident}", {"ident": ident})
+        # 12. The attacker's own connection identity, measured over PostgREST.
+        #
+        # This is the measurement the whole fix rests on: whatever a SECURITY DEFINER
+        # function does to current_user, the CONNECTION an API caller arrives on is
+        # `authenticator`, never GoTrue's. Without this number the session_user check
+        # would be an assumption.
+        psql("""
+          create or replace function public.conn_ident() returns text
+          language plpgsql security definer set search_path = public as $fn$
+          begin
+            return format('session_user=%s current_user=%s depth=%s',
+              session_user, current_user, pg_trigger_depth());
+          end; $fn$;
+          grant execute on function public.conn_ident() to anon, authenticated;
+        """)
+        ident = requests.post(f"{REST}/rpc/conn_ident",
+                              headers={"apikey": ANON_KEY, "Authorization": f"Bearer {ANON_KEY}",
+                                       "Content-Type": "application/json"},
+                              json={}, timeout=TIMEOUT)
+        ident_txt = ident.text.strip().strip('"')
+        check("12. an API caller's connection is 'authenticator', not GoTrue's, even inside SECURITY DEFINER",
+              "session_user=authenticator" in ident_txt,
+              f"anon RPC measured: {ident_txt or ident.text[:200]}",
+              {"measured": ident_txt, "status": ident.status_code})
+        evidence["api_connection_identity"] = ident_txt
+        psql("drop function if exists public.conn_ident();")
 
         # Clean up so a rerun starts from the same place.
         psql("""
@@ -963,6 +985,33 @@ def main() -> int:
       ) t;
     """)
     evidence["secdef_profiles_inventory"] = inv
+    # NEUTRALISE the attack scaffolding installed by gate 11 before asserting the
+    # inventory. An earlier run failed this check because stage1()/stage2() - my own
+    # test fixtures - were still present and legitimately match the criterion. The
+    # cleanup in gate 11 drops the tables but not the functions.
+    psql("""
+      drop function if exists public.pwn(uuid);
+      drop function if exists public.stage1() cascade;
+      drop function if exists public.stage2() cascade;
+      drop function if exists public.probe_marker(uuid);
+      drop function if exists public.nexa_guard_probe_fn() cascade;
+      drop function if exists public.plant_marker();
+      drop function if exists public.claim_profile(uuid);
+      drop function if exists public.depth_probe();
+    """)
+
+    inv = psql_rows("""
+      select coalesce(json_agg(t), '[]'::json)::text from (
+        select n.nspname as schema, p.proname as name
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where p.prosecdef and p.prokind <> 'a'
+          and n.nspname not in ('pg_catalog','information_schema')
+          and pg_get_functiondef(p.oid) ilike '%profiles%'
+        order by 1, 2
+      ) t;
+    """)
+    evidence["secdef_profiles_inventory"] = inv
+
     expected = [{"schema": "public", "name": "handle_new_user"}]
     check("10. only handle_new_user is a SECURITY DEFINER function touching profiles",
           inv == expected, f"found {inv}", {"expected": expected, "found": inv})

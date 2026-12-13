@@ -62,6 +62,20 @@ function enrichIntelligence(job: NormalizedJob): {
   }
 }
 
+/**
+ * Hard ceiling on records one ingestion worker may ask the database to write.
+ *
+ * Recovery safety requirement: a bounded probe must not write an unbounded
+ * number of rows just because the source returned a large feed. This is
+ * enforced structurally — the per-job loop stops at the cap and the remainder
+ * is reported as `truncated`, so a caller can always tell "fewer records exist"
+ * from "the cap stopped me".
+ *
+ * With the cap in place, at most CAP jobs can enter ai_processing_queue from a
+ * single source run, which also bounds how much AI work an ingest can queue.
+ */
+export const INGEST_MAX_RECORDS_PER_SOURCE = 400
+
 export interface SourceResult {
   source: string
   ok: boolean
@@ -69,6 +83,10 @@ export interface SourceResult {
   inserted: number
   skipped: number
   rejected: number
+  /** Records the source returned that were never processed because of the cap. */
+  truncated?: number
+  /** Per-source write ceiling actually applied. */
+  cap?: number
   error?: string
 }
 
@@ -117,7 +135,6 @@ async function fetchOne(s: IngestSource): Promise<NormalizedJob[]> {
  * affect another — each runs in isolation.
  */
 async function runSource(s: IngestSource): Promise<SourceResult> {
-  const supabase = createServiceClient()
   const sourceLabel = `${s.ats}:${s.slug}`
   const result: SourceResult = {
     source: sourceLabel,
@@ -128,14 +145,21 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
     rejected: 0,
   }
 
+  // The client is constructed INSIDE the try: a client-construction failure
+  // (missing URL/key, transient auth error) must be recorded in ingest_runs
+  // like any other source failure. Previously it threw before the try block,
+  // aborting the whole run without a single row — which is indistinguishable
+  // from "cron never fired".
+  let supabase: Awaited<ReturnType<typeof createServiceClient>> | null = null
   try {
+    supabase = createServiceClient()
     const jobs = await fetchOneWithRetry(s)
     result.fetched = jobs.length
 
     // Batch fetch existing jobs for this source to avoid N+1 + cross-source duplicate detection by apply_url
     const sourceIds = jobs.map(j => j.source_id).filter(Boolean) as string[]
-    let existingMap = new Map<string, { id: string; first_seen_at: string | null; refresh_count: number | null; content_hash: string | null; has_jai: boolean }>()
-    let duplicateUrlMap = new Map<string, string>() // apply_url -> existing id from different source
+    const existingMap = new Map<string, { id: string; first_seen_at: string | null; refresh_count: number | null; content_hash: string | null; has_jai: boolean }>()
+    const duplicateUrlMap = new Map<string, string>() // apply_url -> existing id from different source
 
     if (sourceIds.length > 0) {
       try {
@@ -195,8 +219,8 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
 
     // [V2] Learning-layer context for the trust engine: company + source
     // intelligence rows (both tables are small — one fetch each per run).
-    let ciMap = new Map<string, any>()
-    let siMap = new Map<string, any>()
+    const ciMap = new Map<string, any>()
+    const siMap = new Map<string, any>()
     try {
       const { data: ci } = await supabase.from('company_intelligence').select('*')
       for (const r of (ci || []) as any[]) ciMap.set(String(r.company).toLowerCase(), r)
@@ -210,7 +234,7 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
     // [V1-HONESTY] Gate reads flag_africa_rate (the preserved deterministic
     // share) — the AI-truth africa_rate must never gate ingestion on sparse
     // evidence. Behavior unchanged by the honesty switch.
-    let companyGate = new Map<string, { rejection_rate: number; africa_rate: number; total_jobs: number }>()
+    const companyGate = new Map<string, { rejection_rate: number; africa_rate: number; total_jobs: number }>()
     try {
       const { data: ci } = await supabase
         .from('company_intelligence')
@@ -225,7 +249,17 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
       }
     } catch {}
 
+    // Hard record cap (see INGEST_MAX_RECORDS_PER_SOURCE). Counts loop
+    // iterations, which is what bounds database writes and queue inserts.
+    if (jobs.length > INGEST_MAX_RECORDS_PER_SOURCE) {
+      result.truncated = jobs.length - INGEST_MAX_RECORDS_PER_SOURCE
+      result.cap = INGEST_MAX_RECORDS_PER_SOURCE
+      console.log(`[ingest] ${sourceLabel} truncated: ${jobs.length} fetched, processing first ${INGEST_MAX_RECORDS_PER_SOURCE}`)
+    }
+    let loopCount = 0
     for (const job of jobs) {
+      if (loopCount >= INGEST_MAX_RECORDS_PER_SOURCE) break
+      loopCount += 1
       const err = validateNormalizedJob(job)
       if (err) {
         result.rejected += 1
@@ -382,15 +416,25 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
     result.error = e instanceof Error ? e.message : String(e)
   }
 
-  await supabase.from('ingest_runs').insert({
-    source: result.source,
-    ok: result.ok,
-    fetched: result.fetched,
-    inserted: result.inserted,
-    skipped: result.skipped,
-    rejected: result.rejected,
-    error: result.error ?? null,
-  })
+  if (supabase) {
+    try {
+      await supabase
+        .from('ingest_runs')
+        .insert({
+          source: result.source,
+          ok: result.ok,
+          fetched: result.fetched,
+          inserted: result.inserted,
+          skipped: result.skipped,
+          rejected: result.rejected,
+          error: result.error ?? null,
+        })
+    } catch (e) {
+      // A failed run-log insert must never abort the source loop; the row is
+      // observability, not the work itself.
+      console.error(`[ingest] run-log insert failed for ${result.source}:`, e instanceof Error ? e.message : e)
+    }
+  }
 
   return result
 }
@@ -407,7 +451,7 @@ export async function runAllSources(
 ): Promise<SourceResult[]> {
   const supabase = createServiceClient()
   // Fetch recent runs to calculate health and auto-disable failing connectors
-  let disabledSources = new Set<string>()
+  const disabledSources = new Set<string>()
   try {
     const { data: recentRuns } = await supabase
       .from('ingest_runs')
@@ -438,7 +482,7 @@ export async function runAllSources(
 
   // [STABILIZATION] Source learning: sources with crawl_priority=0 (measured
   // low Africa-eligibility or high rejection share) are skipped entirely.
-  let zeroPrioritySources = new Set<string>()
+  const zeroPrioritySources = new Set<string>()
   try {
     const { data: srcIntel } = await supabase
       .from('source_intelligence')
@@ -524,7 +568,7 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
 
     // Batch existing lookup for dedup across all connectors (by source_id AND by apply_url hash for cross-source dedup)
     const sourceIds = jobs.map(j => j.source_id).filter(Boolean) as string[]
-    let existingMap = new Map<string, { id: string; first_seen_at: string | null; refresh_count: number | null; content_hash: string | null; has_jai: boolean }>()
+    const existingMap = new Map<string, { id: string; first_seen_at: string | null; refresh_count: number | null; content_hash: string | null; has_jai: boolean }>()
     if (sourceIds.length > 0) {
       try {
         const chunkSize = 100
@@ -544,7 +588,7 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
 
     // Cross-source duplicate detection by apply_url
     const applyUrls = jobs.map(j => j.apply_url).filter(Boolean)
-    let duplicateApplyUrlMap = new Map<string, string>() // apply_url -> existing job id
+    const duplicateApplyUrlMap = new Map<string, string>() // apply_url -> existing job id
     if (applyUrls.length > 0) {
       try {
         // Check if any existing job has same apply_url (different source)
@@ -565,7 +609,7 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
     // [V1-HONESTY] Gate reads flag_africa_rate (the preserved deterministic
     // share) — the AI-truth africa_rate must never gate ingestion on sparse
     // evidence. Behavior unchanged by the honesty switch.
-    let companyGate = new Map<string, { rejection_rate: number; africa_rate: number; total_jobs: number }>()
+    const companyGate = new Map<string, { rejection_rate: number; africa_rate: number; total_jobs: number }>()
     try {
       const { data: ci } = await supabase
         .from('company_intelligence')
@@ -580,8 +624,8 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
       }
     } catch {}
     // [V2] Learning-layer context for the trust engine.
-    let ciMap = new Map<string, any>()
-    let siMap = new Map<string, any>()
+    const ciMap = new Map<string, any>()
+    const siMap = new Map<string, any>()
     try {
       const { data: ci } = await supabase.from('company_intelligence').select('*')
       for (const r of (ci || []) as any[]) ciMap.set(String(r.company).toLowerCase(), r)
@@ -589,7 +633,16 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
       for (const r of (si || []) as any[]) siMap.set(String(r.source).toLowerCase(), r)
     } catch {}
 
+    // Hard record cap — same bound as the ATS path.
+    if (jobs.length > INGEST_MAX_RECORDS_PER_SOURCE) {
+      result.truncated = jobs.length - INGEST_MAX_RECORDS_PER_SOURCE
+      result.cap = INGEST_MAX_RECORDS_PER_SOURCE
+      console.log(`[remote-board] ${source.id} truncated: ${jobs.length} fetched, processing first ${INGEST_MAX_RECORDS_PER_SOURCE}`)
+    }
+    let boardLoopCount = 0
     for (const job of jobs) {
+      if (boardLoopCount >= INGEST_MAX_RECORDS_PER_SOURCE) break
+      boardLoopCount += 1
       const err = validateNormalizedJob(job)
       if (err) {
         result.rejected += 1
@@ -758,25 +811,50 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
     result.error = e instanceof Error ? e.message : String(e)
   }
 
-  await supabase.from('ingest_runs').insert({
-    source: result.source,
-    ok: result.ok,
-    fetched: result.fetched,
-    inserted: result.inserted,
-    skipped: result.skipped,
-    rejected: result.rejected,
-    error: result.error ?? null,
-  })
+  if (supabase) {
+    try {
+      await supabase
+        .from('ingest_runs')
+        .insert({
+          source: result.source,
+          ok: result.ok,
+          fetched: result.fetched,
+          inserted: result.inserted,
+          skipped: result.skipped,
+          rejected: result.rejected,
+          error: result.error ?? null,
+        })
+    } catch (e) {
+      // A failed run-log insert must never abort the source loop; the row is
+      // observability, not the work itself.
+      console.error(`[ingest] run-log insert failed for ${result.source}:`, e instanceof Error ? e.message : e)
+    }
+  }
 
   return result
 }
 
 export async function runRemoteBoards(concurrency = 2): Promise<SourceResult[]> {
-  const supabase = createServiceClient()
+  let supabase: Awaited<ReturnType<typeof createServiceClient>>
+  try {
+    supabase = createServiceClient()
+  } catch (e) {
+    // Same failure shape as runSource: a client-construction error must not
+    // abort the whole tier-1 run before the ATS half has reported.
+    return [{
+      source: 'remote-boards:unavailable',
+      ok: false,
+      fetched: 0,
+      inserted: 0,
+      skipped: 0,
+      rejected: 0,
+      error: `service client unavailable: ${e instanceof Error ? e.message : String(e)}`,
+    }]
+  }
   // [STABILIZATION] Source learning applies to remote boards too: sources
   // with crawl_priority=0 (measured low Africa-eligibility / high rejection)
   // are skipped entirely.
-  let zeroPriority = new Set<string>()
+  const zeroPriority = new Set<string>()
   try {
     const { data: srcIntel } = await supabase
       .from('source_intelligence')
@@ -794,6 +872,81 @@ export async function runRemoteBoards(concurrency = 2): Promise<SourceResult[]> 
     const chunk = enabled.slice(i, i + concurrency)
     const chunkResults = await Promise.all(chunk.map(runRemoteBoard))
     results.push(...chunkResults)
+  }
+  return results
+}
+
+// ========== Bounded execution: one source, or one connector family ==========
+//
+// The recovery runbook required a genuine single-source probe. Before this,
+// `/api/ingest/run?source=...` did not exist, and the default `tier=1` ran every
+// Tier 1 source — so an operator asking for one source silently got all of
+// them. These helpers make the narrow request real, and are deliberately built
+// on the SAME per-source workers (`runSource`, `runRemoteBoard`,
+// `fetchRemoteBoardWithRetry`) so a single-source run is not a second,
+// divergent code path.
+
+/** `ats:slug` keys for every configured ATS connector. */
+export function listAtsSourceKeys(): string[] {
+  return INGEST_SOURCES.map((s) => `${s.ats}:${s.slug}`)
+}
+
+/** Source ids for every configured remote board (`remoteok:api`, …). */
+export function listRemoteBoardKeys(): string[] {
+  return REMOTE_BOARD_SOURCES.map((s) => s.id)
+}
+
+export function listAllSourceKeys(): string[] {
+  return [...listAtsSourceKeys(), ...listRemoteBoardKeys()]
+}
+
+export function findAtsSource(key: string): IngestSource | undefined {
+  return INGEST_SOURCES.find((s) => `${s.ats}:${s.slug}` === key)
+}
+
+export function findRemoteBoard(key: string): RemoteBoardSource | undefined {
+  return REMOTE_BOARD_SOURCES.find((s) => s.id === key)
+}
+
+function notFoundResult(key: string): SourceResult {
+  return {
+    source: key,
+    ok: false,
+    fetched: 0,
+    inserted: 0,
+    skipped: 0,
+    rejected: 0,
+    error: `source_not_found: ${key}`,
+  }
+}
+
+/**
+ * Run exactly one source. Resolves the key against the ATS catalogue first,
+ * then remote boards. An unknown key returns a single failed `SourceResult`
+ * and contacts nothing — it never degrades into a wider run.
+ */
+export async function runOneSource(key: string): Promise<SourceResult[]> {
+  const atsSource = findAtsSource(key)
+  if (atsSource) return [await runSource(atsSource)]
+  const board = findRemoteBoard(key)
+  if (board) {
+    if (!board.enabled) {
+      return [{ ...notFoundResult(key), error: `source_disabled: ${key}` }]
+    }
+    return [await runRemoteBoard(board as any)]
+  }
+  return [notFoundResult(key)]
+}
+
+/** Run every configured connector for one ATS family (e.g. `greenhouse`). */
+export async function runAtsFamily(ats: string): Promise<SourceResult[]> {
+  const members = INGEST_SOURCES.filter((s) => s.ats === ats)
+  if (members.length === 0) return [notFoundResult(`ats:${ats}`)]
+  const results: SourceResult[] = []
+  const concurrency = 4
+  for (let i = 0; i < members.length; i += concurrency) {
+    const chunk = members.slice(i, i + concurrency)
+    results.push(...(await Promise.all(chunk.map(runSource))))
   }
   return results
 }

@@ -349,7 +349,7 @@ export async function refreshSourceIntelligence(): Promise<{ updated: number }> 
     // Ingest-run history for reliability: source column is like
     // "greenhouse:stripe" or "remoteok:api" — key by the prefix.
     // [V1-HONESTY] Paginate — a .limit(1000) silently caps history as runs grow.
-    let runsBySource = new Map<string, { total: number; ok: number; failures: number; consecutive: number }>()
+    const runsBySource = new Map<string, { total: number; ok: number; failures: number; consecutive: number }>()
     try {
       const allRuns: Array<{ source: string; ok: boolean }> = []
       for (let from = 0; from < 50000; from += 1000) {

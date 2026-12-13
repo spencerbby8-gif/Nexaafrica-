@@ -1,0 +1,171 @@
+CLI / psql reproduction evidence — 2026-12-13
+=============================================
+
+Environment
+-----------
+  Supabase CLI : 3.6.0  (npx supabase@3.6.0)
+                 Runs: procedure-validation run 49139733133 at d981733; latest
+                 documentation revalidation 49141411223 at 058042b. Both green
+                 (26 passed / 0 failed / 2 unrelated), identical executable SQL.
+                 NOTE: this repo does NOT pin a CLI version. .github/workflows/
+                 migration-validation.yml uses supabase/setup-cli@v1 with
+                 `version: latest`. 3.6.0 is the version OBSERVED from the
+                 validation run's own `Show versions` step, and the version used
+                 for every reproduction below. It is a floating-`latest` snapshot,
+                 not a repo-enforced pin.
+  PostgreSQL   : 17.12 (Debian 17.12-0+deb13u1) — real server binaries, extracted
+                 from the Debian package. No Docker, no production access.
+  Target       : `--remote=postgresql://...` custom-Postgres path, which the CLI
+                 documents and which requires no Docker.
+
+Reproduction database
+---------------------
+  `replica43` holds production's EXACT 43-row migration ledger, exported read-only
+  from project ydjnobnddcevbwytdvyw, INCLUDING the remote-only version
+  20260727050000 (ai_provider_diagnostics) that has no file in the repo.
+  It reproduces the LEDGER. It does not reproduce production's application schema.
+  Every conclusion below is stated against that limitation.
+
+
+SECTION 1 — One-file workdir against the exact 43-row ledger (THE BLOCKING TEST)
+---------------------------------------------------------------------------------
+The procedure previously recommended:
+  tmp=$(mktemp -d); mkdir -p "$tmp/supabase/migrations"
+  cp supabase/config.toml "$tmp/supabase/"
+  cp supabase/migrations/20261212000000_*.sql "$tmp/supabase/migrations/"
+  cd "$tmp" && supabase db push --include-all --dry-run --remote "$DB_URL"
+
+Workdir contained exactly one file: 20261212000000_hardening_anonymous_inserts.sql
+Remote: replica43 (43 rows, incl. 20260727050000).
+
+Target: custom Postgres (127.0.0.1:55432)
+DRY RUN: migrations will *not* be pushed to the database.
+Remote migration versions not found in local migrations directory.
+
+Make sure your local git repo is up-to-date. If the error persists, try repairing the migration history table:
+supabase migration repair --status reverted 20260526091530 20260526091542 20260526091645 20260526091749 20260526091842 20260528055640 20260528112035 20260528115748 20260530153925 20260530154519 20260617152014 20260723030000 20260723080000 20260723120000 20260723130000 20260723140000 20260723150000 20260726120000 20260726130000 20260726140000 20260726150000 20260726160000 20260726170000 20260726180000 20260726200000 20260727000000 20260727010000 20260727050000 20260728100000 20260728110000 20260729000000 20260730120000 20260730160000 20260730200000 20260731140000 20261014000100 20261014000200 20261014000300 20261014000400 20261014000500 20261014000600 20261014000700 20261014000800 --remote=<db-url>
+
+And update local migrations to match remote database:
+supabase db pull --remote=<db-url>
+
+EXIT=1
+
+RESULT: FAILS, exit 1. Combined with the plain-push and full-workdir runs, the
+verdict is: EVERY tested db push path fails — plain, --include-all, and one-file
+workdir. There is no db push invocation that reaches 20261212000000.
+
+Cause. The remote-only check runs BEFORE any pending-selection logic,
+and with a one-file directory ALL 43 remote versions are "not found in local
+migrations directory" — the workdir lacks the files they came from. --include-all
+does not bypass it: the check is not a pending-selection problem, it is a
+history-completeness problem. The CLI path CANNOT be recommended.
+
+SECTION 2 — Duplicate-version collision (raw)
+---------------------------------------------
+Three synthetic files, two sharing version 20260727000000, fresh database:
+
+Target: custom Postgres (127.0.0.1:55432)
+Confirmed by --yes: Apply 3 migrations on custom Postgres (127.0.0.1:55432)
+Applying migration 20260727000000_alpha.sql...
+Applying migration 20260727000000_beta.sql...
+ERROR: duplicate key value violates unique constraint "schema_migrations_pkey" (SQLSTATE 23505)
+Key (version)=(20260727000000) already exists.
+At statement: 1
+INSERT INTO supabase_migrations.schema_migrations(version, name, statements) VALUES($1, $2, $3)
+Try rerunning the command with --debug to troubleshoot the error.
+EXIT=1
+
+State after the collision:
+  alpha=true   beta=false   gamma=false   ledger=1
+  => the migration SQL is committed BEFORE its ledger row, and db push is not
+     transactional as a whole. A failed push leaves the database ahead of its
+     own history.
+
+SECTION 3 — The documented candidate procedure: psql apply, then migration repair
+            (candidate only: reproduced against the partial clone, never production)
+------------------------------------------------------------------
+All three tests run against a disposable schema clone carrying the exact 43-row
+ledger AND production's real application schema for the affected objects:
+
+  public.profiles : id, full_name, country, headline, summary, cv_storage_path,
+                    status (NOT NULL), completed_at, created_at (NOT NULL),
+                    updated_at (NOT NULL), raw_cv_text, share_token
+                    (column list read from production, read-only)
+  public.saved_jobs : id (default gen_random_uuid()), user_id (NOT NULL),
+                    job_id (NOT NULL), created_at (NOT NULL default now())
+  public.handle_new_user() SECURITY DEFINER + trigger on_auth_user_created
+  profiles_share_token_unique: UNIQUE (share_token) WHERE share_token IS NOT NULL
+  roles: anon, authenticated, service_role(bypassrls), supabase_auth_admin
+  grants mirroring Supabase defaults (usage on schema; insert on profiles)
+
+3a. APPLY — single transaction, ON_ERROR_STOP
+  psql "$DB" -v ON_ERROR_STOP=1 -q -1 -f <migration>
+  EXIT=0
+  NOTICE: trigger "nexa_profiles_insert_guard" ... does not exist, skipping
+  NOTICE: trigger "nexa_saved_jobs_insert_guard" ... does not exist, skipping
+  NOTICE: relation "profiles_share_token_unique" already exists, skipping
+  -> guards=2  nexa_funcs=6  share_index=1  ledger=43 (unchanged, no row written)
+  The third NOTICE is the proof that the index clause is a NO-OP in production.
+
+3b. ATOMICITY — forced failure AFTER every real statement
+  Migration copied with `select 1/0;` appended, so all 444 lines execute first.
+  psql "$DB" -v ON_ERROR_STOP=1 -q -1 -f <failing migration>
+  EXIT=3
+  ERROR: division by zero
+  -> guards=0   nexa_funcs=6->0   ledger=43 (unchanged)
+     handle_new_user_marked=false  (the CREATE OR REPLACE above it also rolled back)
+  PROVEN: a failure rolls back ALL SQL. This is what db push does NOT do (§2).
+
+3c. GUARD BEHAVIOUR on the applied clone
+  service_role INSERT into profiles (marker-free exempt path)  -> ALLOWED, row written
+  authenticated INSERT, no JWT sub, no marker                 -> REFUSED 42501
+      "profiles.insert: anonymous insert is not permitted"
+      forged rows = 0
+  anon EXECUTE on nexa_mark_signup(uuid)                      -> false
+  authenticated EXECUTE on nexa_mark_signup(uuid)             -> false
+  Simulated signup (bare INSERT into auth.users, session_user=postgres)
+      -> FAILS CLOSED with 42501; auth.users insert rolled back.
+      This is WHY hosted GoTrue remains unverified: only a real GoTrue connection
+      presents session_user='supabase_auth_admin'.
+
+3d. RECORD — migration repair --status applied
+  npx supabase@3.6.0 migration repair --status applied 20261212000000 --yes --remote "$DB"
+  EXIT=0
+  Confirmed by --yes: Mark 1 migration as applied
+  Repaired migration history: [20261212000000] => applied
+  Finished supabase migration repair.
+  -> ledger=44; recorded=20261212000000|hardening_anonymous_inserts|stmts=14
+     guards_still=0 funcs_still=0 (run on the rolled-back db)
+  Bookkeeping only: it wrote the version, the file's NAME and all 14 statement
+  strings, and touched no schema object.
+
+3e. FULL SEQUENCE on a pristine replica clone
+  step 1  psql apply (single tx)        EXIT=0
+  step 2  repair --status applied       -> ledger=44 guards=2 nexa_funcs=6 applied=1
+  step 3  rollback SQL (single tx)      EXIT=0
+  step 4  repair --status reverted      -> ledger=43 guards=0 share_index=1
+  Round trip clean.
+
+3f. ROLLBACK detail (independent test)
+  psql "$DB" -v ON_ERROR_STOP=1 -q -1 -f <rollback>
+  EXIT=0
+  -> guards=0  nexa_funcs=0  share_index=1  profiles_rows_preserved=1
+     handle_new_user_marked=false  ledger=43 (43, untouched by schema steps)
+  profiles_share_token_unique SURVIVED: count stayed 1. It is pre-existing
+  (20260723080000) and is never dropped.
+
+LIMITATIONS PRESERVED (all four remain open)
+-------------------------------------------
+  1. The schema clone is PARTIAL — it reproduces the exact 43-row ledger and the
+     objects this migration touches, not all of production.
+  2. Production application is UNTESTED — no production credential, write or migration.
+  3. Hosted GoTrue remains UNVERIFIED — local stack only; a simulated signup on a
+     plain psql session fails closed, which does not stand in for GoTrue's connection.
+  4. The 43-versus-58 migration drift remains UNRESOLVED.
+
+NOT PROVEN HERE
+---------------
+  * Production itself. Nothing was applied, written, deployed or merged.
+  * Hosted GoTrue compatibility. UNVERIFIED — no hosted signup was performed.
+  * That production's real schema accepts the migration. The clone reproduces the
+    objects the migration touches and the ledger exactly; it is not a full clone.

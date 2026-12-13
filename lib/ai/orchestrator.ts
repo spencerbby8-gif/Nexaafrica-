@@ -11,6 +11,7 @@
  */
 
 import { PROVIDERS, type ProviderId, type ProviderConfig } from "./providers/types"
+import { reserveProviderCall } from "./provider-budget"
 import { callProvider as rawCallProvider, type GatewayResult, type AIRequest, type AIResponse, type ProviderCallDiag } from "./gateway"
 import {
   routeTask,
@@ -127,12 +128,33 @@ async function executeRoutingChain(
     if (!decision || decision.score <= 0) break
 
     const cfg = decision.provider
+
+    // ── Hard provider-request budget ────────────────────────────────
+    // Reserved BEFORE the call, not counted after it. One job can try up to
+    // maxAttempts providers, so the route's `processed` counter is not a
+    // spend figure; this counter is. When it refuses, the attempt is not
+    // made at all and the chain stops here rather than continuing to spend.
+    const reservation = reserveProviderCall()
+    if (!reservation.ok) {
+      console.log(JSON.stringify({
+        scope: "orchestrator",
+        event: "budget_refused",
+        agentId: req.agentId,
+        jobId: req.jobId,
+        provider: cfg.id,
+        attempt: attempt + 1,
+        reason: reservation.reason,
+      }))
+      const budgetErr: any = new Error(reservation.reason)
+      budgetErr.name = "ProviderBudgetError"
+      budgetErr.diag = diag
+      throw budgetErr
+    }
+
     fallbackChain.push(cfg.id)
     tagPendingTask(cfg.id, taskType)
 
     if (attempt > 0) fallbackUsed = true
-
-
 
     try {
       const response = await rawCallProvider(cfg.id, req, attempt, diag)
@@ -175,6 +197,9 @@ async function executeRoutingChain(
 
       // Transport owns attempt/outcome telemetry. Do not count routing failures twice.
       if (e?.name === 'PilotBudgetError') { e.diag=diag; throw e }
+      // A budget refusal is a hard stop, not a provider failure to route around:
+      // continuing would try the next provider and spend more.
+      if (e?.name === 'ProviderBudgetError') { e.diag=diag; throw e }
 
 
       console.log(JSON.stringify({

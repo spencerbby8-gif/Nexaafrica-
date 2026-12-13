@@ -8,7 +8,8 @@ import { VERIFIED_MIN_QUALITY } from '@/lib/ai/verified'
 
 import { JOB_COLUMNS } from '@/lib/jobs/columns'
 import { getPublicJobsPage } from '@/lib/jobs/public-feed'
-import { isPublicJob } from '@/lib/jobs/public-policy'
+import { AI_DISQUALIFICATION_PREDICATE, isPublicJob } from '@/lib/jobs/public-policy'
+import { visibilityCutoffIso } from '@/lib/jobs/freshness'
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -172,6 +173,7 @@ export const getVerifiedJobs = cache(async function getVerifiedJobs(limit = 8): 
 
 export const getProofStats = cache(async function getProofStats(): Promise<{
   totalActive: number
+  visible: number
   verified: number
   queued: number
   stale: number
@@ -180,29 +182,103 @@ export const getProofStats = cache(async function getProofStats(): Promise<{
 }> {
   const supabase = await createClient()
   const svc = createServiceClient()
-  const [activeCount, aiCount, queueCount, staleCount] = await Promise.all([
+  const cutoff = visibilityCutoffIso()
+  const [activeCount, visibleCount, aiCount, queueCount, staleCount] = await Promise.all([
     supabase.from('jobs').select('id', { count: 'exact', head: true }).eq('is_active', true),
+    // The denominator for every coverage number shown on the site: rows that
+    // pass the same public-visibility contract as /api/jobs.
+    supabase
+      .from('jobs')
+      .select('id', { count: 'exact', head: true })
+      .eq('is_active', true)
+      .eq('is_remote', true)
+      .eq('is_open_to_africa', true)
+      .not('eligibility', 'eq', 'restricted')
+      .or('is_flagged.is.null,is_flagged.eq.false')
+      .or('expires_at.is.null,expires_at.gt.now')
+      .gte('last_seen_at', cutoff),
     // [PROOF-TRUTH] Verified/rule-based counts are ACTIVE-JOBS ONLY: join
     // through the FK so rows belonging to deactivated jobs never inflate the
     // coverage the site claims.
-    // [PHASE-2] Canonical verified contract: quality_score >= VERIFIED_MIN_QUALITY.
-    svc.from('job_ai_intelligence').select('job_id, jobs!inner(is_active)', { count: 'exact', head: true }).like('model_version', '%:%').not('model_version', 'like', 'regex%').gte('quality_score', VERIFIED_MIN_QUALITY).eq('jobs.is_active', true),
+    // [PHASE-2] Canonical verified contract from lib/ai/verified.ts: BOTH
+    // quality_score >= VERIFIED_MIN_QUALITY AND overall_confidence >= 40.
+    svc.from('job_ai_intelligence')
+      .select('job_id, jobs!inner(id)', { count: 'exact', head: true })
+      .like('model_version', '%:%')
+      .not('model_version', 'like', 'regex%')
+      .not('model_version', 'like', 'no-ai%')
+      .gte('quality_score', VERIFIED_MIN_QUALITY)
+      .gte('overall_confidence', 40)
+      .eq('jobs.is_active', true)
+      .eq('jobs.is_remote', true)
+      .eq('jobs.is_open_to_africa', true)
+      .in('jobs.eligibility', ['explicit', 'likely'])
+      .or('jobs.is_flagged.is.null,jobs.is_flagged.eq.false')
+      .gte('jobs.last_seen_at', cutoff),
     svc.from('ai_processing_queue').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
-    svc.from('job_ai_intelligence').select('job_id, jobs!inner(is_active)', { count: 'exact', head: true }).or('model_version.like.regex%,model_version.like.no-ai%').eq('jobs.is_active', true),
+    svc.from('job_ai_intelligence').select('job_id, jobs!inner(id)', { count: 'exact', head: true }).or('model_version.like.regex%,model_version.like.no-ai%').eq('jobs.is_active', true),
   ])
   const totalActive = activeCount.count ?? 0
+  const visible = visibleCount.count ?? 0
   const verified = aiCount.count ?? 0
   const queued = queueCount.count ?? 0
   const stale = staleCount.count ?? 0
   return {
     totalActive,
+    visible,
     verified,
     queued,
     stale,
-    aiCoveragePct: totalActive > 0 ? Math.round((verified / totalActive) * 100) : 0,
+    aiCoveragePct: visible > 0 ? Math.round((verified / visible) * 100) : 0,
     queueDepth: queued,
   }
 })
+
+/**
+ * Count of jobs that pass the public-visibility contract — the number the
+ * homepage hero quotes. Previously the hero used `countJobs()` (all active
+ * rows, including restricted and stale ones), which made the site advertise a
+ * catalogue its own feed did not serve. The count subtracts the same AI
+ * disqualifications the detail route applies, so the hero, the feed and the
+ * sitemap describe one catalogue.
+ */
+export const countVisibleJobs = cache(async function countVisibleJobs(): Promise<number> {
+  const supabase = await createClient()
+  const cutoff = visibilityCutoffIso()
+  const { data: rows, error } = await supabase
+    .from('jobs')
+    .select('id')
+    .eq('is_active', true)
+    .eq('is_remote', true)
+    .eq('is_open_to_africa', true)
+    .not('eligibility', 'eq', 'restricted')
+    .or('is_flagged.is.null,is_flagged.eq.false')
+    .or('expires_at.is.null,expires_at.gt.now')
+    .gte('last_seen_at', cutoff)
+    .limit(5000)
+  if (error || !rows) return 0
+  const visibleIds = new Set(rows.map((r) => r.id))
+  // Same disqualification rule the detail route applies (restricted verdict, or
+  // a high-confidence hybrid/onsite verdict). `unknown` is neutral: it falls back
+  // to the deterministic classification rather than hiding the listing.
+  const { data: blocked } = await supabase
+    .from('job_ai_intelligence')
+    .select('job_id')
+    .or(AI_DISQUALIFICATION_PREDICATE)
+    .limit(5000)
+  for (const row of blocked ?? []) visibleIds.delete(row.job_id)
+  return visibleIds.size
+})
+
+/**
+ * Count of jobs that pass the public-visibility contract — the number the
+ * homepage hero quotes. Previously the hero used `countJobs()` (all active
+ * rows, including restricted and stale ones), which made the site advertise a
+ * catalogue its own feed did not serve. The count subtracts the same AI
+ * disqualifications the detail route applies, so the hero, the feed and the
+ * sitemap describe one catalogue.
+ */
+
 
 /**
  * [V2.1] Company learning row for the role page (company_intelligence).

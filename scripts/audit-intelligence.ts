@@ -19,7 +19,9 @@ import { Client } from 'pg'
 
 const dsn = process.env.SB_DSN
 if (!dsn) {
-  console.error('Missing SB_DSN connection string')
+  // Stable sentinel: CI treats this as "audit not applicable" rather than as a
+  // finding, while still exiting non-zero for anyone who runs it locally.
+  console.error('AUDIT_SKIPPED_NO_DATABASE: Missing SB_DSN connection string')
   process.exit(2)
 }
 

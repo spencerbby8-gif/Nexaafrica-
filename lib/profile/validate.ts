@@ -221,13 +221,13 @@ export function validateGeminiOutput(
     .filter((e) => e.title && e.company)
     .map((e) => {
       const ed = stripDiminutives(e.description || "")
-      let title = e.title.trim()
-      let description = ed.cleaned
-      let company = e.company.trim()
+      const title = e.title.trim()
+      const description = ed.cleaned
+      const company = e.company.trim()
 
       // Normalize dates
-      let start_date = normalizeDate(e.start_date)
-      let end_date = normalizeDate(e.end_date)
+      const start_date = normalizeDate(e.start_date)
+      const end_date = normalizeDate(e.end_date)
       if (start_date !== (e.start_date || null) || end_date !== (e.end_date || null)) {
         datesNormalized++
       }

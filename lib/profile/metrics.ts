@@ -106,9 +106,9 @@ export function extractMetrics(text: string): ExtractedMetric[] {
   
   // 4. Currency values (e.g., "$1M revenue", "managed $500K budget")
   const currencyPatterns = [
-    /[\$€£₦]\s*(\d+(?:,\d{3})*(?:\.\d{2})?)/g,
+    /[€£₦$]\s*(\d+(?:,\d{3})*(?:\.\d{2})?)/g,
     /(\d+(?:,\d{3})*(?:\.\d{2})?)\s*(million|billion|thousand|hundred|m|b|k)/gi,
-    /(revenue|budget|cost|savings|profit|sales).{0,30}[\$€£₦]\s*(\d+(?:,\d{3})*)/gi,
+    /(revenue|budget|cost|savings|profit|sales).{0,30}[$€£₦]\s*(\d+(?:,\d{3})*)/gi,
   ]
   
   for (const pattern of currencyPatterns) {
@@ -231,7 +231,7 @@ export function highlightMetrics(text: string): string {
   
   // Highlight currency
   highlighted = highlighted.replace(
-    /[\$€£₦]\s*(\d+(?:,\d{3})*(?:\.\d{2})?)/g,
+    /[€£₦$]\s*(\d+(?:,\d{3})*(?:\.\d{2})?)/g,
     '**$&**'
   )
   

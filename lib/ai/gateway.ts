@@ -18,6 +18,18 @@ export interface AIRequest {
   maxTokens?: number
   agentId: string
   jobId?: string
+  /**
+   * Force a REAL provider request for this call, ignoring the 24h success cache.
+   *
+   * Added for re-verification: `aiGateway` memoises a successful result keyed on
+   * `agentId:jobId:prompt:systemInstruction` for `CACHE_TTL`. A repeat
+   * verification of the same job therefore returns the previous answer without
+   * touching a provider at all, and the caller cannot tell the difference —
+   * `providerBudget.snapshot().spent` simply reads 0. A "fresh look" at a job
+   * must state that it wants one; without this flag any re-run inside the TTL is
+   * a replayed answer.
+   */
+  bypassCache?: boolean
 }
 
 export interface AIResponse {
@@ -35,15 +47,108 @@ export interface ProviderCallDiag {
 export interface GatewayResult {
   response: AIResponse; fallbackUsed: boolean; fallbackChain: ProviderId[]
   disagreements?: any[]; diag: ProviderCallDiag[]
+  /**
+   * How this result was produced. `'cache'` means NO provider request was made:
+   * the answer is a replay of an earlier success. `'provider'` means a real
+   * request was issued. `cacheBypassed` records that the caller asked for one.
+   */
+  servedFrom?: 'cache' | 'provider'
+  cacheBypassed?: boolean
+  cacheAgeMs?: number | null
 }
 
 const cache = new Map<string, { result: GatewayResult; timestamp: number }>()
-const CACHE_TTL = 24 * 60 * 60 * 1000
+export const CACHE_TTL = 24 * 60 * 60 * 1000
 
-function cacheKey(req: AIRequest): string {
+/**
+ * Hard ceiling on memoised entries. The 24h TTL alone does not bound the Map: on
+ * a long-lived instance every distinct (job, prompt) pair ever seen stays resident
+ * until an explicit purge, because expiry was only ever checked on read. Expired
+ * entries are now swept, and this cap bounds the survivors.
+ */
+export const CACHE_MAX_ENTRIES = 256
+
+/**
+ * Cache observability. `aiGateway` returns its result through `cached: true`
+ * fields on the response envelope; these helpers let a caller prove the
+ * difference between "the provider was actually asked" and "a previous answer
+ * was replayed".
+ */
+export function gatewayCacheStats(now = Date.now()): {
+  entries: number; ttlMs: number; expired: number; maxEntries: number; keyed: boolean
+} {
+  let expired = 0
+  for (const e of cache.values()) if (now - e.timestamp >= CACHE_TTL) expired++
+  return { entries: cache.size, ttlMs: CACHE_TTL, expired, maxEntries: CACHE_MAX_ENTRIES, keyed: true }
+}
+
+/** Test/ops hook: drop every memoised result. */
+export function clearGatewayCache(): void {
+  cache.clear()
+}
+
+/** Drop the memoised result for one logical request. */
+export function clearGatewayCacheEntry(req: AIRequest): void {
+  const key = cacheKey(req)
+  if (key) cache.delete(key)
+}
+
+/**
+ * Remove every expired entry. Returns how many were dropped.
+ *
+ * Called opportunistically on each gateway invocation, so a long-lived process
+ * cannot accumulate dead entries. Never evicts a live entry.
+ */
+export function evictExpiredGatewayCacheEntries(now = Date.now()): number {
+  let dropped = 0
+  for (const [k, e] of cache) {
+    if (now - e.timestamp >= CACHE_TTL) { cache.delete(k); dropped++ }
+  }
+  return dropped
+}
+
+/** Drop the oldest entries until `size <= CACHE_MAX_ENTRIES`. */
+function enforceCacheBound(): number {
+  let dropped = 0
+  while (cache.size > CACHE_MAX_ENTRIES) {
+    // Map preserves insertion order, so the first key is the oldest write.
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) break
+    cache.delete(oldest)
+    dropped++
+  }
+  return dropped
+}
+
+/** Inspect a single entry without mutating it. */
+export function gatewayCacheLookup(req: AIRequest): {
+  cached: boolean; ageMs: number | null; cacheable: boolean
+} {
+  const key = cacheKey(req)
+  // A request with no job id is never cacheable, so it can never be a hit.
+  if (!key) return { cached: false, ageMs: null, cacheable: false }
+  const hit = cache.get(key)
+  if (!hit) return { cached: false, ageMs: null, cacheable: true }
+  const ageMs = Date.now() - hit.timestamp
+  return { cached: ageMs < CACHE_TTL, ageMs, cacheable: true }
+}
+
+/**
+ * Cache identity, or `null` when this request may not be cached.
+ *
+ * [FIX] A request with no `jobId` used to key on `agentId:<empty>:prompt:...`, so
+ * two DIFFERENT jobs sharing a prompt collapsed onto one entry: the second job
+ * could be handed the first job's verdict. Since `jobId` is optional on
+ * `AIRequest` and the prompt is frequently job-independent (the same extraction
+ * instructions for every posting), that was not a theoretical collision. A
+ * job-less request is now never read from or written to the cache — it always
+ * issues a real provider request.
+ */
+function cacheKey(req: AIRequest): string | null {
+  if (!req.jobId) return null
   // [FIX #5] Use SHA-256 hash of full prompt + system instruction to prevent
   // collisions between different jobs with similar prompt prefixes.
-  const raw = `${req.agentId}:${req.jobId || ''}:${req.prompt}:${req.systemInstruction || ''}`
+  const raw = `${req.agentId}:${req.jobId}:${req.prompt}:${req.systemInstruction || ''}`
   return createHash("sha256").update(raw).digest("hex").slice(0, 32)
 }
 
@@ -288,20 +393,41 @@ export async function aiGateway(req: AIRequest): Promise<GatewayResult> {
   const anyKeyConfigured = providers.some(p => process.env[p.envKey])
   if (!anyKeyConfigured) throw new Error("No AI provider API keys configured in environment")
 
+  // Opportunistic housekeeping: dead entries are removed on every call, so the
+  // Map is bounded by live work rather than by process uptime.
+  const expired = evictExpiredGatewayCacheEntries()
+  if (expired > 0) gwLog(req.jobId, req.agentId, "cache_evicted", { expired })
+
   const key = cacheKey(req)
-  const cached = cache.get(key)
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.result
+  if (!key) {
+    // Never cacheable: without a job id there is no safe cache identity.
+    gwLog(req.jobId, req.agentId, "cache_skipped_no_job_id", { agentId: req.agentId })
+  }
+  const cached = key ? cache.get(key) : undefined
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
+    if (!req.bypassCache) {
+      // Replay: emit an explicit event so a replayed answer can never be mistaken
+      // for a fresh verification in the logs.
+      gwLog(req.jobId, req.agentId, "cache_hit", { ageMs: Date.now() - cached.timestamp, agentId: req.agentId })
+      return { ...cached.result, servedFrom: 'cache', cacheAgeMs: Date.now() - cached.timestamp }
+    }
+    gwLog(req.jobId, req.agentId, "cache_bypassed", { ageMs: Date.now() - cached.timestamp })
+  }
 
   // Delegate to health-aware orchestrator instead of sequential failover
   try {
     const { orchestrate } = await import("./orchestrator")
     const result = await orchestrate(req)
-    cache.set(key, { result, timestamp: Date.now() })
+    if (key) {
+      cache.set(key, { result, timestamp: Date.now() })
+      const bounded = enforceCacheBound()
+      if (bounded > 0) gwLog(req.jobId, req.agentId, "cache_evicted", { overCap: bounded })
+    }
     try {
       const { logAudit } = await import("./audit/logger")
       await logAudit({ decision: `AI Gateway success via ${result.response.provider}`, evidence:[req.prompt.slice(0,200)], model:result.response.model, confidence:80, action:"allow", jobId:req.jobId })
     } catch {}
-    return result
+    return { ...result, servedFrom: 'provider', cacheBypassed: Boolean(req.bypassCache), cacheAgeMs: null }
   } catch (e: any) {
     if (e?.diag) {
       gwLog(req.jobId, req.agentId, "all_providers_unhealthy", { error: e.message?.slice(0,200) || "unknown" })

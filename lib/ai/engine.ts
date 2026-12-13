@@ -1,3 +1,4 @@
+import { runWithProviderBudget } from "./provider-budget"
 import { isProviderResult, shouldDeferReverification, retryOutcome } from './queue-policy'
 import { createServiceClient } from "@/lib/supabase/service"
 import type { Job } from "@/lib/types"
@@ -61,7 +62,10 @@ export function setCachedIntelligence(jobId: string, result: { intelligence: Job
   cache.set(jobId, { result, timestamp: Date.now() })
 }
 
-export async function enrichJobWithAI(job: Job): Promise<{ intelligence: JobAIIntelligence; diags: ProviderCallDiag[] }> {
+export async function enrichJobWithAI(
+  job: Job,
+  options: { fresh?: boolean } = {},
+): Promise<{ intelligence: JobAIIntelligence; diags: ProviderCallDiag[] }> {
   const cached = await getCachedIntelligence(job.id)
   if (cached) return cached
   await rateLimit()
@@ -69,8 +73,14 @@ export async function enrichJobWithAI(job: Job): Promise<{ intelligence: JobAIIn
   let bundle: any = {}
   try {
     const { verifyJobReal } = await import("./verifiers/index")
-    bundle = await verifyJobReal(job)
+    bundle = await verifyJobReal(job, { fresh: options.fresh === true })
   } catch (e) {
+    // A provider-budget refusal must NEVER be absorbed here. This catch exists
+    // so one failed verification degrades to an honest empty bundle; but if it
+    // swallowed ProviderBudgetError the engine would keep claiming queue items
+    // and "processing" them with no provider result, spending nothing yet
+    // reporting progress — and the caller would never learn it was over budget.
+    if ((e as any)?.name === 'ProviderBudgetError') throw e
     console.warn(`[enrichJobWithAI] verifyJobReal failed for job ${job.id}:`, e instanceof Error ? e.message.slice(0,200) : String(e).slice(0,200))
     bundle = {}
   }
@@ -249,7 +259,7 @@ async function evaluateAndPersistQuality(
   jobId: string,
   intelligence: JobAIIntelligence,
 ): Promise<void> {
-  try {
+  {
     const { evaluateIntelligence } = await import("./quality")
     const metrics = evaluateIntelligence({
       africa_eligibility: intelligence.africa.value, africa_evidence: intelligence.africa.evidence[0]?.text,
@@ -276,8 +286,6 @@ async function evaluateAndPersistQuality(
     if (error) {
       throw new Error("Quality evaluation could not be persisted")
     }
-  } catch (e) {
-    throw e
   }
 }
 
@@ -374,11 +382,39 @@ async function traceEvent(
   }
 }
 
-export async function processAIQueue(batchSize = 100, options: {jobIds?:string[]; maintenance?:boolean} = {}) {
+/**
+ * Process up to `batchSize` queue items.
+ *
+ * Options (all opt-in):
+ *   - `maintenance`   — orphan requeue + stale re-verification + stuck reset.
+ *                       DEFAULT OFF as of the recovery patch. It used to run on
+ *                       every call, so a 1-item test could requeue up to 200
+ *                       orphans and 150 stale rows — a bulk write that expanded
+ *                       the queue the operator was trying to keep bounded.
+ *   - `maxRecords`    — hard ceiling on how many queue items this invocation
+ *                       may *claim and process*. Enforced inside the claim
+ *                       loop, so it holds even if the pool races.
+ *   - `budget`        — a ProviderBudget. Reserved before every provider call
+ *                       in the orchestrator; a spent budget stops the run
+ *                       instead of silently continuing to call providers.
+ */
+export async function processAIQueue(
+  batchSize = 100,
+  options: {
+    jobIds?: string[]
+    maintenance?: boolean
+    maxRecords?: number
+    /** Force real provider requests instead of replaying the gateway cache. */
+    fresh?: boolean
+    budget?: import("./provider-budget").ProviderBudget
+  } = {},
+) {
   const { createServiceClient } = await import("@/lib/supabase/service")
   const supabase = createServiceClient()
+  const cap = options.maxRecords === undefined ? batchSize : Math.max(0, Math.floor(options.maxRecords))
+  let claimed = 0
 
-  if (options.maintenance !== false) {
+  if (options.maintenance === true) {
   // [FIX #13] Single stuck-recovery query (was duplicated with overlapping windows).
   // Reset any items stuck in "processing" for >5 minutes or with NULL started_at.
   try {
@@ -410,7 +446,7 @@ export async function processAIQueue(batchSize = 100, options: {jobIds?:string[]
       if(reverifyError)throw new Error('Reverification maintenance unavailable')
     }
   }
-  } // end automatic maintenance; isolated pilots do not heal or requeue unrelated jobs
+  } // end opt-in maintenance; recovery runs do not heal or requeue unrelated jobs
   const nowIso = new Date().toISOString()
   let queueQuery = supabase
     .from("ai_processing_queue")
@@ -424,7 +460,19 @@ export async function processAIQueue(batchSize = 100, options: {jobIds?:string[]
   const {data:queueItems,error:queueError}=await queueQuery
   if(queueError)throw new Error("Queue selection failed")
 
-  if (!queueItems || queueItems.length === 0) return { processed: 0, failed: 0 }
+  if (!queueItems || queueItems.length === 0) {
+    // Same shape as the normal return so callers never have to branch on which
+    // path ran (an earlier version returned a 2-key object here, which made
+    // `maxRecords`/`claimed` silently undefined on an empty queue).
+    return {
+      processed: 0,
+      failed: 0,
+      skippedClaim: 0,
+      claimed: 0,
+      maxRecords: cap,
+      providerBudget: options.budget?.snapshot() ?? null,
+    }
+  }
 
   let processed = 0
   let failed = 0
@@ -465,7 +513,7 @@ export async function processAIQueue(batchSize = 100, options: {jobIds?:string[]
       // ── Intelligent admission filter (deterministic, pre-AI) ──────────
       // Lightweight screening before any expensive model call. Rejects
       // jobs that clearly don't belong in the pipeline.
-      try {
+      {
         const { admit } = await import("./admission")
         const decision = admit(job as any)
         if (!decision.admitted) {
@@ -493,7 +541,7 @@ export async function processAIQueue(batchSize = 100, options: {jobIds?:string[]
           consecutiveItemFailures = 0
           return
         }
-      } catch (e) { throw e }
+      }
 
       await traceEvent(supabase, item.job_id, "accepted", { attempt: item.attempts + 1 })
 
@@ -507,7 +555,7 @@ export async function processAIQueue(batchSize = 100, options: {jobIds?:string[]
         console.log(JSON.stringify({ scope: "ai_engine", event: "evidence_collect_error", jobId: (job as any).id?.slice(0,8) || "", error: (e instanceof Error ? e.message : String(e)).slice(0,120) }))
       }
 
-      const aiResult = await enrichJobWithAI(job as any)
+      const aiResult = await enrichJobWithAI(job as any, { fresh: options.fresh === true })
       const intelligence = aiResult.intelligence
       const diags = (aiResult as any).diags || []
 
@@ -516,12 +564,102 @@ export async function processAIQueue(batchSize = 100, options: {jobIds?:string[]
       await persistProviderDiags(supabase,job.id,diags)
       const skipUpsert=false
       if (!isProviderResult(intelligence.modelVersion)) {
+        // No provider result. Distinguish "the providers failed" from "the
+        // budget ran out": the latter is a deferral — the work is untouched and
+        // must stay pending, never be retried into the future or counted as a
+        // job failure. Verifier layers absorb the refusal into an empty bundle,
+        // so the budget counter (not the exception) is the reliable signal.
+        if (options.budget && options.budget.spent >= options.budget.cap) {
+          await supabase.from("ai_processing_queue").update({
+            status: "pending",
+            started_at: null,
+            last_attempt_at: null,
+            next_retry_at: null,
+            error: "Deferred: provider request budget exhausted (no provider call was made)",
+          }).eq("id", item.id)
+          await traceEvent(supabase, item.job_id, "deferred", {
+            reason: "Provider request budget exhausted; no provider call was made",
+            attempt: item.attempts + 1,
+          })
+          throw Object.assign(new Error("provider request budget exhausted"), { name: "ProviderBudgetError" })
+        }
         const attempts=item.attempts+1
         const outcome=retryOutcome(attempts,item.max_attempts)
         const {error}=await supabase.from('ai_processing_queue').update({...outcome,error:'AI verification failed; prior intelligence retained'}).eq('id',item.id)
         if(error)throw new Error('Could not persist retry outcome')
         await traceEvent(supabase,item.job_id,outcome.status==='failed'?'failed':'retried',{reason:'No successful provider result; existing row retained',attempt:attempts})
         failed++;consecutiveItemFailures++;return
+      }
+
+      // ── Verdict preservation (abstention must not erase a decision) ────
+      // A re-verification that abstains (`unknown`, confidence 0, no evidence)
+      // must not overwrite a previous decisive, evidence-backed verdict. Only a
+      // decisive, source-backed result may reverse one. The previous row stays
+      // in `ai_verification_history` either way (DB trigger), so nothing is
+      // destroyed — this only decides what the CURRENT row carries.
+      let africaDecision: import("./verdict-preservation").VerdictDecision
+      {
+        const { preserveAfricaVerdict } = await import("./verdict-preservation")
+        const { data: prevRow } = await supabase
+          .from("job_ai_intelligence")
+          .select("africa_eligibility, africa_confidence, africa_evidence")
+          .eq("job_id", job.id)
+          .maybeSingle()
+        africaDecision = preserveAfricaVerdict(
+          prevRow
+            ? {
+                value: (prevRow as any).africa_eligibility ?? null,
+                confidence: Number((prevRow as any).africa_confidence ?? 0),
+                evidence: (prevRow as any).africa_evidence ?? null,
+              }
+            : null,
+          {
+            value: asEnum(intelligence.africa.value, AFRICA_ENUM) as string,
+            confidence: clamp100(intelligence.africa.confidence) ?? 0,
+            evidence: intelligence.africa.evidence[0]?.text || null,
+          },
+        )
+        if (africaDecision.preserved) {
+          await traceEvent(supabase, item.job_id, "verdict_preserved", {
+            reason: `Prior decisive verdict retained: incoming verification abstained (${africaDecision.reason})`,
+            attempt: item.attempts + 1,
+          })
+        }
+
+        // Evidence threshold for WIDENING a restriction. Preservation refuses
+        // abstentions; this refuses a *decisive* result that tries to open a
+        // previously-restricted role without grounded, corroborated evidence.
+        // Asymmetric on purpose: narrowing (-> restricted) is always allowed.
+        if (!africaDecision.preserved) {
+          const { checkWidening } = await import("./verdict-evidence")
+          const widening = checkWidening({
+            previousVerdict: prevRow ? (prevRow as any).africa_eligibility ?? null : null,
+            incomingVerdict: africaDecision.value,
+            incomingConfidence: africaDecision.confidence,
+            incomingEvidence: africaDecision.evidence,
+            support: {
+              evidenceBasis: (aiResult as any).diags?._evidenceBasis?.africa ?? null,
+              pageStatus: (aiResult as any).diags?._pageStatus ?? null,
+              sourceUrls: intelligence.africa.sourceUrls ?? [],
+              providerUrl: (job as any).apply_url ?? null,
+              location: (job as any).location ?? null,
+              descriptionText: (job as any).description_md ?? null,
+            },
+          })
+          if (!widening.allowed) {
+            await traceEvent(supabase, item.job_id, "verdict_preserved", {
+              reason: `Widening refused (${widening.reason}); stored restriction retained`,
+              attempt: item.attempts + 1,
+            })
+            africaDecision = {
+              value: (prevRow as any).africa_eligibility,
+              confidence: Number((prevRow as any).africa_confidence ?? 0),
+              evidence: (prevRow as any).africa_evidence ?? null,
+              preserved: true,
+              reason: `widening_refused:${widening.reason}`,
+            }
+          }
+        }
       }
 
       // ── Main upsert (skipped if protection fired) ─────────────────────
@@ -537,9 +675,9 @@ export async function processAIQueue(batchSize = 100, options: {jobIds?:string[]
           quality_score:null, quality_breakdown:null, quality_evaluated_at:null,
           version: intelligence.version,
           model_version: intelligence.modelVersion,
-          africa_eligibility: asEnum(intelligence.africa.value, AFRICA_ENUM),
-          africa_confidence: clamp100(intelligence.africa.confidence),
-          africa_evidence: intelligence.africa.evidence[0]?.text || null,
+          africa_eligibility: africaDecision.value,
+          africa_confidence: africaDecision.confidence,
+          africa_evidence: africaDecision.evidence,
           africa_source_urls: asStringArray(intelligence.africa.sourceUrls),
           country_restrictions: asStringArray(intelligence.africa.countryRestrictions),
           visa_sponsorship: asEnum(intelligence.visa.value, VISA_ENUM),
@@ -671,6 +809,27 @@ export async function processAIQueue(batchSize = 100, options: {jobIds?:string[]
       processed++
       consecutiveItemFailures = 0
     } catch (e) {
+      // A provider-budget refusal is not a job failure and must not be retried
+      // later: retrying is exactly what the budget forbids. Release the claim
+      // back to `pending` (so the work is not lost), stop the pool, and let the
+      // refusal propagate so the caller sees an honest "exhausted" result.
+      const budgetExhausted =
+        (e as any)?.name === 'ProviderBudgetError' ||
+        (options.budget !== undefined && options.budget.spent >= options.budget.cap)
+      if (budgetExhausted) {
+        await supabase.from("ai_processing_queue").update({
+          status: "pending",
+          started_at: null,
+          last_attempt_at: null,
+          next_retry_at: null,
+          error: "Deferred: provider request budget exhausted (no provider call was made)",
+        }).eq("id", item.id)
+        await traceEvent(supabase, item.job_id, "deferred", {
+          reason: "Provider request budget exhausted; no provider call was made",
+          attempt: (item as any).attempts + 1,
+        })
+        throw e
+      }
       const error = e instanceof Error ? e.message : String(e)
       const attempts = (item as any).attempts + 1
       const exhausted = attempts >= (item as any).max_attempts
@@ -693,20 +852,72 @@ export async function processAIQueue(batchSize = 100, options: {jobIds?:string[]
   // chain sees processed===0 and stops draining until the next window.
   let consecutiveItemFailures = 0
 
-  const workers = Array.from({ length: Math.min(concurrency, queueItems.length) }, async (_, workerIdx) => {
-    // Stagger worker starts to avoid synchronized provider bursts
-    if (workerIdx > 0) await new Promise(r => setTimeout(r, workerIdx * 900))
-    while (Date.now() - loopStart < 240000) {
-      if (consecutiveItemFailures >= 12) break
-      const item = queueItems[cursor++]
-      if (!item) break
-      await processOne(item)
+  // ── Provider budget must wrap worker CREATION, not just await-ing ────────
+  //
+  // The previous ordering built the promises first and only then installed the
+  // budget:
+  //
+  //   const workers = Array.from(..., async () => {...})   // ← starts running
+  //   await runWithProviderBudget(budget, () => Promise.all(workers))
+  //
+  // AsyncLocalStorage cannot attach context retroactively: the async function
+  // captures the store that is active when it is *called*. `Array.from` invokes
+  // each worker immediately, so every worker ran OUTSIDE the budget scope, the
+  // orchestrator saw no ambient budget, and `reserveProviderCall()` silently
+  // allowed the call. The budget was decorative for the exact path that spends
+  // money. The workers are now created inside `storage.run()` so the store is
+  // established before the first `await`.
+  //
+  // Once the budget refuses, workers stop claiming new items (see `budgetStop`
+  // below) and report the remaining queue as deferred rather than spending more.
+  let budgetStop = false
+  let deferred = 0
+
+  const runWorkers = async () => {
+    const workers = Array.from({ length: Math.min(concurrency, queueItems.length) }, async (_, workerIdx) => {
+      // Stagger worker starts to avoid synchronized provider bursts
+      if (workerIdx > 0) await new Promise(r => setTimeout(r, workerIdx * 900))
+      while (Date.now() - loopStart < 240000) {
+        if (consecutiveItemFailures >= 12) break
+        if (budgetStop) break
+        // Authoritative stop: do not claim another item when the provider
+        // budget can no longer fund even one attempt. Checking the budget
+        // itself is deliberate — error-name propagation through the verifier
+        // layers is not guaranteed (a re-wrapped Error loses `name`), so the
+        // counter, not the exception, is the source of truth.
+        if (options.budget && options.budget.spent >= options.budget.cap) { budgetStop = true; break }
+        // Hard record cap: the increment happens synchronously before the first
+        // await, so N workers can never collectively claim more than the cap.
+        if (claimed >= cap) break
+        const item = queueItems[cursor++]
+        if (!item) break
+        claimed += 1
+        await processOne(item)
+      }
+    })
+    await Promise.all(workers)
+  }
+
+  if (options.budget) {
+    try {
+      await runWithProviderBudget(options.budget, runWorkers)
+    } catch (e) {
+      // A ProviderBudgetError means the cap was reached mid-run. That is not a
+      // failure of the queue: stop claiming, leave the rest pending, and report
+      // how much work was deferred so the operator sees an honest number.
+      if ((e as any)?.name !== 'ProviderBudgetError') throw e
+      budgetStop = true
+      deferred = Math.max(0, queueItems.length - cursor)
     }
-  })
-  await Promise.all(workers)
+  } else {
+    await runWorkers()
+  }
 
   // Log final stats
-  console.log(JSON.stringify({ scope: "ai_engine", event: "queue_done", processed, failed, skippedClaim, circuitTripped: consecutiveItemFailures >= 12, concurrency, elapsedMs: Date.now() - loopStart }))
+  deferred = Math.max(deferred, queueItems.length - claimed)
 
-  return { processed, failed, skippedClaim }
+  const budgetSnapshot = options.budget?.snapshot() ?? null
+  console.log(JSON.stringify({ scope: "ai_engine", event: "queue_done", processed, failed, skippedClaim, claimed, maxRecords: cap, deferred, budgetStop, circuitTripped: consecutiveItemFailures >= 12, concurrency, elapsedMs: Date.now() - loopStart, providerBudget: budgetSnapshot }))
+
+  return { processed, failed, skippedClaim, claimed, maxRecords: cap, deferred, providerBudget: budgetSnapshot }
 }

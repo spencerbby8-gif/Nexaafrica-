@@ -68,6 +68,7 @@ function extractExcerpt(text: string, re: RegExp): string | undefined {
   if (end === -1) end = Math.min(text.length, idx + m[0].length + 80)
   let sentence = text
     .slice(start === 0 ? 0 : start + 1, end + 1)
+    // eslint-disable-next-line no-useless-escape -- the escaped brackets are literal inside a character class
     .replace(/[#*`_>\[\]]/g, '')
     .replace(/\s+/g, ' ')
     .trim()

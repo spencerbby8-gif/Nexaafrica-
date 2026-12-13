@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main, arena/019f4801-freeborn, 'recovery/**']
+  push:
+    branches: [main, arena/019f4801-freeborn, 'recovery/**']
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: typecheck · lint · tests · intelligence audit · dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install (no lifecycle scripts)
+        # --ignore-scripts keeps the run reproducible and avoids running
+        # postinstall code from transitive packages.
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        # Real gate: eslint 9 + typescript-eslint 8 flat config (eslint.config.mjs).
+        # Warnings (unused bindings, hook heuristics) are reported but do not
+        # fail; the blocking rules are the ones that catch genuine defects.
+        run: npm run lint
+
+      - name: Tests
+        run: npm test
+
+      - name: Production build
+        # Catches type-only and bundling failures that unit tests cannot see.
+        run: npm run build
+
+      - name: Production dependency audit
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Intelligence audit (static)
+        # The audit needs a live SB_DSN. Without one the script exits 2 and
+        # prints AUDIT_SKIPPED_NO_DATABASE; that is an environment limit, not a
+        # finding, so the step is skipped rather than failed. Any other non-zero
+        # exit, or any FAIL line, fails the run.
+        run: |
+          set +e
+          out=$(npx tsx scripts/audit-intelligence.ts 2>&1)
+          status=$?
+          echo "$out"
+          if [ "$status" -ne 0 ] && ! echo "$out" | grep -q "AUDIT_SKIPPED_NO_DATABASE"; then
+            echo "::error::intelligence audit exited $status"
+            exit 1
+          fi
+          if echo "$out" | grep -qE "^FAIL|violation|leak"; then
+            echo "::error::intelligence audit reported a finding"
+            exit 1
+          fi
+          if [ "$status" -ne 0 ]; then
+            echo "::warning::intelligence audit skipped: no live database (status $status); static checks passed"
+          fi

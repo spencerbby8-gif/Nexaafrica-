@@ -9,6 +9,7 @@ import { OpportunityIntelligenceSummary } from '@/components/opportunity-intelli
 import { IntelligenceBadge } from '@/components/intelligence-badge'
 import { ProofBadge } from '@/components/proof-badge'
 import type { JobAIIntelligenceRow } from '@/lib/ai/queries'
+import { resolveAfricaEligibility } from '@/lib/jobs/africa-eligibility'
 
 export function JobCard({
   job,
@@ -101,7 +102,7 @@ export function JobCard({
           )}
           {(() => {
             const aiElig = (aiIntelligence as any)?.africa_eligibility
-            const effective = aiElig || job.eligibility
+            const effective = resolveAfricaEligibility(aiElig, job.eligibility)
             // [REGION-LOCK] A listing the system marks as not-open-to-Africa can
             // never show an open-to-Africa badge, even when the AI found Africa
             // language — the system's own flag wins.

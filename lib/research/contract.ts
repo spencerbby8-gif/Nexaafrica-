@@ -1,10 +1,17 @@
 import {z} from 'zod'
-export const researchInput=z.object({operator_guidance:z.string().max(2000).optional(),run_id:z.string().uuid(),job_id:z.string().uuid(),sources:z.array(z.object({url:z.string().url(),kind:z.enum(['official','job_listing','independent','transaction_party','registry'])})).min(2).max(6),search_queries:z.array(z.string().min(3).max(250)).max(12),excluded_matches:z.array(z.object({url:z.string().url(),reason:z.string().max(400)})).max(12).default([])})
+
+// Zod 4's `.uuid()` enforces RFC 4122 *version 4* only, which rejects valid
+// historical identifiers (v1/v7) and the fixtures used by the research
+// pipeline's tests. The database accepts any canonical UUID, so keep the
+// loose canonical-form check zod 3 provided instead of narrowing the contract.
+const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
+export const uuidField = z.string().regex(UUID_RE, 'invalid uuid')
+export const researchInput=z.object({operator_guidance:z.string().max(2000).optional(),run_id:uuidField,job_id:uuidField,sources:z.array(z.object({url:z.string().url(),kind:z.enum(['official','job_listing','independent','transaction_party','registry'])})).min(2).max(6),search_queries:z.array(z.string().min(3).max(250)).max(12),excluded_matches:z.array(z.object({url:z.string().url(),reason:z.string().max(400)})).max(12).default([])})
 export const reportSchema=z.object({
  identity:z.enum(['documented','unresolved','conflicting']),
  job_authenticity:z.enum(['unresolved','conflicting']),
  reputation:z.enum(['limited_history','unresolved','conflicting']),
- paragraphs:z.array(z.object({topic:z.enum(['identity','history','job','eligibility','risk']),claim_type:z.enum(['reported_fact','assessment']),text:z.string().min(20).max(900),citations:z.array(z.object({source_id:z.string().uuid(),quote:z.string().min(12).max(200)})).min(1).max(3)})).min(2).max(7),
+ paragraphs:z.array(z.object({topic:z.enum(['identity','history','job','eligibility','risk']),claim_type:z.enum(['reported_fact','assessment']),text:z.string().min(20).max(900),citations:z.array(z.object({source_id:uuidField,quote:z.string().min(12).max(200)})).min(1).max(3)})).min(2).max(7),
  limitations:z.array(z.string().min(10).max(400)).min(2).max(8),
 })
 export type ResearchReport=z.infer<typeof reportSchema>

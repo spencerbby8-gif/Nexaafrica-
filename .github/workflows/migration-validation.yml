@@ -1,0 +1,194 @@
+name: Migration validation (local Supabase)
+
+# Validates supabase/migrations/20261212000000_hardening_anonymous_inserts.sql
+# against a REAL local Supabase stack: real Postgres, real GoTrue, real PostgREST.
+#
+# Why a GitHub runner: the agent sandbox has no container runtime (CapEff 0), and
+# Supabase Branching is a paid feature this org does not have. A GitHub-hosted
+# runner is a clean VM with Docker preinstalled, and this repository is public, so
+# the standard (free) runner is sufficient.
+#
+# This workflow NEVER talks to a hosted Supabase project. `supabase start` runs the
+# whole stack locally; there are no project secrets and no production credentials
+# anywhere in this file.
+
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/**'
+      - '.github/workflows/migration-validation.yml'
+      - 'scripts/ci/**'
+  workflow_dispatch:
+
+concurrency:
+  group: migration-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Real GoTrue signup against the migrated schema
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+          # Without a token the action resolves the latest release via the
+          # unauthenticated GitHub API and intermittently dies with
+          # "Failed to resolve latest Supabase CLI release: rate limit exceeded"
+          # (ninth run). The token is the workflow-scoped GITHUB_TOKEN, not a secret
+          # and not a Supabase credential.
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Show versions
+        run: |
+          supabase --version
+          docker --version
+          docker info --format '{{.ServerVersion}}'
+
+      # The repo has no supabase/config.toml; generate one so `supabase start`
+      # knows what to run.
+      #
+      # Do NOT hand-edit the generated TOML. An earlier revision rewrote section
+      # headers with a regex and produced "Invalid TOML document: trying to
+      # redefine an already defined table" (line 13) — `supabase start` then failed
+      # before anything was tested. A slower, unmodified stack is worth more than a
+      # faster one that cannot parse its own config.
+      - name: Initialise local stack config
+        run: |
+          if [ ! -f supabase/config.toml ]; then
+            supabase init
+          fi
+          echo "--- config.toml (first 30 lines) ---"
+          head -30 supabase/config.toml
+
+      # `supabase start` applies supabase/migrations/ while initialising, and if ANY
+      # file errors it STOPS THE CONTAINERS. The migration set has at least three
+      # pre-existing defects that guarantee such an error on a fresh database:
+      #
+      #   1. duplicate version prefixes (20260727000000_* and 20260728000000_*),
+      #      which collide on schema_migrations' primary key;
+      #   2. 20260728000000_orch_health_and_analytics.sql creates a view selecting
+      #      from public.ai_provider_log, which is only created later by
+      #      20260803010000_add_ai_provider_log.sql.
+      #
+      # Consequence, worth stating plainly: THIS REPOSITORY CANNOT BOOTSTRAP A FRESH
+      # SUPABASE FROM ITS OWN MIGRATIONS. That is reported as a finding by the
+      # validator; it is not what this workflow is testing.
+      #
+      # So: hold the whole migrations directory aside for the duration of
+      # `supabase start`, letting it build an EMPTY, healthy stack (roles, schemas,
+      # GoTrue, PostgREST). The validator then applies every migration file itself
+      # into its own scratch database, where a per-file failure is recorded instead
+      # of tearing down the stack. The directory is restored afterwards and the
+      # working tree is left unchanged.
+      - name: Start local Supabase
+        run: |
+          set -uo pipefail
+          mv supabase/migrations /tmp/migrations-held
+          echo "held $(ls /tmp/migrations-held | wc -l) migration files for startup"
+          set +e
+          supabase start
+          rc=$?
+          set -e
+          mv /tmp/migrations-held supabase/migrations
+          echo "restored $(ls supabase/migrations | wc -l) migration files"
+          git status --porcelain supabase/migrations | sed 's/^/dirty: /' || true
+          supabase status || true
+
+          echo "--- waiting for Postgres, GoTrue API and PostgREST ---"
+          for i in $(seq 1 60); do
+            if psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -At -c "select 1" 2>/dev/null | grep -q 1 \
+               && curl -sf http://127.0.0.1:54321/auth/v1/health >/dev/null 2>&1 \
+               && curl -sf -o /dev/null -H "apikey: ${ANON_KEY:-placeholder}" http://127.0.0.1:54321/rest/v1/ ; then
+              echo "STACK UP after ${i} attempt(s) (start exited $rc)"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "STACK NEVER CAME UP (start exited $rc)"
+          docker ps -a || true
+          exit 1
+
+      # Export the LOCAL stack's keys for the validator. They come from the
+      # running container, not from repository secrets — nothing here is a
+      # production credential.
+      - name: Export local stack keys
+        run: |
+          supabase status -o env > /tmp/supabase.env
+          cat /tmp/supabase.env | sed 's/=.*/=<redacted>/'
+          # CLI versions differ on the variable names; normalise to what the
+          # validator expects.
+          eval "$(cat /tmp/supabase.env)"
+          {
+            echo "SUPABASE_ANON_KEY=${ANON_KEY:-$PUBLISHABLE_KEY}"
+            echo "SUPABASE_SERVICE_ROLE_KEY=${SERVICE_ROLE_KEY:-$SECRET_KEY}"
+            echo "SUPABASE_LOCAL_URL=${API_URL:-http://127.0.0.1:54321}"
+            echo "SUPABASE_DB_URL=${DB_URL:-postgresql://postgres:postgres@127.0.0.1:54322/postgres}"
+          } >> "$GITHUB_ENV"
+
+      # Migrations are applied by the validator itself, into a scratch database,
+      # NOT via `supabase migration up --local`. Reason: two pairs of files in
+      # supabase/migrations/ share a version prefix (20260727000000_* and
+      # 20260728000000_*), and the CLI records one row per version, so the second
+      # file of each pair hits:
+      #
+      #   duplicate key value violates unique constraint "schema_migrations_pkey"
+      #   Key (version)=(20260727000000) already exists.
+      #
+      # That is a pre-existing repository defect — it would break `supabase db
+      # push` against any fresh database — but renaming those files would change
+      # the ledger identity of migrations that already ran in production. The
+      # validator therefore builds its own database and applies the SQL in
+      # filename order, and reports the defect as a check of its own.
+      - name: Note the migration application strategy
+        run: |
+          echo "migrations applied by scripts/ci/validate_local_supabase.py into: ${SUPABASE_SCRATCH_DB:-nexa_validation}"
+          ls supabase/migrations | wc -l
+
+      - name: Install test client dependencies
+        run: |
+          python3 -m pip install --quiet --upgrade pip
+          python3 -m pip install --quiet requests
+
+      # The actual validation. This signs up through GoTrue over HTTP — NOT by
+      # inserting into auth.users — and reads back the real execution context.
+      - name: Real GoTrue signup + execution-context capture
+        env:
+          SUPABASE_ANON_KEY: ${{ env.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ env.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_LOCAL_URL: ${{ env.SUPABASE_LOCAL_URL }}
+          SUPABASE_DB_URL: ${{ env.SUPABASE_DB_URL }}
+        run: |
+          # psql and pg_dump: the validator applies migrations with psql and clones
+          # Supabase's bootstrap schema out of `postgres` with pg_dump.
+          command -v psql && command -v pg_dump || \
+            (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client)
+          pg_dump --version
+          python3 scripts/ci/validate_local_supabase.py
+
+      - name: Dump the proof artefact
+        if: always()
+        run: |
+          echo "=== result json ==="
+          cat artifacts/migration-validation.json 2>/dev/null || echo "(no artefact)"
+
+      - name: Upload proof artefact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: migration-validation
+          path: artifacts/
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Stop local Supabase
+        if: always()
+        run: supabase stop --no-backup || true

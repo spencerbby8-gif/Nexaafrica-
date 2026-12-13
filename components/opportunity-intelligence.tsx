@@ -3,6 +3,7 @@ import {companyAssessment} from '@/lib/company-assessment'
 import type { JobAIIntelligenceRow } from '@/lib/ai/queries'
 import type { Job } from '@/lib/types'
 import { pipelineState } from '@/lib/ai/pipelineState'
+import { resolveAfricaEligibility } from '@/lib/jobs/africa-eligibility'
 
 interface Props {
   intelligence: JobAIIntelligenceRow | null | undefined
@@ -55,7 +56,7 @@ export function hasAfricaAIReasoning(intelligence: JobAIIntelligenceRow | null |
 }
 
 function africaFitLabel(elig: string | null | undefined, fallbackElig?: string | null): { label: string; tone: 'positive' | 'caution' | 'neutral' } {
-  const effective = elig || fallbackElig || null
+  const effective = resolveAfricaEligibility(elig, fallbackElig)
   switch (effective) {
     case 'explicit':
       return { label: 'Explicitly open to Africa', tone: 'positive' }
@@ -305,7 +306,7 @@ export function OpportunityIntelligenceSummary({ intelligence, job, matchReasons
         </span>
       </div>
       <ul className="mt-2 grid gap-1.5 text-[11px] leading-snug">
-        <li className="flex gap-1.5"><Globe className="mt-[1px] h-3 w-3 shrink-0 text-muted-foreground" aria-hidden /><span className={africa.tone === 'positive' ? 'text-foreground font-medium' : 'text-muted-foreground'}>{africa.label}{hasAfricaAIReasoning(intelligence) ? (intelligence.africa_confidence ? ` • ${intelligence.africa_confidence}%` : '') : (intelligence.africa_eligibility && intelligence.africa_eligibility !== 'unknown' ? ' • auto-estimate' : '')}</span></li>
+        <li className="flex gap-1.5"><Globe className="mt-[1px] h-3 w-3 shrink-0 text-muted-foreground" aria-hidden /><span className={africa.tone === 'positive' ? 'text-foreground font-medium' : 'text-muted-foreground'}>{africa.label}{hasAfricaAIReasoning(intelligence) ? (intelligence.africa_confidence ? ` • ${intelligence.africa_confidence}%` : '') : (intelligence.africa_eligibility === 'unknown' ? ' • not AI-verified' : ' • auto-estimate')}</span></li>
         <li className="flex gap-1.5"><Clock className="mt-[1px] h-3 w-3 shrink-0 text-muted-foreground" aria-hidden /><span className="text-muted-foreground">{remote}{intelligence.timezone_requirements ? ` • ${intelligence.timezone_requirements}` : ''}{intelligence.remote_confidence ? ` • ${intelligence.remote_confidence}%` : ''}</span></li>
         <li className="flex gap-1.5"><Banknote className="mt-[1px] h-3 w-3 shrink-0 text-muted-foreground" aria-hidden /><span className="text-muted-foreground">{salary.label}{intelligence.salary_confidence ? ` • ${intelligence.salary_confidence}%` : ''}</span></li>
         <li className="flex gap-1.5"><Building2 className="mt-[1px] h-3 w-3 shrink-0 text-muted-foreground" aria-hidden /><span className={company.tone === 'positive' ? 'text-foreground' : 'text-muted-foreground'}>{company.label}{intelligence.company_confidence ? ` • ${intelligence.company_confidence}%` : ''}</span></li>
@@ -377,6 +378,7 @@ export function OpportunityIntelligencePanel({ intelligence, job, matchReasons, 
           <ReasoningLine text={intelligence?.evidence_refs?.reasoning?.africa} />
           <EvidenceQuote text={intelligence?.africa_evidence} url={intelligence?.africa_source_urls?.[0]} />
           {!hasAI && job && <p className="mt-1 text-[11px] text-muted-foreground">Source: job eligibility = {job.eligibility}</p>}
+          {intelligence?.africa_eligibility === 'unknown' && job?.eligibility && <p className="mt-1 text-[11px] text-muted-foreground">AI verdict unavailable; eligibility shown from the deterministic classification (job eligibility = {job.eligibility}).</p>}
         </div>
 
         <div className="rounded-md border border-border/60 bg-secondary/30 p-3">

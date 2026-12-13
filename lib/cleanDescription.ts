@@ -6,7 +6,7 @@
 
 function decodeEntities(text: string): string {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+     
     // @ts-ignore - he has no types in this context
     const he = require('he')
     return he.decode(text)
@@ -24,7 +24,7 @@ function decodeEntities(text: string): string {
 
 function stripHtmlProper(html: string): string {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+     
     // @ts-ignore
     const { parse } = require('node-html-parser')
     const root = parse(html, { comment: false })
@@ -46,7 +46,7 @@ function stripHtmlProper(html: string): string {
       })
     })
 
-    let text = root.text || root.innerText || ''
+    const text = root.text || root.innerText || ''
     return text
   } catch {
     // Fallback regex if parser fails
@@ -73,6 +73,7 @@ export function cleanDescription(raw: string | null | undefined): string {
 
   // Cleanup whitespace
   return cleaned
+    // eslint-disable-next-line no-control-regex -- stripping NUL bytes is intentional
     .replace(/\u0000/g, '')
     .replace(/[\u200B-\u200D\uFEFF]/g, '')
     .replace(/\r\n?/g, '\n')
@@ -129,7 +130,7 @@ export function generateExcerpt(raw: string | null | undefined, minLen = 180, ma
   if (!cleaned) return ''
   // For preview, strip markdown to plain sentence
   const plain = stripMarkdown(cleaned)
-  let text = plain.replace(/\s+/g, ' ').trim()
+  const text = plain.replace(/\s+/g, ' ').trim()
   if (!text) return ''
   if (text.length <= maxLen) return text
 

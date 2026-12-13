@@ -1,12 +1,4 @@
 {
-  "crons": [
-    {
-      "path": "/api/ingest/run?tier=1",
-      "schedule": "0 4 * * *"
-    },
-    {
-      "path": "/api/ai/process?batch=150",
-      "schedule": "0 5 * * *"
-    }
-  ]
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": []
 }

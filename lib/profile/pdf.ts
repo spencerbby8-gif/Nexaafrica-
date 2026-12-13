@@ -36,6 +36,7 @@ export async function extractPdfText(buffer: Buffer, timeoutMs = 25_000): Promis
 
 export function cleanText(input: string): string {
   return input
+    // eslint-disable-next-line no-control-regex -- NUL bytes are stripped deliberately
     .replace(/\u0000/g, "")
     .replace(/[\u200B-\u200D\uFEFF]/g, "")
     .replace(/\r\n?/g, "\n")

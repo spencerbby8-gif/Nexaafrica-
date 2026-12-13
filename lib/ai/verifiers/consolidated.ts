@@ -562,7 +562,16 @@ export function enforceTruthfulness(merged: AIResp, opts: { job: Job; truth: str
 export type EvidenceBasis = { africa: string|null; remote: string|null; salary: string|null; company: string|null }
 export interface ConsolidatedResult { ai: AIResp; diags: ProviderCallDiag[]; modelVersion: string; pageFetched: boolean; pageLen: number; pageStatus: number | null; aiUsed: boolean; companyPageFetched: boolean; companyPageLen: number; evidenceBasis: EvidenceBasis }
 
-export async function extractWithSingleAI(job: Job): Promise<ConsolidatedResult> {
+/**
+ * `options.fresh` forces a real provider request, bypassing the gateway's 24h
+ * success cache. Without it, re-verifying the same job inside the TTL replays the
+ * previous answer and spends nothing — indistinguishable from "verified, no
+ * new evidence found".
+ */
+export async function extractWithSingleAI(
+  job: Job,
+  options: { fresh?: boolean } = {},
+): Promise<ConsolidatedResult> {
   const diags: ProviderCallDiag[] = []
   
   // Fetch job page and company page in parallel
@@ -607,7 +616,7 @@ export async function extractWithSingleAI(job: Job): Promise<ConsolidatedResult>
   const aiSupplied = { africa: false, remote: false, salary: false, company: false }
   const VERIFIER_SYSTEM = "You extract job intelligence ONLY from the provided text. Never use outside knowledge. Evidence fields must be EXACT quotes from the text, or null. Prefer 'unknown' whenever proof is missing. Output only JSON."
   try {
-    let gw = await aiGateway({ prompt, systemInstruction: VERIFIER_SYSTEM, agentId: "verifier:consolidated", jobId: job.id, temperature: 0.2, maxTokens: 2500 }) // [PHASE-4C] was 1400: the 30-field schema + verbatim quotes + per-dimension reasoning truncated mid-JSON, discarding reasoning and degrading rows to regex fallback
+    let gw = await aiGateway({ prompt, systemInstruction: VERIFIER_SYSTEM, agentId: "verifier:consolidated", jobId: job.id, temperature: 0.2, maxTokens: 2500, bypassCache: options.fresh === true }) // [PHASE-4C] was 1400: the 30-field schema + verbatim quotes + per-dimension reasoning truncated mid-JSON, discarding reasoning and degrading rows to regex fallback
     if (gw.diag) for (const d of gw.diag) diags.push(d)
     let parsed = parseAiJson(gw.response.text)
 

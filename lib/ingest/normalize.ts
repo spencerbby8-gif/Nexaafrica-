@@ -418,15 +418,15 @@ export function htmlToMarkdown(html: string | null | undefined): string {
   if (!html) return ''
   try {
     // Dynamic requires to avoid bundling issues in edge runtime
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+     
     // @ts-ignore
     const he = require('he')
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+     
     // @ts-ignore
     const { parse } = require('node-html-parser')
 
     // 1. Decode entities FIRST — so &lt;div&gt; becomes <div> and can be stripped as tag, not left as raw text
-    let decoded = he.decode(html)
+    const decoded = he.decode(html)
 
     // 2. Parse with proper parser
     const root = parse(decoded, {
@@ -478,12 +478,13 @@ export function htmlToMarkdown(html: string | null | undefined): string {
       if (text) el.replaceWith(`_${text}_`)
     })
 
-    let text = root.text || root.innerText || ''
+    const text = root.text || root.innerText || ''
 
     // 3. Final cleanup
     return text
       // Remove zero-width chars
-      .replace(/\u0000/g, '')
+      // eslint-disable-next-line no-control-regex -- stripping NUL bytes is intentional
+    .replace(/\u0000/g, '')
       .replace(/[\u200B-\u200D\uFEFF]/g, '')
       // Normalize line breaks
       .replace(/\r\n?/g, '\n')
@@ -496,7 +497,7 @@ export function htmlToMarkdown(html: string | null | undefined): string {
     try {
       // @ts-ignore
       const he = require('he')
-      let decoded = he.decode(html)
+      const decoded = he.decode(html)
       return decoded
         .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
         .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
@@ -526,7 +527,7 @@ export function htmlToMarkdown(html: string | null | undefined): string {
 export function generateExcerpt(cleanedText: string, minLen = 180, maxLen = 250): string {
   if (!cleanedText) return ''
   // Already cleaned, but ensure no HTML remains
-  let text = cleanedText.replace(/\s+/g, ' ').trim()
+  const text = cleanedText.replace(/\s+/g, ' ').trim()
 
   if (text.length <= maxLen) return text
 

@@ -5,6 +5,7 @@ import type { Job, JobFilters } from '@/lib/types'
 import { JOB_COLUMNS } from './columns'
 import { decodeJobCursor, encodeJobCursor } from './cursor'
 import { isPublicJob } from './public-policy'
+import { isStaleListing, visibilityCutoffIso } from './freshness'
 
 /** One contract for SSR and continuation. Stable posted_at + id order, with the
  * cursor anchored to the last examined row, never a discarded display window. */
@@ -18,7 +19,7 @@ export async function getPublicJobsPage(filters: JobFilters = {}, cursor: string
     let query = supabase.from('jobs').select(JOB_COLUMNS)
       .eq('is_active', true).eq('is_remote', true).eq('is_open_to_africa', true)
       .not('eligibility','eq','restricted')
-      .gte('last_seen_at', new Date(Date.now() - 30 * 86400000).toISOString())
+      .gte('last_seen_at', visibilityCutoffIso())
       .order('posted_at', {ascending:false}).order('id', {ascending:false}).limit(100)
     if (anchor) query = query.or(`posted_at.lt.${anchor.posted_at},and(posted_at.eq.${anchor.posted_at},id.lt.${anchor.id})`)
     if (filters.category) query = query.eq('category',filters.category)
@@ -38,7 +39,13 @@ export async function getPublicJobsPage(filters: JobFilters = {}, cursor: string
     for (let i=0;i<rows.length;i++) {
       const row=rows[i]
       anchor = {posted_at:row.posted_at,id:row.id}
-      const job = {...row, aiIntelligence:aiMap.get(row.id)||null, _queueStatus:queueStatus.get(row.id)||null, _queueError:queueError.get(row.id)||null}
+      const job = {
+        ...row,
+        aiIntelligence: aiMap.get(row.id) || null,
+        _queueStatus: queueStatus.get(row.id) || null,
+        _queueError: queueError.get(row.id) || null,
+        is_stale: isStaleListing(row.last_seen_at),
+      }
       if (isPublicJob(job,filters.verifiedOnly)) jobs.push(job)
       hasMore = i < rows.length-1 || rows.length===100
       if (jobs.length===limit) break

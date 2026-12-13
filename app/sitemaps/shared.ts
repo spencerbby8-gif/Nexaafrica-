@@ -4,8 +4,9 @@ import { companyToSlug } from '@/lib/companies'
 import { COUNTRIES } from '@/lib/countries'
 import { GUIDES } from '@/lib/guides'
 import { INTENTS } from '@/lib/intents'
+import { AI_DISQUALIFICATION_PREDICATE, isPublicJob } from '@/lib/jobs/public-policy'
+import { JOBS_PER_SITEMAP_CHUNK, SITEMAP_JOB_MAX_AGE_DAYS, dropBlacklistedRows, isFreshJobForSitemap } from '@/lib/sitemapPolicy'
 import { siteUrl } from '@/lib/site'
-import { JOBS_PER_SITEMAP_CHUNK, SITEMAP_JOB_MAX_AGE_DAYS, isFreshJobForSitemap } from '@/lib/sitemapPolicy'
 
 /**
  * [PHASE-3] Shared machinery for the /sitemaps surface (route handlers).
@@ -59,42 +60,82 @@ export function getSupabaseOrNull() {
 export function applyJobIndexabilityFilters<T extends {
   eq: Function; in: Function; neq: Function; is: Function; gte: Function; or: Function
 }>(query: T): T {
-  const cutoff = new Date(Date.now() - SITEMAP_JOB_MAX_AGE_DAYS * 86_400_000).toISOString()
+    const cutoff = new Date(Date.now() - SITEMAP_JOB_MAX_AGE_DAYS * 86_400_000).toISOString()
   return query
     .eq('is_active', true)
     .in('eligibility', ['explicit', 'likely']) // restricted AND unknown never indexed
     .eq('is_open_to_africa', true)
     .neq('is_remote', false) // Phase 2 hybrid/onsite write-back
     .is('duplicate_of', null)
-    .gte('posted_at', cutoff)
+    .gte('last_seen_at', cutoff)
     .or('expires_at.is.null,expires_at.gt.now') as T
 }
 
+/**
+ * Exact count of indexable job URLs. Mirrors jobChunkEntries(): the same
+ * database filters, minus the AI verdicts that make the detail route 404.
+ * Keeping the two in step is what stops the index from pointing at a chunk
+ * that does not exist.
+ */
 export async function countIndexableJobs(): Promise<number> {
   const supabase = getSupabaseOrNull()
   if (!supabase) return 0
   try {
-    const { count, error } = await applyJobIndexabilityFilters(
-      supabase.from('jobs').select('id', { count: 'exact', head: true }),
+    const { data, error } = await applyJobIndexabilityFilters(
+      supabase.from('jobs').select('id').limit(5000),
     )
-    if (error || count == null) return 0
-    return count
+    if (error || !data) return 0
+    const ids = new Set(data.map((r: any) => r.id).filter(Boolean))
+    const blocked = await fetchAiDisqualifiedIds()
+    for (const id of blocked) ids.delete(id)
+    return ids.size
   } catch {
     return 0
   }
 }
 
-/** ids the AI judged Africa-restricted — excluded in JS (no giant URL filters). */
-export async function fetchAiRestrictedIds(): Promise<Set<string>> {
+/**
+ * Ids the AI layer actively disqualifies: an explicit `restricted` verdict, or
+ * a high-confidence hybrid/onsite verdict. `unknown` is deliberately NOT here —
+ * an abstention is not a rejection, and treating it as one hid 106 of the 120
+ * database-eligible listings. Mirrors `isAiDisqualified()` in
+ * lib/jobs/public-policy.ts; the predicate is shared so the two cannot drift.
+ */
+export async function fetchAiDisqualifiedIds(): Promise<Set<string>> {
   const supabase = getSupabaseOrNull()
   if (!supabase) return new Set()
   try {
     const { data } = await supabase
       .from('job_ai_intelligence')
       .select('job_id')
-      .eq('africa_eligibility', 'restricted')
+      .or(AI_DISQUALIFICATION_PREDICATE)
       .limit(5000)
     return new Set((data || []).map((r: any) => r.job_id).filter(Boolean))
+  } catch {
+    return new Set()
+  }
+}
+
+/**
+ * Ids whose processing queue recorded an adverse outcome. The detail route hides
+ * these (isPublicJob checks `_queueStatus`/`_queueError`), so the sitemap must
+ * too — otherwise a rejected listing stays advertised.
+ */
+async function fetchRejectedQueueIds(ids: string[]): Promise<Set<string>> {
+  const supabase = getSupabaseOrNull()
+  if (!supabase || ids.length === 0) return new Set()
+  try {
+    const { data } = await supabase
+      .from('ai_processing_queue')
+      .select('job_id, status, error')
+      .in('job_id', ids)
+      .limit(5000)
+    return new Set(
+      ((data || []) as any[])
+        .filter((r) => r.status === 'rejected' || /^Rejected:/i.test(r.error || ''))
+        .map((r) => r.job_id)
+        .filter(Boolean),
+    )
   } catch {
     return new Set()
   }
@@ -103,7 +144,15 @@ export async function fetchAiRestrictedIds(): Promise<Set<string>> {
 interface JobRow {
   id: string
   slug: string
+  is_active?: boolean | null
+  is_remote?: boolean | null
+  is_open_to_africa?: boolean | null
+  eligibility?: string | null
+  title: string
+  location: string | null
+  description_md: string | null
   posted_at: string | null
+  last_seen_at: string | null
   created_at: string | null
   expires_at: string | null
 }
@@ -115,7 +164,7 @@ export async function jobChunkEntries(chunkIndex: number): Promise<MetadataRoute
   const supabase = getSupabaseOrNull()
   if (!supabase) return []
 
-  const aiRestricted = await fetchAiRestrictedIds()
+  const aiDisqualified = await fetchAiDisqualifiedIds()
 
   // PostgREST caps a single SELECT at 1,000 rows — sub-paginate so a chunk
   // delivers its full JOBS_PER_SITEMAP_CHUNK window with identical ordering.
@@ -130,7 +179,7 @@ export async function jobChunkEntries(chunkIndex: number): Promise<MetadataRoute
       const res = await applyJobIndexabilityFilters(
         supabase
           .from('jobs')
-          .select('id, slug, posted_at, created_at, expires_at')
+          .select('id, slug, is_active, is_remote, is_open_to_africa, eligibility, title, location, description_md, posted_at, last_seen_at, created_at, expires_at')
           .order('posted_at', { ascending: false })
           .order('slug', { ascending: true })
           .range(start, pageEnd),
@@ -144,8 +193,28 @@ export async function jobChunkEntries(chunkIndex: number): Promise<MetadataRoute
   } catch {
     // Degraded: emit whatever was collected — never 500 a sitemap.
   }
-  return rows
-    .filter((r) => r.slug && !aiRestricted.has(r.id))
+  // The sitemap may only advertise URLs that actually render. Applying the same
+  // public predicate the feed and detail route use — deterministic source
+  // classification, AI vetoes, queue rejections — is what keeps the 115-vs-89
+  // drift (and the 26 sitemap URLs that 404'd) from recurring.
+  const rejected = await fetchRejectedQueueIds(rows.map((r) => r.id))
+  let renderable: JobRow[] = []
+  try {
+    renderable = rows.filter((r) =>
+      !aiDisqualified.has(r.id) &&
+      !rejected.has(r.id) &&
+      isPublicJob({
+        ...r,
+        aiIntelligence: aiDisqualified.has(r.id) ? { africa_eligibility: 'restricted' } : null,
+        _queueStatus: rejected.has(r.id) ? 'rejected' : null,
+        _queueError: rejected.has(r.id) ? 'Rejected: admission policy' : null,
+      } as any),
+    )
+  } catch {
+    // Degraded: an unroutable sitemap is worse than an empty one, but never a 500.
+    renderable = []
+  }
+  return renderable
     .filter((r) => isFreshJobForSitemap(r, now.getTime()))
     .map((r) => ({
       url: `${base}/role/${r.slug}`,

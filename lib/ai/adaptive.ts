@@ -22,7 +22,7 @@ export async function scoreProviders(): Promise<ProviderScore[]> {
   const now = Date.now()
 
   // Fetch quality metrics per provider from the last 24h
-  let qualityByProvider: Record<string, { count: number; avgQuality: number }> = {}
+  const qualityByProvider: Record<string, { count: number; avgQuality: number }> = {}
   try {
     const supabase = createServiceClient()
     const { data } = await supabase.from("job_ai_intelligence")

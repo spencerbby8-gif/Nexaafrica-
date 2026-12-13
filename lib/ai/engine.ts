@@ -620,6 +620,41 @@ export async function processAIQueue(
             attempt: item.attempts + 1,
           })
         }
+
+        // Evidence threshold for WIDENING a restriction. Preservation refuses
+        // abstentions; this refuses a *decisive* result that tries to open a
+        // previously-restricted role without grounded, corroborated evidence.
+        // Asymmetric on purpose: narrowing (-> restricted) is always allowed.
+        if (!africaDecision.preserved) {
+          const { checkWidening } = await import("./verdict-evidence")
+          const widening = checkWidening({
+            previousVerdict: prevRow ? (prevRow as any).africa_eligibility ?? null : null,
+            incomingVerdict: africaDecision.value,
+            incomingConfidence: africaDecision.confidence,
+            incomingEvidence: africaDecision.evidence,
+            support: {
+              evidenceBasis: (aiResult as any).diags?._evidenceBasis?.africa ?? null,
+              pageStatus: (aiResult as any).diags?._pageStatus ?? null,
+              sourceUrls: intelligence.africa.sourceUrls ?? [],
+              providerUrl: (job as any).apply_url ?? null,
+              location: (job as any).location ?? null,
+              descriptionText: (job as any).description_md ?? null,
+            },
+          })
+          if (!widening.allowed) {
+            await traceEvent(supabase, item.job_id, "verdict_preserved", {
+              reason: `Widening refused (${widening.reason}); stored restriction retained`,
+              attempt: item.attempts + 1,
+            })
+            africaDecision = {
+              value: (prevRow as any).africa_eligibility,
+              confidence: Number((prevRow as any).africa_confidence ?? 0),
+              evidence: (prevRow as any).africa_evidence ?? null,
+              preserved: true,
+              reason: `widening_refused:${widening.reason}`,
+            }
+          }
+        }
       }
 
       // ── Main upsert (skipped if protection fired) ─────────────────────

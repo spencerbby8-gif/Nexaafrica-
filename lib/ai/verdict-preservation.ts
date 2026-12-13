@@ -47,6 +47,9 @@ export type VerdictDecision = AfricaVerdict & {
     | 'abstention_preserved'
     | 'decisive_without_evidence_preserved'
     | 'previous_not_decisive_accepted'
+    // Set by the engine when the separate evidence threshold
+    // (lib/ai/verdict-evidence.ts) refuses to WIDEN a restriction.
+    | `widening_refused:${string}`
 }
 
 function isDecisive(v: string | null | undefined): boolean {

@@ -62,7 +62,13 @@ export async function GET(req: Request) {
         auth: 'Authorization: Bearer $CRON_SECRET (or $INGEST_TOKEN)',
         default: 'bounded: one batch, returns, never self-invokes',
         batchCeilings: { manual: BUDGETS.aiManualBatchMax, scheduled: BUDGETS.aiScheduledBatchMax },
-        chaining: 'refused for manual calls; scheduled chaining requires chain=true AND PIPELINE_AI_SCHEDULE_ENABLED=on',
+        // Must reflect the master switch, not just the per-call rules: an
+        // operator reading this endpoint to decide whether chaining is available
+        // would otherwise be told "requires chain=true AND schedule switch" while
+        // BUDGETS.chainEnabled=false rejects chain=true for EVERY trigger.
+        chaining: BUDGETS.chainEnabled
+          ? 'enabled: scheduled chaining requires chain=true AND PIPELINE_AI_SCHEDULE_ENABLED=on'
+          : 'DISABLED (BUDGETS.chainEnabled=false): chain=true is rejected with 400 chain_disabled for every trigger',
         stale: 'skipped unless stale=true AND PIPELINE_STALE_DEACTIVATION_ENABLED=on',
       },
     },

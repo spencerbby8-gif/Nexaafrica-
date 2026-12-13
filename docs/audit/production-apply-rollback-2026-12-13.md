@@ -4,14 +4,14 @@
 nothing deployed, nothing merged. This is a procedure for a human to run after separate
 approval.
 
-Applies to the pushed tip **`2db618c16ce330ea79f18f1c1fcad6dc097dd71a`** and valid for
-validation run **`49136911114`** (26 passed / 0 failed / 2 unrelated findings).
+Applies to the pushed tip **`5ecd0da9173db44cec4cd0a348fe03bce50590fc`** and valid for
+validation run **`49137146798`** (26 passed / 0 failed / 2 unrelated findings).
 
 ## CLI version — a floating `latest`, not a pin
 
 The repository does **not** pin a Supabase CLI version.
 `.github/workflows/migration-validation.yml` uses `supabase/setup-cli@v1` with
-`version: latest`. **3.6.0** is the version *observed* from run `49136911114`'s own
+`version: latest`. **3.6.0** is the version *observed* from run `49137146798`'s own
 `Show versions` step, and it is the version every reproduction below used
 (`npx supabase@3.6.0`). It is a snapshot of `latest` on 2026-12-13, **not** a
 repo-enforced pin — a future run may resolve a different CLI, and any behavioural claim
@@ -343,7 +343,35 @@ header and the PR all state **hosted GoTrue compatibility is unverified**.
 
 ---
 
-## 5. Out of scope
+## 5. Limits of this procedure — read before relying on it
+
+Four limits, none of which is closed by anything in this document.
+
+1. **The production schema clone is PARTIAL.** The disposable database reproduced
+   production's exact 43-row ledger and the real definitions of the objects this
+   migration touches: `profiles` (all 12 columns including `status text NOT NULL`),
+   `saved_jobs`, `handle_new_user()` SECURITY DEFINER, the `on_auth_user_created`
+   trigger, `profiles_share_token_unique`, the four roles and Supabase default grants.
+   It is **not** a full copy of production. Tables and objects outside that set were not
+   reproduced, so a successful run there does not prove production's whole schema
+   accepts the migration.
+
+2. **Production application is UNTESTED.** Nothing in this document has been run against
+   `ydjnobnddcevbwytdvyw`. The procedure is prepared, not exercised. No production
+   credential was used and no production write, migration or deployment was performed.
+
+3. **Hosted GoTrue compatibility remains UNVERIFIED** (§4). The local stack measured
+   `session_user = 'supabase_auth_admin'`; hosted production has never been observed.
+   A simulated signup on a plain `psql` session is refused, which confirms the exemption
+   is narrow but cannot stand in for GoTrue's real connection.
+
+4. **The 43-versus-58 migration drift remains UNRESOLVED.** Production's ledger holds 43
+   versions; the repository holds 58 migration files. 15 files are unrecorded and
+   `20260727050000` is recorded with no file. Not reconciled here, and deliberately not
+   fixed by renaming. §1 shows the missing file alone makes `db push` impossible, so this
+   is a live blocker rather than background debt.
+
+## 6. Out of scope
 
 - Nothing here has been executed against production.
 - The ledger drift is **not** repaired. Reconciling 43 recorded versions against 58 files

@@ -70,6 +70,16 @@ requires **depth > 1**, so the exemption is out of reach one level before the ro
 marker checks are consulted. Depth 2 is reached only by a nested trigger — as
 measured during signup. The `> 1` test is therefore doing real work, not decoration.
 
+### Limits that this validation does not close
+
+- **Hosted GoTrue is UNVERIFIED** (below). Local stack only.
+- **Production application is untested.** No production credential, write or migration.
+- **The production schema clone used for the procedure reproduction is PARTIAL** — it
+  reproduces the exact 43-row ledger and the objects the migration touches, not all of
+  production.
+- **The 43-versus-58 migration drift is UNRESOLVED** — 15 repo files unrecorded,
+  `20260727050000` recorded with no repo file.
+
 ### Hosted production has NOT been validated
 
 Every number in this document comes from the **local** stack. Hosted GoTrue has not
@@ -215,13 +225,25 @@ PostgreSQL 17.12 cluster and running the real `supabase db push`:
 - after repairing that row, the duplicate pair is **still not skipped**:
   `20260727000000_truth_intelligence_cleanup.sql` is listed as pending despite its
   version being recorded;
-- `20261212000000` is offered only under `--include-all`, and 16th of 16.
+- `20261212000000` appears **only** under `--include-all`, and only as the **16th of
+  16** entries — behind all 15 unrecorded migrations. Appearing in that list is *not*
+  reachability: the one-file workdir run above shows the invocation still exits 1.
+
+**Conclusion, corrected: every tested `db push` path fails.** There is no `db push`
+invocation — plain, `--include-all`, or from a one-file workdir — that reaches
+`20261212000000` against production's ledger. An earlier revision of this section
+claimed the migration was reachable "via `--include-all` and a single-file workdir";
+that recommendation is withdrawn. It was tested and it exits 1.
 
 A duplicate prefix **does** collide (`23505` on `schema_migrations_pkey`), and the
 migration's SQL is committed **before** its ledger row, so a failed push leaves the
-database ahead of its own history. So these defects do affect production: they are why
-`db push` cannot be used there at all. The supported path is a single-file workdir push;
-full evidence in `docs/audit/production-apply-rollback-2026-12-13.md` §1.
+database ahead of its own history. These defects therefore do block the CLI entirely.
+
+The documented candidate is therefore **not** `db push`: it is `psql` in a single
+transaction with `ON_ERROR_STOP`, followed by `supabase migration repair --status
+applied`. Full procedure and the evidence for each claim:
+`docs/audit/production-apply-rollback-2026-12-13.md` §2, raw output in
+`docs/audit/cli-repro-evidence-2026-12-13.txt`.
 
 ## 5. Operational consequence of the migration itself
 

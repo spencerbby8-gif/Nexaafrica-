@@ -166,7 +166,11 @@ jobs:
           SUPABASE_LOCAL_URL: ${{ env.SUPABASE_LOCAL_URL }}
           SUPABASE_DB_URL: ${{ env.SUPABASE_DB_URL }}
         run: |
-          command -v psql || (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client)
+          # psql and pg_dump: the validator applies migrations with psql and clones
+          # Supabase's bootstrap schema out of `postgres` with pg_dump.
+          command -v psql && command -v pg_dump || \
+            (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client)
+          pg_dump --version
           python3 scripts/ci/validate_local_supabase.py
 
       - name: Dump the proof artefact

@@ -211,54 +211,46 @@ def install_instrumentation() -> None:
 #   order without recording versions. The defect is reported, not papered over.
 
 
-def recreate_scratch_db() -> None:
+def recreate_scratch_db() -> str:
     """
-    Build the scratch database by CLONING the Supabase template, not from nothing.
+    Build the scratch database, then populate Supabase's bootstrap objects by
+    dumping the schema of `postgres` into it.
 
-    `create database x` yields a bare Postgres: no auth schema, no auth.users, no
-    auth.uid(), no supabase_auth_admin role, no supabase_migrations schema. The
-    first migration (20260526091749_004_profiles_schema.sql) then fails on its very
-    first statement, because public.profiles has a foreign key to auth.users:
+    Two approaches were tried and failed first, both worth recording:
 
-        create table if not exists public.profiles (
-          id uuid primary key references auth.users (id) on delete cascade, ...
+    * `create database x` from nothing -> a BARE Postgres. No auth schema, no
+      auth.users, no auth.uid(). 20260526091749_004_profiles_schema.sql then dies on
+      its first statement, because public.profiles has a foreign key to auth.users.
+      (runs 8 and 10)
 
-    Cloning template0 is no better; cloning the cluster's actual template (named by
-    datistemplate) inherits every Supabase bootstrap object while starting empty of
-    application tables. That is the database the project's migrations have always
-    run against.
+    * `create database x template postgres` -> refused while the stack is running:
+          ERROR: source database "postgres" is being accessed by other users
+          DETAIL: There are 13 other sessions using the database.
+      (run 12). Terminating the stack's own sessions to clone is not acceptable.
+
+    So: create an empty database (always allowed) and restore only the SCHEMA of
+    `postgres` into it with pg_dump --schema-only. `postgres` was started with an
+    EMPTY migrations directory, so its schema is exactly Supabase's bootstrap plus
+    no application tables - the starting point the project's migrations expect.
+    ACLs are included, so anon/authenticated keep the grants they need.
     """
-    # What is available to clone? Recorded either way, because "no template" was a
-    # silent dead end on the tenth run.
-    dbs = psql_rows("""
-      select coalesce(json_agg(t), '[]'::json)::text from (
-        select datname as name, datistemplate as template from pg_database order by datname
-      ) t;
-    """)
-    evidence["databases"] = dbs
-
-    template = psql(
-        "select datname from pg_database where datistemplate and datname not in "
-        "('template0','template1') limit 1;", db=ADMIN_URL,
-    ).strip()
-
-    # The local stack does not mark a Supabase bootstrap database as a template, so
-    # the query above returns nothing (observed: "no Supabase template database
-    # found"). `postgres` is the right source anyway: `supabase start` was given an
-    # EMPTY migrations directory, so it holds Supabase's own objects (auth schema,
-    # auth.users, auth.uid(), supabase_auth_admin, supabase_migrations) and no
-    # application tables. Cloning it reproduces the starting point the project's
-    # migrations have always had.
-    if not template:
-        template = "postgres"
     psql(f'drop database if exists "{SCRATCH_DB}" with (force);', db=ADMIN_URL)
-    if template:
-        psql(f'create database "{SCRATCH_DB}" template "{template}";', db=ADMIN_URL)
-    else:
-        # Fall back, but say so: the schema under test may then be unreachable.
-        print("NOTE  no Supabase template database found; creating a bare database")
-        psql(f'create database "{SCRATCH_DB}";', db=ADMIN_URL)
-    return template
+    psql(f'create database "{SCRATCH_DB}";', db=ADMIN_URL)
+
+    proc = subprocess.run(
+        ["bash", "-c",
+         f'set -o pipefail; pg_dump --schema-only --no-owner "{ADMIN_URL}" '
+         f'| psql "{scratch_url()}" -v ON_ERROR_STOP=1 -q'],
+        capture_output=True, text=True, timeout=TIMEOUT * 3,
+    )
+    errors = (proc.stderr or "").strip()
+    if proc.returncode != 0 or "ERROR:" in errors:
+        # Report, but continue: the precondition checks below will fail loudly if
+        # the schema really is unusable.
+        print(f"NOTE  schema clone reported problems (exit {proc.returncode}): {errors[:600]}")
+    evidence["schema_clone_exit"] = proc.returncode
+    evidence["schema_clone_errors"] = errors[:2000]
+    return "postgres(schema-only dump)"
 
 
 def scratch_url() -> str:
@@ -395,7 +387,7 @@ def main() -> int:
 
     try:
         template = recreate_scratch_db()
-        evidence["scratch_template"] = template
+        evidence["scratch_source"] = template
         applied, apply_failures = apply_all_migrations()
     except RuntimeError as e:
         check("0b. could not build the scratch database", False, str(e)[:500])

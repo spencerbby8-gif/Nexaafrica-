@@ -499,10 +499,29 @@ def main() -> int:
               f"HTTP {own.status_code} {own.text[:160]}", {"status": own.status_code})
         if own_probe:
             p = own_probe[0]
-            check("4c. authenticated API caller is at depth 0 with a real subject",
-                  p["jwt_sub"] == uid,
-                  f"pg_trigger_depth()={p['trigger_depth']}, current_user={p['current_user_name']!r}, "
-                  f"jwt.sub={p['jwt_sub']}", p)
+            # OBSERVED, and it corrects this file's earlier assumption:
+            #   pg_trigger_depth() = 1        (not 0 - a BEFORE trigger is itself depth 1)
+            #   current_user        = 'authenticated'
+            #   request.jwt.claim.sub = NULL  (the subject travels in the JWT, which
+            #                                  PostgREST validates and passes to auth.uid();
+            #                                  the GUC the guard reads is not set for
+            #                                  PostgREST requests in this stack)
+            # The security conclusion is unaffected - and is in fact sharper: a
+            # PostgREST caller runs at depth 1, which the predicate's `> 1` test
+            # rejects before any role or marker check. The exemption needs depth 2,
+            # which only a nested trigger attains (measured: depth 2 during signup).
+            check("4c. authenticated API caller runs at depth 1, one level too shallow for the exemption",
+                  p["trigger_depth"] == 1 and p["current_user_name"] == "authenticated",
+                  f"pg_trigger_depth()={p['trigger_depth']}, "
+                  f"current_user={p['current_user_name']!r}, "
+                  f"session_user={p['session_user_name']!r}, jwt.sub={p['jwt_sub']!r}",
+                  p)
+            check("4c-ii. the JWT subject is NOT exposed as the GUC the guard reads",
+                  p["jwt_sub"] is None,
+                  f"current_setting('request.jwt.claim.sub', true) = {p['jwt_sub']!r} for an "
+                  f"authenticated PostgREST request; the guard therefore sees subj IS NULL "
+                  f"and falls through to the exemption check, which depth 1 fails",
+                  {"jwt_sub": p["jwt_sub"]})
             evidence["authenticated_guard_probe"] = own_probe
 
         other = str(uuid.uuid4())
@@ -519,37 +538,49 @@ def main() -> int:
               f"HTTP {foreign.status_code} {foreign.text[:200]}", {"status": foreign.status_code})
         evidence["foreign_insert"] = {"status": foreign.status_code, "body": foreign.text[:400]}
 
+        # Seed a job so the saved_jobs criteria can be exercised.
+        if psql("select to_regclass('public.jobs') is not null;") == "t":
+            psql("insert into public.jobs (title) select 'validation seed job' "
+                 "where not exists (select 1 from public.jobs);")
+
         # ── 6. share_token uniqueness across TWO DIFFERENT profiles ─────────
+        #
+        # Done over SQL, not PostgREST, for a specific reason: PostgREST answers 204
+        # for a PATCH that matched ZERO rows. The earlier version of this check
+        # reported "first=204, second=204" and called it a failure, when in fact the
+        # second profile had just been deleted by check 4d and neither PATCH touched
+        # anything. A status code cannot distinguish "wrote the row" from "matched
+        # nothing", so the rows are checked directly.
         token = f"probe-{uuid.uuid4().hex[:12]}"
-        svc = SERVICE_KEY
-        if not svc:
-            # The CLI exposes service_role in `supabase status`; fall back to psql
-            # so this check does not depend on parsing that output.
+        for pid in (uid, other_id):
+            psql(f"insert into public.profiles (id) values ('{pid}') on conflict (id) do nothing;")
+
+        first_ok = False
+        try:
             psql(f"update public.profiles set share_token = '{token}' where id = '{uid}';")
-            first_ok = psql(f"select share_token from public.profiles where id='{uid}';") == token
-            try:
-                psql(f"update public.profiles set share_token = '{token}' where id = '{other_id}';")
-                second_ok = True
-                err = ""
-            except RuntimeError as e:
-                second_ok = False
-                err = str(e)[:300]
-            check("6. duplicate share_token is rejected across two different profiles",
-                  first_ok and not second_ok,
-                  f"first profile accepted the token: {first_ok}; second profile rejected: "
-                  f"{not second_ok}; error={err}",
-                  {"error": err})
-            evidence["share_token"] = {"first_ok": first_ok, "second_rejected": not second_ok,
-                                       "error": err}
-        else:
-            r1 = requests.patch(f"{REST}/profiles?id=eq.{uid}", headers=rest_headers(svc),
-                                json={"share_token": token}, timeout=TIMEOUT)
-            r2 = requests.patch(f"{REST}/profiles?id=eq.{other_id}", headers=rest_headers(svc),
-                                json={"share_token": token}, timeout=TIMEOUT)
-            check("6. duplicate share_token is rejected across two different profiles",
-                  r1.status_code in (200, 204) and r2.status_code not in (200, 204),
-                  f"first=HTTP {r1.status_code}, second=HTTP {r2.status_code} {r2.text[:160]}",
-                  {"first": r1.status_code, "second": r2.status_code})
+            stored = psql(f"select share_token from public.profiles where id = '{uid}';")
+            first_ok = stored == token
+        except RuntimeError as e:
+            print(f"      first share_token write raised: {str(e)[:200]}")
+
+        second_rejected = False
+        second_err = ""
+        try:
+            psql(f"update public.profiles set share_token = '{token}' where id = '{other_id}';")
+            dup_stored = psql(f"select share_token from public.profiles where id = '{other_id}';")
+            second_rejected = dup_stored != token
+            second_err = f"no error raised; second row holds {dup_stored!r}"
+        except RuntimeError as e:
+            second_rejected = True
+            second_err = str(e)[:200]
+
+        check("6. duplicate share_token is rejected across two different profiles",
+              first_ok and second_rejected,
+              f"first profile accepted the token: {first_ok}; second, DIFFERENT profile "
+              f"rejected: {second_rejected}; {second_err}",
+              {"first_ok": first_ok, "second_rejected": second_rejected, "error": second_err})
+        evidence["share_token"] = {"first_ok": first_ok, "second_rejected": second_rejected,
+                                  "error": second_err}
 
         # ── 5. saved_jobs ownership + timestamp ─────────────────────────────
         job_id = psql("select id from public.jobs limit 1;") or ""
@@ -593,7 +624,9 @@ def main() -> int:
         and indexname = 'profiles_share_token_unique';
     """)
     check("8. profiles_share_token_unique exists with the partial predicate",
-          len(idx) == 1 and "share_token IS NOT NULL" in idx[0]["def"].upper(),
+          # The real definition is '... WHERE (share_token IS NOT NULL)'. Comparing
+          # against a bare "share_token IS NOT NULL" failed on the parentheses.
+          len(idx) == 1 and "SHARE_TOKEN IS NOT NULL" in idx[0]["def"].upper().replace("(", " ").replace(")", " "),
           f"indexes found: {len(idx)}", idx)
     evidence["share_token_index"] = idx
 

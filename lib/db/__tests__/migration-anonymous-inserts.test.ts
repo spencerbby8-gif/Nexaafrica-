@@ -486,3 +486,150 @@ describe('8. nexa_is_trusted_signup cannot be reached by an API caller', () => {
     await db.close()
   })
 })
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 7. The trusted-signup exemption must be unreachable from user-callable code
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The exemption is gated on `pg_trigger_depth() > 1`. `pg_trigger_depth()` counts
+ * *trigger* nesting, and is 0 inside an ordinary function call — including a
+ * SECURITY DEFINER function invoked over PostgREST. So a user-callable RPC that
+ * writes to profiles cannot reach the exemption however it is written.
+ *
+ * These tests create exactly that attack shape and prove it is refused.
+ */
+describe('7. the trusted-signup exemption cannot be reached by user-callable code', () => {
+  it('a SECURITY DEFINER RPC cannot insert a profile for a caller with no subject', async () => {
+    const db = await fresh()
+    await seedUsers(db, [USER])
+    // The attacker's best case: a SECURITY DEFINER function owned by postgres
+    // (so it bypasses the anon privilege gap), executable by anon.
+    await db.exec(`
+      create or replace function public.claim_profile(p_id uuid) returns void
+      language plpgsql security definer set search_path = public as $$
+      begin
+        insert into public.profiles (id, full_name) values (p_id, 'claimed');
+      end; $$;
+      grant execute on function public.claim_profile(uuid) to anon, authenticated;
+    `)
+
+    // NO JWT GUCs: this is what an anonymous request actually looks like.
+    const r = await as(db, 'anon', () => db.query(`select public.claim_profile('${USER}')`))
+    expect(r.ok, 'anon must not insert a profile through a SECURITY DEFINER RPC').toBe(false)
+    expect((r as any).error).toMatch(/anonymous insert is not permitted/)
+
+    const n = await db.query<{ c: number }>('select count(*)::int c from public.profiles')
+    expect(n.rows[0].c).toBe(0)
+    await db.close()
+  })
+
+  it('a SECURITY DEFINER RPC cannot forge a profile for ANOTHER user', async () => {
+    const db = await fresh()
+    await seedUsers(db, [USER, OTHER])
+    await db.exec(`
+      create or replace function public.claim_profile(p_id uuid) returns void
+      language plpgsql security definer set search_path = public as $$
+      begin
+        insert into public.profiles (id, full_name) values (p_id, 'claimed');
+      end; $$;
+      grant execute on function public.claim_profile(uuid) to authenticated;
+    `)
+    // The caller IS authenticated as USER, and asks the RPC for OTHER's profile.
+    const r = await as(db, 'authenticated', () => db.query(`select public.claim_profile('${OTHER}')`), SUB)
+    expect(r.ok).toBe(false)
+    expect((r as any).error).toMatch(/id must equal the authenticated subject/)
+
+    const n = await db.query<{ c: number }>(`select count(*)::int c from public.profiles where id='${OTHER}'`)
+    expect(n.rows[0].c).toBe(0)
+    await db.close()
+  })
+
+  it('the same RPC IS allowed for the caller\'s own id — proof it is not a blanket bypass', async () => {
+    // Documents the boundary honestly: an authenticated caller writing their OWN
+    // profile through an RPC is legitimate (identical to the direct insert). The
+    // exemption is not what permits it — the JWT subject is.
+    const db = await fresh()
+    await seedUsers(db, [USER, OTHER])
+    await db.exec(`
+      create or replace function public.claim_profile(p_id uuid) returns void
+      language plpgsql security definer set search_path = public as $$
+      begin
+        insert into public.profiles (id, full_name) values (p_id, 'claimed');
+      end; $$;
+      grant execute on function public.claim_profile(uuid) to authenticated;
+    `)
+    const r = await as(db, 'authenticated', () => db.query(`select public.claim_profile('${USER}')`), SUB)
+    expect(r).toMatchObject({ ok: true })
+    await db.close()
+  })
+
+  it('an RPC runs at trigger depth 0, which is why it cannot be trusted', async () => {
+    const db = await fresh()
+    await db.exec(`
+      create or replace function public.depth_probe() returns int
+      language plpgsql security definer as $$ begin return pg_trigger_depth(); end; $$;
+      grant execute on function public.depth_probe() to anon, authenticated;
+    `)
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      const r = await as(db, role, () => db.query<{ d: number }>('select public.depth_probe() d'))
+      expect(r).toMatchObject({ ok: true })
+      expect((r as any).out.rows[0].d, `${role}: a direct call is depth 0`).toBe(0)
+    }
+    await db.close()
+  })
+
+  it('a nested trigger owned by an untrusted role is still refused', async () => {
+    const db = await fresh()
+    await db.exec('alter table auth.users disable trigger on_auth_user_created;')
+    await db.exec(`insert into auth.users (id, email) values ('${USER}','a@x.test');`)
+    await db.exec('alter table auth.users enable trigger on_auth_user_created;')
+    // A trigger that WOULD reach depth > 1, but executes as an ordinary role.
+    await db.exec(`
+      create table public.attacker_table (id uuid);
+      create or replace function public.attacker_tg() returns trigger
+      language plpgsql security invoker set search_path = public as $$
+      begin
+        insert into public.profiles (id, full_name) values (new.id, 'attacker');
+        return new;
+      end; $$;
+      create trigger attacker_nested after insert on public.attacker_table
+        for each row execute function public.attacker_tg();
+    `)
+    await db.exec(`grant insert on public.attacker_table to authenticated;`)
+    // The attack: an ordinary role's trigger tries to create a profile for a
+    // DIFFERENT user while the caller is authenticated as USER.
+    await db.exec(`alter table public.attacker_table add column target uuid;`)
+    await db.exec(`
+      create or replace function public.attacker_tg() returns trigger
+      language plpgsql security invoker set search_path = public as $$
+      begin
+        insert into public.profiles (id, full_name) values (new.target, 'attacker');
+        return new;
+      end; $$;
+    `)
+    const r = await as(db, 'authenticated', () =>
+      db.query(`insert into public.attacker_table (id, target) values ('${USER}','${OTHER}')`), SUB,
+    )
+    expect(r.ok, 'a nested trigger must not be able to forge another user\'s profile').toBe(false)
+    const n = await db.query<{ c: number }>(`select count(*)::int c from public.profiles where full_name='attacker'`)
+    expect(n.rows[0].c).toBe(0)
+    await db.close()
+  })
+
+  it('enumerates every SECURITY DEFINER function in public that writes to profiles', async () => {
+    // Provenance guard: if a future migration adds another SECURITY DEFINER
+    // function that inserts into profiles, this list changes and the audit must be
+    // revisited. Only the signup trigger and the guard itself should qualify.
+    const db = await fresh()
+    const r = await db.query<{ proname: string }>(`
+      select p.proname
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.prosecdef
+        and pg_get_functiondef(p.oid) ilike '%insert into public.profiles%'
+      order by p.proname
+    `)
+    expect(r.rows.map((x) => x.proname)).toEqual(['handle_new_user'])
+    await db.close()
+  })
+})

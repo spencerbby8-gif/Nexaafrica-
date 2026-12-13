@@ -18,6 +18,18 @@ export interface AIRequest {
   maxTokens?: number
   agentId: string
   jobId?: string
+  /**
+   * Force a REAL provider request for this call, ignoring the 24h success cache.
+   *
+   * Added for re-verification: `aiGateway` memoises a successful result keyed on
+   * `agentId:jobId:prompt:systemInstruction` for `CACHE_TTL`. A repeat
+   * verification of the same job therefore returns the previous answer without
+   * touching a provider at all, and the caller cannot tell the difference —
+   * `providerBudget.snapshot().spent` simply reads 0. A "fresh look" at a job
+   * must state that it wants one; without this flag any re-run inside the TTL is
+   * a replayed answer.
+   */
+  bypassCache?: boolean
 }
 
 export interface AIResponse {
@@ -35,10 +47,45 @@ export interface ProviderCallDiag {
 export interface GatewayResult {
   response: AIResponse; fallbackUsed: boolean; fallbackChain: ProviderId[]
   disagreements?: any[]; diag: ProviderCallDiag[]
+  /**
+   * How this result was produced. `'cache'` means NO provider request was made:
+   * the answer is a replay of an earlier success. `'provider'` means a real
+   * request was issued. `cacheBypassed` records that the caller asked for one.
+   */
+  servedFrom?: 'cache' | 'provider'
+  cacheBypassed?: boolean
+  cacheAgeMs?: number | null
 }
 
 const cache = new Map<string, { result: GatewayResult; timestamp: number }>()
-const CACHE_TTL = 24 * 60 * 60 * 1000
+export const CACHE_TTL = 24 * 60 * 60 * 1000
+
+/**
+ * Cache observability. `aiGateway` returns its result through `cached: true`
+ * fields on the response envelope; these helpers let a caller prove the
+ * difference between "the provider was actually asked" and "a previous answer
+ * was replayed".
+ */
+export function gatewayCacheStats(): { entries: number; ttlMs: number } {
+  return { entries: cache.size, ttlMs: CACHE_TTL }
+}
+
+/** Test/ops hook: drop every memoised result. */
+export function clearGatewayCache(): void {
+  cache.clear()
+}
+
+/** Drop the memoised result for one logical request. */
+export function clearGatewayCacheEntry(req: AIRequest): void {
+  cache.delete(cacheKey(req))
+}
+
+/** Inspect a single entry without mutating it. */
+export function gatewayCacheLookup(req: AIRequest): { cached: boolean; ageMs: number | null } {
+  const hit = cache.get(cacheKey(req))
+  if (!hit) return { cached: false, ageMs: null }
+  return { cached: true, ageMs: Date.now() - hit.timestamp }
+}
 
 function cacheKey(req: AIRequest): string {
   // [FIX #5] Use SHA-256 hash of full prompt + system instruction to prevent
@@ -290,7 +337,15 @@ export async function aiGateway(req: AIRequest): Promise<GatewayResult> {
 
   const key = cacheKey(req)
   const cached = cache.get(key)
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.result
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
+    if (!req.bypassCache) {
+      // Replay: emit an explicit event so a replayed answer can never be mistaken
+      // for a fresh verification in the logs.
+      gwLog(req.jobId, req.agentId, "cache_hit", { ageMs: Date.now() - cached.timestamp, agentId: req.agentId })
+      return { ...cached.result, servedFrom: 'cache', cacheAgeMs: Date.now() - cached.timestamp }
+    }
+    gwLog(req.jobId, req.agentId, "cache_bypassed", { ageMs: Date.now() - cached.timestamp })
+  }
 
   // Delegate to health-aware orchestrator instead of sequential failover
   try {
@@ -301,7 +356,7 @@ export async function aiGateway(req: AIRequest): Promise<GatewayResult> {
       const { logAudit } = await import("./audit/logger")
       await logAudit({ decision: `AI Gateway success via ${result.response.provider}`, evidence:[req.prompt.slice(0,200)], model:result.response.model, confidence:80, action:"allow", jobId:req.jobId })
     } catch {}
-    return result
+    return { ...result, servedFrom: 'provider', cacheBypassed: Boolean(req.bypassCache) }
   } catch (e: any) {
     if (e?.diag) {
       gwLog(req.jobId, req.agentId, "all_providers_unhealthy", { error: e.message?.slice(0,200) || "unknown" })

@@ -286,6 +286,10 @@ export async function POST(req: Request) {
     budget: providerBudget,
     // THE fix: the selected ids are actually handed to the engine.
     ...(targeted ? { jobIds: target.jobIds } : {}),
+    // A targeted run exists to obtain a CURRENT verdict. Without this the gateway
+    // replays any success memoised for the same agentId:jobId:prompt within 24h,
+    // and the operator gets the previous answer while `spent` reads 0.
+    ...(targeted ? { fresh: true } : {}),
   })
   // REAL spend: reservations made before provider calls, not processed jobs.
   const budget = providerBudget.snapshot()

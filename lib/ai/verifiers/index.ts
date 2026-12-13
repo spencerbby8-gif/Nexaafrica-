@@ -8,9 +8,9 @@ export interface VerificationBundle {
   _consolidated: ConsolidatedResult | null;
 }
 
-export async function verifyJobReal(job: Job): Promise<VerificationBundle> {
+export async function verifyJobReal(job: Job, options: { fresh?: boolean } = {}): Promise<VerificationBundle> {
   try {
-  const consolidated = await extractWithSingleAI(job)
+  const consolidated = await extractWithSingleAI(job, options)
   const { ai, diags, modelVersion } = consolidated
   const now = new Date().toISOString()
 

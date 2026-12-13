@@ -62,7 +62,10 @@ export function setCachedIntelligence(jobId: string, result: { intelligence: Job
   cache.set(jobId, { result, timestamp: Date.now() })
 }
 
-export async function enrichJobWithAI(job: Job): Promise<{ intelligence: JobAIIntelligence; diags: ProviderCallDiag[] }> {
+export async function enrichJobWithAI(
+  job: Job,
+  options: { fresh?: boolean } = {},
+): Promise<{ intelligence: JobAIIntelligence; diags: ProviderCallDiag[] }> {
   const cached = await getCachedIntelligence(job.id)
   if (cached) return cached
   await rateLimit()
@@ -70,7 +73,7 @@ export async function enrichJobWithAI(job: Job): Promise<{ intelligence: JobAIIn
   let bundle: any = {}
   try {
     const { verifyJobReal } = await import("./verifiers/index")
-    bundle = await verifyJobReal(job)
+    bundle = await verifyJobReal(job, { fresh: options.fresh === true })
   } catch (e) {
     // A provider-budget refusal must NEVER be absorbed here. This catch exists
     // so one failed verification degrades to an honest empty bundle; but if it
@@ -401,6 +404,8 @@ export async function processAIQueue(
     jobIds?: string[]
     maintenance?: boolean
     maxRecords?: number
+    /** Force real provider requests instead of replaying the gateway cache. */
+    fresh?: boolean
     budget?: import("./provider-budget").ProviderBudget
   } = {},
 ) {
@@ -550,7 +555,7 @@ export async function processAIQueue(
         console.log(JSON.stringify({ scope: "ai_engine", event: "evidence_collect_error", jobId: (job as any).id?.slice(0,8) || "", error: (e instanceof Error ? e.message : String(e)).slice(0,120) }))
       }
 
-      const aiResult = await enrichJobWithAI(job as any)
+      const aiResult = await enrichJobWithAI(job as any, { fresh: options.fresh === true })
       const intelligence = aiResult.intelligence
       const diags = (aiResult as any).diags || []
 

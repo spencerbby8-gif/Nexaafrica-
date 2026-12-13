@@ -131,24 +131,108 @@ $$;
 -- SELECT on auth.users, which turned an anonymous insert's expected 42501 into a
 -- "permission denied for table users" error. A guard must fail closed with its
 -- own error, not fail open-ish by raising an unrelated one.
+--
+-- NESTED-TRIGGER BYPASS (found by attacking this migration, then fixed here):
+--
+--   The first version of this predicate tested only (depth > 1) and (trusted
+--   role). Both are satisfiable by a postgres-owned SECURITY DEFINER trigger that
+--   a caller can *provoke* without owning it:
+--
+--       anon  ->  insert attacker_inbox
+--                 -> trigger stage1()  [SECURITY DEFINER, owner postgres, depth 1]
+--                    -> insert bridge
+--                       -> trigger stage2()  [SECURITY DEFINER, owner postgres, depth 2]
+--                          -> insert into profiles (<victim id>)   <-- ALLOWED
+--
+--   Reproduced against this file: an anonymous caller with no JWT forged a
+--   profile row for an existing user (full_name 'PWNED'). Depth is 2 and
+--   current_user is postgres at the moment the guard runs, so the old predicate
+--   said "trusted signup" about something that was not a signup.
+--
+--   Any check that infers trust from the *shape* of the call stack is therefore
+--   insufficient, because the attacker controls the shape. The fix is to stop
+--   inferring: handle_new_user() — and only it — now stamps a transaction-local
+--   marker naming the user it is creating, and the guard requires the marker to
+--   match the row being written:
+--
+--       public.nexa_mark_signup(<uuid>)   -- set by handle_new_user() only
+--
+--   The marker is scoped with set_config(..., is_local = true), so it dies with
+--   the signup transaction and cannot be planted for a later one. Executing the
+--   marker is revoked from PUBLIC, anon and authenticated, so a caller cannot set
+--   it over PostgREST. Provoking an unrelated postgres-owned trigger now fails:
+--   the chain never calls the marker, so no marker is set, so the exemption is
+--   not available — which is the desired outcome.
+--
+--   Residual, stated honestly: code that runs as the table owner can always
+--   defeat a trigger (it can `alter table ... disable trigger`). The marker
+--   removes the "induce an existing trusted function" path, which is reachable
+--   without owning the schema. It cannot defend against an attacker who can
+--   create postgres-owned functions at all. See docs/audit for the inventory
+--   query that must stay clean for this to hold.
 create or replace function public.nexa_is_trusted_signup(p_id uuid) returns boolean
 language plpgsql stable
 set search_path = public
 as $$
 begin
-  -- Nested trigger execution is the discriminator. An API caller is depth 0.
+  -- Nested trigger execution is necessary but NOT sufficient: an attacker can
+  -- provoke a nested trigger chain of their choosing (see header).
   if coalesce(pg_trigger_depth() <= 1, true) then
     return false;
   end if;
 
   -- The executing role must be one that can already write auth.users.
-  return coalesce(
+  if not coalesce(
     current_user in ('postgres', 'service_role', 'supabase_auth_admin'),
+    false
+  ) then
+    return false;
+  end if;
+
+  -- The decisive check: the signup transaction marked THIS id. Without the
+  -- marker the call is not a signup, however trustworthy the stack looks.
+  return coalesce(
+    nullif(current_setting('nexa.signup_user', true), '') = p_id::text,
     false
   );
 exception
   when others then
     return false;
+end;
+$$;
+
+-- Called by handle_new_user() only. Transaction-local: the marker cannot outlive
+-- the signup transaction it was set in.
+create or replace function public.nexa_mark_signup(p_id uuid) returns void
+language plpgsql
+set search_path = public
+as $$
+begin
+  if p_id is null then
+    return;
+  end if;
+  perform set_config('nexa.signup_user', p_id::text, true);
+end;
+$$;
+
+-- The marker is an internal mechanism, not an API. Without this revoke it would
+-- be executable by anon/authenticated over PostgREST (functions in `public` are
+-- executable by PUBLIC by default) and the exemption would be self-service.
+revoke all on function public.nexa_mark_signup(uuid) from public;
+revoke all on function public.nexa_mark_signup(uuid) from anon, authenticated;
+
+-- handle_new_user() is the ONLY trusted caller. It keeps its original behaviour
+-- exactly (same insert, same on-conflict, same coalesce) and gains one statement
+-- that stamps the marker before writing the profile. Replaced here rather than in
+-- a separate migration because the exemption is not sound without it.
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public.nexa_mark_signup(new.id);
+  insert into public.profiles (id, full_name)
+  values (new.id, coalesce(new.raw_user_meta_data->>'full_name', new.raw_user_meta_data->>'name'))
+  on conflict (id) do nothing;
+  return new;
 end;
 $$;
 

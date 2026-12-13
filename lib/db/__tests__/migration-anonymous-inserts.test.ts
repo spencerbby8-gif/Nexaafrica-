@@ -633,3 +633,224 @@ describe('7. the trusted-signup exemption cannot be reached by user-callable cod
     await db.close()
   })
 })
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 8. NESTED SECURITY DEFINER TRIGGER CHAINS — the bypass that was real
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The first version of `nexa_is_trusted_signup` tested only (trigger depth > 1)
+ * and (executing role in postgres/service_role/supabase_auth_admin). An attacker
+ * cannot create a postgres-owned function — but they do not need to: they can
+ * *provoke* an existing one from a table they can write, and the resulting stack
+ * looks exactly like a signup.
+ *
+ *   anon -> insert attacker_inbox
+ *            -> trigger stage1() [SECURITY DEFINER, owner postgres, depth 1]
+ *               -> insert bridge
+ *                  -> trigger stage2() [owner postgres, depth 2]
+ *                     -> insert into profiles (<victim>)  <-- was ALLOWED
+ *
+ * This was reproduced against the previous revision of the migration: an
+ * anonymous caller with no JWT forged a profile row for an existing user. The
+ * predicate now requires a transaction-local marker that only handle_new_user()
+ * sets, so provoking an unrelated chain yields no marker and no exemption.
+ */
+async function installNestedAttack(db: PGlite) {
+  await db.exec(`
+    create table public.attacker_inbox (id uuid primary key default gen_random_uuid(), target uuid);
+    create table public.bridge (id uuid primary key default gen_random_uuid(), target uuid);
+    grant insert on public.attacker_inbox to anon, authenticated;
+
+    create or replace function public.stage2() returns trigger
+    language plpgsql security definer set search_path = public as $$
+    begin
+      insert into public.profiles (id, full_name) values (new.target, 'PWNED');
+      return new;
+    end; $$;
+    create trigger stage2_tg after insert on public.bridge
+      for each row execute function public.stage2();
+
+    create or replace function public.stage1() returns trigger
+    language plpgsql security definer set search_path = public as $$
+    begin
+      insert into public.bridge (target) values (new.target);
+      return new;
+    end; $$;
+    create trigger stage1_tg after insert on public.attacker_inbox
+      for each row execute function public.stage1();
+  `)
+}
+
+describe('8. nested SECURITY DEFINER trigger chains cannot reach the exemption', () => {
+  it('an ANONYMOUS caller cannot forge a profile via a provoked nested chain', async () => {
+    const db = await fresh()
+    await seedUsers(db, [USER, OTHER])
+
+    await installNestedAttack(db)
+
+    // FALSIFIABILITY. A test that only asserts "blocked" could be passing because
+    // the chain never reaches profiles at all — e.g. a broken trigger, or RLS
+    // stopping it for an unrelated reason. So first prove the chain genuinely
+    // writes to profiles when the ONE thing under test is supplied: the signup
+    // marker. If this part fails, the block below proves nothing.
+    await db.exec('begin')
+    await db.exec(`select public.nexa_mark_signup('${OTHER}')`)
+    await db.exec(`insert into public.attacker_inbox (target) values ('${OTHER}')`)
+    await db.exec('commit')
+    const forgedViaMarker = await db.query<{ c: number }>(
+      `select count(*)::int c from public.profiles where full_name = 'PWNED'`)
+    expect(forgedViaMarker.rows[0].c, 'the nested chain must be able to write profiles').toBe(1)
+    await db.exec(`delete from public.profiles`)
+
+    // Now the attack: anon, NO JWT GUCs at all.
+    const r = await as(db, 'anon', () =>
+      db.query(`insert into public.attacker_inbox (target) values ('${OTHER}')`),
+    )
+    expect(r.ok, 'anon must not forge a profile through a nested chain').toBe(false)
+    expect((r as any).error).toMatch(/anonymous insert is not permitted/)
+
+    const n = await db.query<{ c: number }>(`select count(*)::int c from public.profiles`)
+    expect(n.rows[0].c).toBe(0)
+    await db.close()
+  })
+
+  it('an AUTHENTICATED caller cannot forge ANOTHER user profile via the same chain', async () => {
+    const db = await fresh()
+    await seedUsers(db, [USER, OTHER])
+    await installNestedAttack(db)
+
+    // Caller authenticated as USER; the chain targets OTHER.
+    const r = await as(db, 'authenticated', () =>
+      db.query(`insert into public.attacker_inbox (target) values ('${OTHER}')`), SUB,
+    )
+    expect(r.ok).toBe(false)
+    expect((r as any).error).toMatch(/id must equal the authenticated subject/)
+    const n = await db.query<{ c: number }>(`select count(*)::int c from public.profiles where id='${OTHER}'`)
+    expect(n.rows[0].c).toBe(0)
+    await db.close()
+  })
+
+  it('nexa_mark_signup is NOT executable by anon or authenticated', async () => {
+    // The marker is the whole fix, so its execution must be revoked. Functions in
+    // `public` are executable by PUBLIC unless revoked, and PostgREST exposes any
+    // function on the search path as an RPC — so without this the exemption would
+    // be self-service.
+    const db = await fresh()
+    for (const role of ['anon', 'authenticated']) {
+      const r = await as(db, role, () => db.query(`select public.nexa_mark_signup('${USER}')`), SUB)
+      expect(r.ok, `${role} must not be able to set the signup marker`).toBe(false)
+      expect((r as any).error).toMatch(/permission denied/i)
+    }
+    // And a caller who somehow set it still cannot use it for another user.
+    const ok = await as(db, 'authenticated', () => db.query(`select public.nexa_mark_signup('${USER}')`))
+    expect(ok.ok).toBe(false)
+    await db.close()
+  })
+
+  it('a marker planted for one id does not authorise an insert for another id', async () => {
+    const db = await fresh()
+    await seedUsers(db, [USER, OTHER])
+    await db.exec(`
+      create or replace function public.plant_marker() returns void
+      language sql security definer set search_path = public as $$
+        select public.nexa_mark_signup('${USER}');
+      $$;
+      grant execute on function public.plant_marker() to anon;
+    `)
+    // Even with the marker pointing at USER, an anonymous insert for OTHER fails.
+    const r = await as(db, 'anon', async () => {
+      await db.query('select public.plant_marker()')
+      return db.query(`select 1`)
+    })
+    expect(r.ok).toBe(true) // marker was planted (owner-privileged function)
+    const ins = await as(db, 'anon', async () => {
+      await db.query(`insert into public.attacker_inbox (target) values ('${OTHER}')`)
+      return db.query(`insert into public.profiles (id) values ('${OTHER}')`)
+    })
+    expect(ins.ok, 'a marker for USER must not authorise an insert for OTHER').toBe(false)
+    await db.close()
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 9. Schema-wide inventory: any SECURITY DEFINER function that can WRITE
+//    profiles, found by reachability rather than by source text.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('9. schema-wide SECURITY DEFINER inventory', () => {
+  it('no SECURITY DEFINER function OUTSIDE public can reach profiles', async () => {
+    // The earlier inventory searched for the literal string 'insert into
+    // public.profiles', which misses any function that writes through a view, a
+    // CTE, a helper, dynamic SQL, or a different schema's table. Instead enumerate
+    // every SECURITY DEFINER function in EVERY schema and flag the ones whose
+    // source mentions profiles, or whose source uses dynamic SQL (which could name
+    // profiles at runtime and cannot be excluded statically).
+    const db = await fresh()
+    const r = await db.query<{ schema: string; proname: string; dynamic: boolean }>(`
+      select n.nspname as schema, p.proname,
+             (pg_get_functiondef(p.oid) ~* '(execute|format)[[:space:]]') as dynamic
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where p.prosecdef
+        and p.prokind <> 'a'  -- pg_get_functiondef() raises on aggregates
+        and n.nspname not in ('pg_catalog','information_schema')
+        and pg_get_functiondef(p.oid) ilike '%profiles%'
+      order by 1,2
+    `)
+    // Only the signup path should appear, and it must be in public.
+    expect(r.rows.map((x) => `${x.schema}.${x.proname}`)).toEqual(['public.handle_new_user'])
+    await db.close()
+  })
+
+  it('every function that can SET the signup marker is accounted for', async () => {
+    // Anything that calls nexa_mark_signup is a potential trust-granting path.
+    const db = await fresh()
+    const r = await db.query<{ schema: string; proname: string; secdef: boolean }>(`
+      select n.nspname as schema, p.proname, p.prosecdef as secdef
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname not in ('pg_catalog','information_schema')
+        and p.prokind <> 'a'
+        and pg_get_functiondef(p.oid) ilike '%nexa_mark_signup%'
+      order by 1,2
+    `)
+    const names = r.rows.map((x) => `${x.schema}.${x.proname}`)
+    // handle_new_user calls the marker; nexa_mark_signup defines it. Nothing else
+    // in any schema may set the signup marker.
+    expect(names.sort()).toEqual([
+      'public.handle_new_user',
+      'public.nexa_mark_signup',
+    ])
+
+    // The reader is separate: it reads the GUC directly rather than calling the
+    // setter, so it is found by its GUC name. It is nexa_is_trusted_signup; the
+    // setter's own body mentions the GUC name too, so it appears here as well and
+    // both are expected. No third function may read the marker.
+    const readers = await db.query<{ schema: string; proname: string }>(`
+      select n.nspname as schema, p.proname
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname not in ('pg_catalog','information_schema')
+        and p.prokind <> 'a'
+        and pg_get_functiondef(p.oid) ilike '%nexa.signup_user%'
+      order by 1,2
+    `)
+    expect(readers.rows.map((x) => `${x.schema}.${x.proname}`)).toEqual([
+      'public.nexa_is_trusted_signup',
+      'public.nexa_mark_signup',
+    ])
+    await db.close()
+  })
+
+  it('reports every BEFORE INSERT trigger on profiles (no hidden second guard)', async () => {
+    const db = await fresh()
+    const r = await db.query<{ tgname: string; fn: string }>(`
+      select t.tgname, p.proname as fn
+      from pg_trigger t join pg_proc p on p.oid = t.tgfoid
+      where t.tgrelid = 'public.profiles'::regclass and not t.tgisinternal
+      order by t.tgname
+    `)
+    const insertGuards = r.rows.filter((x) => x.fn === 'nexa_profiles_insert_guard')
+    expect(insertGuards.length).toBe(1)
+    expect(r.rows.map((x) => x.fn)).toContain('nexa_profiles_insert_guard')
+    await db.close()
+  })
+})

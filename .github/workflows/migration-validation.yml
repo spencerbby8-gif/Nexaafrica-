@@ -1,0 +1,134 @@
+name: Migration validation (local Supabase)
+
+# Validates supabase/migrations/20261212000000_hardening_anonymous_inserts.sql
+# against a REAL local Supabase stack: real Postgres, real GoTrue, real PostgREST.
+#
+# Why a GitHub runner: the agent sandbox has no container runtime (CapEff 0), and
+# Supabase Branching is a paid feature this org does not have. A GitHub-hosted
+# runner is a clean VM with Docker preinstalled, and this repository is public, so
+# the standard (free) runner is sufficient.
+#
+# This workflow NEVER talks to a hosted Supabase project. `supabase start` runs the
+# whole stack locally; there are no project secrets and no production credentials
+# anywhere in this file.
+
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/**'
+      - '.github/workflows/migration-validation.yml'
+      - 'scripts/ci/**'
+  workflow_dispatch:
+
+concurrency:
+  group: migration-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Real GoTrue signup against the migrated schema
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Show versions
+        run: |
+          supabase --version
+          docker --version
+          docker info --format '{{.ServerVersion}}'
+
+      # The repo has no supabase/config.toml; generate one so `supabase start`
+      # knows what to run. We only need db + auth + rest for this validation.
+      - name: Initialise local stack config
+        run: |
+          if [ ! -f supabase/config.toml ]; then
+            supabase init --force
+          fi
+          # Trim the stack to what the test needs: faster, and fewer moving parts.
+          python3 - <<'PY'
+          import re, pathlib
+          p = pathlib.Path('supabase/config.toml')
+          s = p.read_text()
+          for section, enabled in [('storage', 'false'), ('realtime', 'false'),
+                                   ('edge_runtime', 'false'), ('studio', 'false'),
+                                   ('inbucket', 'false'), ('analytics', 'false')]:
+              s = re.sub(rf'(?m)^\[{section}\][^\n]*\n', f'[{section}]\nenabled = {enabled}\n', s)
+          p.write_text(s)
+          print(s[:400])
+          PY
+
+      - name: Start local Supabase
+        run: |
+          supabase start
+          supabase status
+
+      # Export the LOCAL stack's keys for the validator. They come from the
+      # running container, not from repository secrets — nothing here is a
+      # production credential.
+      - name: Export local stack keys
+        run: |
+          supabase status -o env > /tmp/supabase.env
+          cat /tmp/supabase.env | sed 's/=.*/=<redacted>/'
+          # CLI versions differ on the variable names; normalise to what the
+          # validator expects.
+          eval "$(cat /tmp/supabase.env)"
+          {
+            echo "SUPABASE_ANON_KEY=${ANON_KEY:-$PUBLISHABLE_KEY}"
+            echo "SUPABASE_SERVICE_ROLE_KEY=${SERVICE_ROLE_KEY:-$SECRET_KEY}"
+            echo "SUPABASE_LOCAL_URL=${API_URL:-http://127.0.0.1:54321}"
+            echo "SUPABASE_DB_URL=${DB_URL:-postgresql://postgres:postgres@127.0.0.1:54322/postgres}"
+          } >> "$GITHUB_ENV"
+
+      - name: Apply every migration, including the one under test
+        run: |
+          # `migration up` applies supabase/migrations/ in filename order to the
+          # LOCAL database only.
+          supabase migration up --local
+          echo "--- migrations applied ---"
+          supabase migration list --local
+
+      - name: Install test client dependencies
+        run: |
+          python3 -m pip install --quiet --upgrade pip
+          python3 -m pip install --quiet requests
+
+      # The actual validation. This signs up through GoTrue over HTTP — NOT by
+      # inserting into auth.users — and reads back the real execution context.
+      - name: Real GoTrue signup + execution-context capture
+        env:
+          SUPABASE_ANON_KEY: ${{ env.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ env.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_LOCAL_URL: ${{ env.SUPABASE_LOCAL_URL }}
+          SUPABASE_DB_URL: ${{ env.SUPABASE_DB_URL }}
+        run: |
+          command -v psql || (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client)
+          python3 scripts/ci/validate_local_supabase.py
+
+      - name: Dump the proof artefact
+        if: always()
+        run: |
+          echo "=== result json ==="
+          cat artifacts/migration-validation.json 2>/dev/null || echo "(no artefact)"
+
+      - name: Upload proof artefact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: migration-validation
+          path: artifacts/
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Stop local Supabase
+        if: always()
+        run: supabase stop --no-backup || true

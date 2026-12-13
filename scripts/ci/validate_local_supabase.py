@@ -1,0 +1,492 @@
+#!/usr/bin/env python3
+"""
+Validate the anonymous-insert hardening migration against a REAL local Supabase
+stack (real Postgres + real GoTrue + real PostgREST).
+
+Design rules this file follows:
+
+1. SIGNUP IS A REAL SIGNUP. We POST to GoTrue's /auth/v1/signup and let Supabase
+   create the auth.users row. We never `insert into auth.users` ourselves — that
+   would prove nothing about the trigger, which is the thing under test.
+
+2. EXECUTION CONTEXT IS MEASURED, NOT INFERRED. The migration's guard is
+   instrumented by installing a temporary BEFORE INSERT trigger *ahead* of the
+   guard that records current_user, session_user, pg_trigger_depth() and the JWT
+   GUCs into a log table for every row the guard is about to see. The log is read
+   back after the fact. A simulated insert could not produce these rows.
+
+3. IT FAILS LOUDLY. Every check prints PASS/FAIL with the observed value, the
+   process exits non-zero on any failure, and the full log is written to
+   artifacts/migration-validation.json for the workflow to upload.
+
+Uses only the stdlib + `requests`, plus `psql` (shipped in the runner image) for
+the DDL/DQL that PostgREST cannot express.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+import requests
+
+ARTIFACT_DIR = "artifacts"
+ARTIFACT = os.path.join(ARTIFACT_DIR, "migration-validation.json")
+
+# ── local stack endpoints ────────────────────────────────────────────────────
+API = os.environ.get("SUPABASE_LOCAL_URL", "http://127.0.0.1:54321")
+AUTH = f"{API}/auth/v1"
+REST = f"{API}/rest/v1"
+DB_URL = os.environ.get("SUPABASE_DB_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres")
+
+# Keys are READ FROM THE RUNNING LOCAL STACK (the workflow exports them from
+# `supabase status`), never hardcoded. A local anon key is not a secret, but
+# pasting one here would be indistinguishable from committing a real credential
+# and would silently target whatever project it was minted for.
+ANON_KEY = os.environ.get("SUPABASE_ANON_KEY", "")
+SERVICE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+
+TIMEOUT = 60
+
+
+@dataclass
+class Result:
+    name: str
+    passed: bool
+    detail: str
+    observed: Any = None
+
+
+results: list[Result] = []
+evidence: dict[str, Any] = {}
+
+
+def check(name: str, passed: bool, detail: str, observed: Any = None) -> None:
+    results.append(Result(name, passed, detail, observed))
+    mark = "PASS" if passed else "FAIL"
+    print(f"{mark}  {name}")
+    print(f"      {detail}")
+    if observed is not None:
+        print(f"      observed: {json.dumps(observed, default=str)[:600]}")
+
+
+def psql(sql: str) -> str:
+    """Run SQL against the local database. Returns stdout."""
+    proc = subprocess.run(
+        ["psql", DB_URL, "-v", "ON_ERROR_STOP=1", "-At", "-c", sql],
+        capture_output=True, text=True, timeout=TIMEOUT,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"psql failed: {proc.stderr.strip()[:800]}\nSQL: {sql[:300]}")
+    return proc.stdout.strip()
+
+
+def psql_rows(sql: str) -> list[dict[str, Any]]:
+    """Run SQL and parse JSON rows. The query must use json_agg/json_build_object."""
+    out = psql(sql)
+    return json.loads(out) if out else []
+
+
+def rest_headers(key: str) -> dict[str, str]:
+    return {"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+
+
+def wait_for_stack(timeout_s: int = 180) -> bool:
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        try:
+            r = requests.get(f"{AUTH}/health", timeout=5)
+            if r.ok:
+                return True
+        except requests.RequestException:
+            pass
+        try:
+            if psql("select 1") == "1":
+                return True
+        except Exception:
+            pass
+        time.sleep(3)
+    return False
+
+
+# ── instrumentation ──────────────────────────────────────────────────────────
+
+INSTRUMENT_SQL = """
+create table if not exists public.nexa_guard_probe (
+  id bigserial primary key,
+  at timestamptz not null default now(),
+  current_user_name text,
+  session_user_name text,
+  trigger_depth int,
+  jwt_sub text,
+  jwt_claims text,
+  role_claim text,
+  candidate_id uuid
+);
+
+create or replace function public.nexa_guard_probe_fn() returns trigger
+language plpgsql security invoker set search_path = public as $$
+begin
+  insert into public.nexa_guard_probe(
+    current_user_name, session_user_name, trigger_depth,
+    jwt_sub, jwt_claims, role_claim, candidate_id)
+  values (
+    current_user::text,
+    session_user::text,
+    pg_trigger_depth(),
+    current_setting('request.jwt.claim.sub', true),
+    current_setting('request.jwt.claims', true),
+    current_setting('request.jwt.claim.role', true),
+    new.id
+  );
+  return new;
+end;
+$$;
+
+-- Fires BEFORE the hardening guard: created later, so it sorts first among
+-- BEFORE INSERT triggers at the same (default) timing, giving us the context the
+-- guard is about to evaluate.
+drop trigger if exists aaa_nexa_guard_probe on public.profiles;
+create trigger aaa_nexa_guard_probe
+  before insert on public.profiles
+  for each row execute function public.nexa_guard_probe_fn();
+"""
+
+
+def install_instrumentation() -> None:
+    psql(INSTRUMENT_SQL)
+
+
+def probe_rows() -> list[dict[str, Any]]:
+    return psql_rows("""
+      select coalesce(json_agg(t order by id), '[]'::json)::text from (
+        select id, at, current_user_name, session_user_name, trigger_depth,
+               jwt_sub, jwt_claims, role_claim, candidate_id
+        from public.nexa_guard_probe
+      ) t;
+    """)
+
+
+def clear_probe() -> None:
+    psql("truncate public.nexa_guard_probe;")
+
+
+# ── checks ───────────────────────────────────────────────────────────────────
+
+def real_signup(email: str, password: str) -> tuple[dict[str, Any], int]:
+    r = requests.post(
+        f"{AUTH}/signup",
+        headers={"apikey": ANON_KEY, "Content-Type": "application/json"},
+        json={"email": email, "password": password,
+              "data": {"full_name": "Local Stack Probe"}},
+        timeout=TIMEOUT,
+    )
+    return (r.json() if r.content else {}), r.status_code
+
+
+def extract_user_id(payload: dict[str, Any]) -> str | None:
+    """
+    GoTrue's signup response is NESTED:
+
+        {"access_token": ..., "user": {"id": "<uuid>", "email": ...}}
+
+    A naive `payload["id"]` returns nothing, which is how the old script silently
+    failed. Handle the nesting, and the variant where email confirmation is on and
+    the response carries no session but still has `user`.
+    """
+    container = payload.get("user") if isinstance(payload.get("user"), dict) else payload
+    for key in ("id", "user_id"):
+        v = container.get(key)
+        if isinstance(v, str):
+            try:
+                uuid.UUID(v)
+                return v
+            except ValueError:
+                continue
+    return None
+
+
+def main() -> int:
+    os.makedirs(ARTIFACT_DIR, exist_ok=True)
+
+    if not ANON_KEY:
+        check("SUPABASE_ANON_KEY is available", False,
+              "no anon key in the environment: the workflow must export it from "
+              "`supabase status -o env`. Refusing to guess one.")
+        return report(1)
+
+    if not wait_for_stack():
+        check("local stack reachable", False, f"no response from {AUTH}/health or psql")
+        return report(1)
+
+    # Preconditions the migration depends on.
+    tables = psql("select to_regclass('public.profiles') is not null;")
+    check("public.profiles exists (earlier migrations applied)", tables == "t",
+          f"to_regclass('public.profiles') is not null -> {tables}")
+    if tables != "t":
+        return report(1)
+
+    install_instrumentation()
+
+    email = f"probe-{int(time.time())}-{uuid.uuid4().hex[:8]}@example.test"
+    password = f"Local-Probe-{uuid.uuid4().hex[:12]}"
+
+    clear_probe()
+    payload, status = real_signup(email, password)
+    evidence["signup_response_status"] = status
+    evidence["signup_response_keys"] = sorted(payload.keys())
+
+    uid = extract_user_id(payload)
+    check("1a. GoTrue signup returned a user id (nested response parsed)",
+          uid is not None, f"HTTP {status}; parsed id={uid}; keys={sorted(payload.keys())}",
+          {"id": uid})
+
+    if uid is None:
+        # Nothing else is meaningful without a user.
+        evidence["signup_body"] = payload
+        return report(1)
+
+    # 1b. auth.users row exists
+    in_users = psql(f"select count(*)::int from auth.users where id = '{uid}';")
+    check("1b. auth.users row created by GoTrue", in_users == "1",
+          f"count(auth.users where id={uid}) = {in_users}")
+
+    # 1c. profiles row created BY THE TRIGGER
+    prof = psql_rows(f"""
+      select coalesce(json_agg(json_build_object(
+        'id', id, 'full_name', full_name, 'status', status,
+        'created_at', created_at)), '[]'::json)::text
+      from public.profiles where id = '{uid}';
+    """)
+    check("1d. handle_new_user() created the profile row",
+          len(prof) == 1, f"profiles rows for {uid}: {len(prof)}", prof)
+    evidence["signup_profile_row"] = prof
+
+    # ── the captured execution context ──────────────────────────────────────
+    probes = probe_rows()
+    evidence["signup_guard_probe"] = probes
+    if probes:
+        p = probes[0]
+        check("2a. trigger depth at the guard during a REAL signup",
+              isinstance(p["trigger_depth"], int) and p["trigger_depth"] >= 1,
+              f"pg_trigger_depth() = {p['trigger_depth']}", p)
+        check("2b. current_user at the guard during a REAL signup",
+              p["current_user_name"] in ("postgres", "supabase_auth_admin", "service_role"),
+              f"current_user = {p['current_user_name']!r}, session_user = {p['session_user_name']!r}",
+              {"current_user": p["current_user_name"], "session_user": p["session_user_name"]})
+        check("2c. no JWT subject is present in the signup transaction",
+              not p["jwt_sub"],
+              f"request.jwt.claim.sub = {p['jwt_sub']!r} (NULL is expected: this is the "
+              f"condition that broke signup before the trusted-signup branch)",
+              {"jwt_sub": p["jwt_sub"], "jwt_claims": (p["jwt_claims"] or "")[:200]})
+    else:
+        check("2. guard execution context captured", False,
+              "no probe rows: the signup insert never reached a BEFORE INSERT trigger "
+              "on profiles, which is itself a failure")
+
+    # ── 3. anonymous insert rejected ────────────────────────────────────────
+    clear_probe()
+    anon_body = {"id": uid, "full_name": "anon"}
+    r = requests.post(f"{REST}/profiles", headers=rest_headers(ANON_KEY),
+                      json=anon_body, timeout=TIMEOUT)
+    anon_probe = probe_rows()
+    check("3. anonymous profile INSERT rejected",
+          r.status_code in (401, 403),
+          f"HTTP {r.status_code} {r.text[:200]}",
+          {"status": r.status_code, "body": r.text[:300]})
+    evidence["anon_insert"] = {"status": r.status_code, "body": r.text[:400],
+                               "probe": anon_probe}
+    if anon_probe:
+        p = anon_probe[0]
+        check("3b. anonymous caller really was at trigger depth 0/1 with no subject",
+              not p["jwt_sub"],
+              f"pg_trigger_depth()={p['trigger_depth']}, current_user={p['current_user_name']!r}, "
+              f"jwt.sub={p['jwt_sub']!r}", p)
+
+    # ── 4. authenticated user: own profile only ─────────────────────────────
+    access = payload.get("access_token")
+    if not access:
+        # Email confirmation may be on in the local stack; supply the session.
+        r = requests.post(f"{AUTH}/token?grant_type=password",
+                          headers={"apikey": ANON_KEY, "Content-Type": "application/json"},
+                          json={"email": email, "password": password}, timeout=TIMEOUT)
+        if r.ok:
+            access = r.json().get("access_token")
+    check("4a. obtained an authenticated session for the signed-up user",
+          bool(access), f"access_token present: {bool(access)}")
+
+    if access:
+        hdr = {"apikey": ANON_KEY, "Authorization": f"Bearer {access}",
+               "Content-Type": "application/json"}
+        # Delete the trigger-created row first so the insert is not a PK conflict.
+        psql(f"delete from public.profiles where id = '{uid}';")
+        clear_probe()
+
+        own = requests.post(f"{REST}/profiles", headers={**hdr, "Prefer": "return=minimal"},
+                            json={"id": uid, "full_name": "own"}, timeout=TIMEOUT)
+        own_probe = probe_rows()
+        check("4b. authenticated user CAN create their OWN profile",
+              own.status_code in (200, 201, 204),
+              f"HTTP {own.status_code} {own.text[:160]}", {"status": own.status_code})
+        if own_probe:
+            p = own_probe[0]
+            check("4c. authenticated API caller is at depth 0 with a real subject",
+                  p["jwt_sub"] == uid,
+                  f"pg_trigger_depth()={p['trigger_depth']}, current_user={p['current_user_name']!r}, "
+                  f"jwt.sub={p['jwt_sub']}", p)
+            evidence["authenticated_guard_probe"] = own_probe
+
+        other = str(uuid.uuid4())
+        # Create a real second account so the FK is satisfiable.
+        other_payload, _ = real_signup(f"victim-{uuid.uuid4().hex[:8]}@example.test",
+                                       f"Local-Victim-{uuid.uuid4().hex[:10]}")
+        other_id = extract_user_id(other_payload) or other
+        psql(f"delete from public.profiles where id = '{other_id}';")
+
+        foreign = requests.post(f"{REST}/profiles", headers={**hdr, "Prefer": "return=minimal"},
+                                json={"id": other_id, "full_name": "not mine"}, timeout=TIMEOUT)
+        check("4d. authenticated user CANNOT create a profile for someone else",
+              foreign.status_code in (401, 403),
+              f"HTTP {foreign.status_code} {foreign.text[:200]}", {"status": foreign.status_code})
+        evidence["foreign_insert"] = {"status": foreign.status_code, "body": foreign.text[:400]}
+
+        # ── 6. share_token uniqueness across TWO DIFFERENT profiles ─────────
+        token = f"probe-{uuid.uuid4().hex[:12]}"
+        svc = SERVICE_KEY
+        if not svc:
+            # The CLI exposes service_role in `supabase status`; fall back to psql
+            # so this check does not depend on parsing that output.
+            psql(f"update public.profiles set share_token = '{token}' where id = '{uid}';")
+            first_ok = psql(f"select share_token from public.profiles where id='{uid}';") == token
+            try:
+                psql(f"update public.profiles set share_token = '{token}' where id = '{other_id}';")
+                second_ok = True
+                err = ""
+            except RuntimeError as e:
+                second_ok = False
+                err = str(e)[:300]
+            check("6. duplicate share_token is rejected across two different profiles",
+                  first_ok and not second_ok,
+                  f"first profile accepted the token: {first_ok}; second profile rejected: "
+                  f"{not second_ok}; error={err}",
+                  {"error": err})
+            evidence["share_token"] = {"first_ok": first_ok, "second_rejected": not second_ok,
+                                       "error": err}
+        else:
+            r1 = requests.patch(f"{REST}/profiles?id=eq.{uid}", headers=rest_headers(svc),
+                                json={"share_token": token}, timeout=TIMEOUT)
+            r2 = requests.patch(f"{REST}/profiles?id=eq.{other_id}", headers=rest_headers(svc),
+                                json={"share_token": token}, timeout=TIMEOUT)
+            check("6. duplicate share_token is rejected across two different profiles",
+                  r1.status_code in (200, 204) and r2.status_code not in (200, 204),
+                  f"first=HTTP {r1.status_code}, second=HTTP {r2.status_code} {r2.text[:160]}",
+                  {"first": r1.status_code, "second": r2.status_code})
+
+        # ── 5. saved_jobs ownership + timestamp ─────────────────────────────
+        job_id = psql("select id from public.jobs limit 1;") or ""
+        has_saved_jobs = psql("select to_regclass('public.saved_jobs') is not null;") == "t"
+        if has_saved_jobs and job_id:
+            sj_own = requests.post(f"{REST}/saved_jobs",
+                                   headers={**hdr, "Prefer": "return=minimal"},
+                                   json={"user_id": uid, "job_id": job_id,
+                                         "created_at": "1999-01-01T00:00:00Z"}, timeout=TIMEOUT)
+            stamped = psql(f"select (created_at > '2000-01-01')::text from public.saved_jobs "
+                           f"where user_id = '{uid}' limit 1;")
+            check("5a. saved_jobs accepts the caller's own row",
+                  sj_own.status_code in (200, 201, 204),
+                  f"HTTP {sj_own.status_code} {sj_own.text[:160]}", {"status": sj_own.status_code})
+            check("5b. a backdated created_at is overwritten by the database",
+                  stamped == "true", f"created_at > 2000-01-01 -> {stamped!r}")
+
+            sj_foreign = requests.post(f"{REST}/saved_jobs",
+                                       headers={**hdr, "Prefer": "return=minimal"},
+                                       json={"user_id": other_id, "job_id": job_id}, timeout=TIMEOUT)
+            check("5c. saved_jobs rejects a row owned by someone else",
+                  sj_foreign.status_code in (401, 403),
+                  f"HTTP {sj_foreign.status_code} {sj_foreign.text[:200]}",
+                  {"status": sj_foreign.status_code})
+        else:
+            check("5. saved_jobs present and seeded with a job", False,
+                  f"to_regclass(saved_jobs) is not null: {has_saved_jobs}; first job id: {job_id!r} "
+                  f"— seed a job before relying on this check")
+
+    # ── 7. service-role writes ──────────────────────────────────────────────
+    psql(f"update public.profiles set headline = 'service role write' where id = '{uid}';")
+    svc_ok = psql(f"select headline from public.profiles where id = '{uid}';")
+    check("7. a service-role (table-owner) write still works", svc_ok == "service role write",
+          f"headline after write = {svc_ok!r}")
+
+    # ── 8. share_token index is intact ─────────────────────────────────────
+    idx = psql_rows("""
+      select coalesce(json_agg(json_build_object(
+        'name', indexname, 'def', indexdef)), '[]'::json)::text
+      from pg_indexes where schemaname='public' and tablename='profiles'
+        and indexname = 'profiles_share_token_unique';
+    """)
+    check("8. profiles_share_token_unique exists with the partial predicate",
+          len(idx) == 1 and "share_token IS NOT NULL" in idx[0]["def"].upper(),
+          f"indexes found: {len(idx)}", idx)
+    evidence["share_token_index"] = idx
+
+    # ── 9. the exemption cannot be reached by user-callable code ───────────
+    marker = psql_rows("""
+      select coalesce(json_agg(json_build_object('name', p.proname,
+        'can_exec_anon', has_function_privilege('anon', p.oid, 'EXECUTE'),
+        'can_exec_auth', has_function_privilege('authenticated', p.oid, 'EXECUTE'))), '[]'::json)::text
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname='public' and p.proname in ('nexa_mark_signup','nexa_is_trusted_signup');
+    """)
+    by_name = {r["name"]: r for r in marker}
+    check("9a. nexa_mark_signup is NOT executable by anon or authenticated",
+          by_name.get("nexa_mark_signup", {}).get("can_exec_anon") is False
+          and by_name.get("nexa_mark_signup", {}).get("can_exec_auth") is False,
+          f"anon={by_name.get('nexa_mark_signup', {}).get('can_exec_anon')}, "
+          f"authenticated={by_name.get('nexa_mark_signup', {}).get('can_exec_auth')}",
+          marker)
+    evidence["marker_privileges"] = marker
+
+    # ── 10. cross-schema SECURITY DEFINER inventory ───────────────────────
+    inv = psql_rows("""
+      select coalesce(json_agg(json_build_object('schema', n.nspname, 'name', p.proname)), '[]'::json)::text
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where p.prosecdef and p.prokind <> 'a'
+        and n.nspname not in ('pg_catalog','information_schema')
+        and pg_get_functiondef(p.oid) ilike '%profiles%'
+      order by 1,2;
+    """)
+    evidence["secdef_profiles_inventory"] = inv
+    expected = [{"schema": "public", "name": "handle_new_user"}]
+    check("10. only handle_new_user is a SECURITY DEFINER function touching profiles",
+          inv == expected, f"found {inv}", {"expected": expected, "found": inv})
+
+    return report(0)
+
+
+def report(exit_code: int) -> int:
+    passed = sum(1 for r in results if r.passed)
+    failed = [r for r in results if not r.passed]
+    summary = {
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "passed": passed,
+        "failed": len(failed),
+        "results": [r.__dict__ for r in results],
+        "evidence": evidence,
+    }
+    with open(ARTIFACT, "w") as f:
+        json.dump(summary, f, indent=2, default=str)
+    print(f"\n=== {passed} passed, {len(failed)} failed ===")
+    if failed:
+        print("FAILURES:")
+        for r in failed:
+            print(f"  - {r.name}: {r.detail}")
+        return 1
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

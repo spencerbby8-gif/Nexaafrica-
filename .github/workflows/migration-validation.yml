@@ -40,6 +40,12 @@ jobs:
         uses: supabase/setup-cli@v1
         with:
           version: latest
+          # Without a token the action resolves the latest release via the
+          # unauthenticated GitHub API and intermittently dies with
+          # "Failed to resolve latest Supabase CLI release: rate limit exceeded"
+          # (ninth run). The token is the workflow-scoped GITHUB_TOKEN, not a secret
+          # and not a Supabase credential.
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Show versions
         run: |

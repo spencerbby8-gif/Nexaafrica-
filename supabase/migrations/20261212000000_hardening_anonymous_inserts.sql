@@ -70,8 +70,13 @@
 --   INSERT trigger is, and something an API caller can never be. It is
 --   deliberately NOT a relaxation of the anonymous rule:
 --
---     * anon and authenticated requests execute at trigger depth 0, so they can
---       never reach it, whatever privileges they are granted;
+--     * anon and authenticated PostgREST requests execute at trigger depth 1, and
+--       a real signup measures at depth 2, so API callers can never reach it
+--       whatever privileges they are granted. (MEASURED on a real local Supabase
+--       stack, 2026-12-13: authenticated request -> depth 1, current_user
+--       'authenticated'; GoTrue signup -> depth 2, current_user 'postgres',
+--       session_user 'supabase_auth_admin'. An earlier draft of this header said
+--       depth 0, which was wrong; the conclusion is unchanged.)
 --     * it additionally requires profiles.id to name an EXISTING auth.users row,
 --       so it can only ever materialise the profile for a real signup;
 --     * it requires the executing role to be one that can already write
@@ -121,8 +126,8 @@ $$;
 --      handle_new_user), service_role, or supabase_auth_admin. An ordinary role
 --      that defines its own trigger does not qualify.
 --
--- A PostgREST request (anon or authenticated) runs at trigger depth 0 and can
--- satisfy neither condition.
+-- A PostgREST request (anon or authenticated) runs at trigger depth 1 and can
+-- satisfy neither condition (measured, see above).
 --
 -- An earlier draft also required an EXISTS check against auth.users. That was
 -- REMOVED for two reasons: `profiles.id` is already a foreign key to

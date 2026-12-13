@@ -246,3 +246,29 @@ run against real Supabase**. Two options:
    privileges already reject anonymous writes.
 
 It is **not** recommended to ship it unvalidated merely because PGlite is green.
+
+---
+
+## 10. SUPERSEDED: real Supabase validation now exists
+
+Sections 8–9 above were written when no real Supabase environment could be reached.
+That changed. See **`docs/audit/local-supabase-validation-2026-12-13.md`**.
+
+**Corrected claims.** Section 8.4 and the migration header asserted two things that
+measurement contradicted:
+
+| Claim | Measured |
+|---|---|
+| "an API caller runs at trigger depth 0" | **depth 1** for an authenticated PostgREST request (`current_user='authenticated'`, `session_user='authenticator'`) |
+| (implied) an authenticated caller's JWT subject is exposed to the guard | `request.jwt.claim.sub` is **NULL**; the subject travels in the JWT, not in that GUC |
+
+The security conclusion is unaffected and is now demonstrated rather than argued: a
+PostgREST caller is at depth 1 and the predicate requires depth > 1, so the exemption
+is out of reach before the role or marker checks run. A real signup measures at
+**depth 2** with `current_user='postgres'` and `session_user='supabase_auth_admin'`.
+The `> 1` test is load-bearing, and the trusted-signup branch is genuinely necessary —
+without it signup raises 42501.
+
+Section 9's recommendation ("validate locally first, or split the migration out")
+is now satisfied: it was validated locally, on a free GitHub runner, and passed
+22/22. The migration is still **UNAPPLIED** and this PR is still unmerged.

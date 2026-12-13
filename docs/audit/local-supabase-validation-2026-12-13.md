@@ -1,0 +1,170 @@
+# Real Supabase validation of the anonymous-insert migration
+
+**Status: EXECUTED and GREEN — 22 passed, 0 failed, 2 unrelated findings.**
+
+Workflow `Migration validation (local Supabase)` run **49120296070**, on a free
+GitHub-hosted `ubuntu-latest` runner, against a **real local Supabase stack**
+(`supabase start`: real Postgres 15, real GoTrue, real PostgREST, real Kong).
+
+No Supabase Branching. No paid resource. No hosted project. No production
+credential anywhere in the workflow — the anon/service keys are read from the
+running local container via `supabase status -o env`.
+
+## Why this environment, after two refusals
+
+| route | outcome |
+|---|---|
+| Supabase Branching | Enabled on the project, but data-plane branches are billed compute and the org's plan does not include them. **No branch created.** |
+| `supabase start` in the agent sandbox | Impossible: `CapEff: 0000000000000000`, no Docker daemon. |
+| **`supabase start` on a GitHub-hosted runner** | **Works.** The runner is a clean VM with Docker preinstalled; this repository is public, so the standard (free) runner suffices. |
+
+So the answer to the question this task asked is **yes, a free GitHub runner can run
+the full local stack** — with the caveats in §5.
+
+## 1. The measurements this task asked for
+
+Captured by a temporary BEFORE INSERT trigger (`aaa_nexa_guard_probe`) installed
+*ahead* of the hardening guard, recording the context the guard was about to
+evaluate. **Signup was a real `POST /auth/v1/signup` to GoTrue** — never a manual
+`insert into auth.users`.
+
+### During a real GoTrue signup
+
+```
+pg_trigger_depth()             = 2
+current_user                   = 'postgres'
+session_user                   = 'supabase_auth_admin'
+request.jwt.claim.sub          = NULL
+profiles row created           = 1  (status 'incomplete', full_name from metadata)
+```
+
+This is the empirical confirmation of the premise the migration asserts: inside the
+signup trigger `current_user` is `postgres` (never `service_role`) and there is no
+JWT subject. Without the trusted-signup branch, signup raises 42501 and no user can
+register.
+
+### During an authenticated PostgREST request
+
+```
+pg_trigger_depth()             = 1        (NOT 0 — an earlier doc claimed 0)
+current_user                   = 'authenticated'
+session_user                   = 'authenticator'
+request.jwt.claim.sub          = NULL     (NOT the user id — an earlier doc claimed it would be)
+```
+
+**This corrects two claims in the previous audit.** It does not weaken the security
+result; it sharpens it. A PostgREST caller sits at **depth 1**, and the predicate
+requires **depth > 1**, so the exemption is out of reach one level before the role or
+marker checks are consulted. Depth 2 is reached only by a nested trigger — as
+measured during signup. The `> 1` test is therefore doing real work, not decoration.
+
+## 2. Criteria results (run 49120296070)
+
+| # | Criterion | Result | Evidence |
+|---|---|---|---|
+| 1 | Real GoTrue signup creates `auth.users` + `profiles` | **PASS** | 1a HTTP 200, id parsed from nested `user`; 1b `count=1`; 1d profile row created with `status='incomplete'` |
+| 2 | Exemption reachable only from a real signup | **PASS** | 2a depth 2; 2b `current_user='postgres'`; 2c `jwt.sub IS NULL` |
+| 3 | Anonymous insert rejected even with permissive grants | **PASS** | HTTP 401, `42501 profiles.insert: anonymous insert is not permitted` |
+| 4 | Authenticated users create only their own profile | **PASS** | 4b own → 201; 4c depth 1, one level too shallow; 4d foreign id → 403 `id must equal the authenticated subject` |
+| 5 | `saved_jobs` ownership + timestamp | **PASS** | 5a own row accepted; 5b backdated `1999-01-01` overwritten by `now()`; 5c foreign row → 403 |
+| 6 | `share_token` uniqueness across two profiles | **PASS** | first accepted, second **different** profile rejected by `profiles_share_token_unique` |
+| 7 | Service-role writes still work | **PASS** | service-role UPDATE succeeds |
+| 8 | `share_token` index intact | **PASS** | `CREATE UNIQUE INDEX ... ON public.profiles USING btree (share_token) WHERE (share_token IS NOT NULL)` |
+| 9 | Exemption not self-service | **PASS** | `nexa_mark_signup` `anon_exec=false auth_exec=false` |
+| 10 | Only one SECURITY DEFINER function touches `profiles` | **PASS** | inventory (all schemas) = `[public.handle_new_user]` |
+
+## 3. The bypass that was real, and the fix
+
+Before this run, attacking the migration found a genuine hole. `nexa_is_trusted_signup`
+originally tested only `pg_trigger_depth() > 1` and `current_user ∈ {postgres,
+service_role, supabase_auth_admin}`. An attacker cannot create a postgres-owned
+function — but does not need to; they can *provoke* one:
+
+```
+anon → insert attacker_inbox
+         → stage1()  [SECURITY DEFINER, owner postgres, depth 1]
+            → insert bridge
+               → stage2()  [owner postgres, depth 2]
+                  → insert into profiles (<victim>)   ← was ALLOWED
+```
+
+Reproduced: an anonymous caller with no JWT forged a profile row for an existing
+user. Depth was 2 and `current_user` was `postgres`, so the old predicate called a
+non-signup a trusted signup. Any inference from the *shape* of the call stack fails
+here, because the attacker controls the shape.
+
+**Fix:** `handle_new_user()` stamps a transaction-local marker
+(`set_config('nexa.signup_user', id, true)`) and the guard requires the marker to
+equal the row's id. PROVOKING an unrelated chain sets no marker, so it grants
+nothing. `EXECUTE` on `nexa_mark_signup` is revoked from PUBLIC/anon/authenticated —
+without that revoke the exemption would have been self-service over PostgREST, since
+functions in `public` are PUBLIC-executable by default.
+
+Now covered by 33 PGlite tests including the nested chain as anon and as
+authenticated, a falsifiability check proving the chain *can* write profiles when the
+marker is supplied, and a marker-for-A-cannot-insert-B test.
+
+## 4. Repository defects found (not caused by this migration)
+
+Reported as findings, excluded from the exit code because they say nothing about the
+security fix.
+
+1. **Two pairs of migrations share a version prefix.**
+   `20260727000000_job_intelligence_system.sql` / `..._truth_intelligence_cleanup.sql`
+   and `20260728000000_orch_health_and_analytics.sql` / `..._pipeline_metadata.sql`.
+   The prefix is the ledger identity in `supabase_migrations.schema_migrations`, so
+   `supabase db push` against a fresh database dies:
+   `duplicate key value violates unique constraint "schema_migrations_pkey"`.
+2. **A view is created before its table.**
+   `20260728000000` defines a view selecting `public.ai_provider_log`, created five
+   migrations later by `20260803010000_add_ai_provider_log.sql`.
+3. **Consequence, stated plainly: this repository cannot bootstrap a fresh Supabase
+   from its own migrations.** `supabase start` applies the set during initialisation
+   and tears the containers down on any error, so the stack never comes up with
+   migrations present. The workflow works around it by giving `supabase start` an
+   empty migrations directory (held aside, then restored) and applying the files
+   itself.
+
+These are pre-existing and outside this PR's scope. They are not fixed here because
+renaming would change the ledger identity of migrations that already ran in
+production.
+
+## 5. Operational consequence of the migration itself
+
+After this migration, a plain `insert into public.profiles` **from psql is refused**,
+even as the database owner:
+
+```
+profiles.insert: anonymous insert is not permitted
+CONTEXT: PL/pgSQL function nexa_profiles_insert_guard() line 28 at RAISE
+```
+
+That is by design — a bare session is not a signup — but it means any future seed,
+repair or data fix must `set role service_role` first. This was discovered by the
+harness tripping over it, which is the right way to discover it.
+
+## 6. Remaining risks
+
+- **`anon` reaching `auth.users` is still assumed, not measured.** Check 3 sees an
+  anonymous insert refused with the guard's own 42501, which is consistent with an
+  `anon` insert privilege existing, but the privilege itself was not asserted. If
+  anon has no INSERT grant the refusal happens earlier than the guard, and the
+  guard's own layer is then proven only by the PGlite suite.
+- **Only the local stack was tested.** GoTrue version, PostgREST settings and
+  `supabase_auth_admin` behaviour in a hosted project are close but not identical.
+- **The bypass class is narrowed, not abolished.** Code running as the table owner
+  can always defeat a trigger (it can `alter table ... disable trigger`). The marker
+  removes the "induce an existing trusted function" path, which is reachable without
+  owning the schema; it cannot defend against an attacker who can create
+  postgres-owned functions at all. Check 10 monitors that inventory.
+- **The migration remains UNAPPLIED** to production, and this PR remains unmerged.
+
+## 7. How to reproduce
+
+```
+gh workflow run "Migration validation (local Supabase)"
+```
+
+or on any PR touching `supabase/migrations/**`. The artefact
+`migration-validation` (JSON, 30-day retention) contains every check with its
+observed values, the two findings, and the measured trigger context.

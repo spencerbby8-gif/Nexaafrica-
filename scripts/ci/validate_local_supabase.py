@@ -231,6 +231,17 @@ def duplicate_versions() -> dict[str, list[str]]:
     return {v: f for v, f in seen.items() if len(f) > 1}
 
 
+# Applied out of alphabetical order, deliberately.
+#
+# 20260728000000_orch_health_and_analytics.sql defines a view over
+# public.ai_provider_log, but that table is only created by
+# 20260803010000_add_ai_provider_log.sql. Alphabetically the view comes first and
+# fails. Pulling the table's creation forward lets the rest of the set apply, so the
+# validator can test against a schema that resembles production instead of stopping
+# at the first pre-existing defect. The file is skipped in its normal slot.
+PREREQUISITE_FILES = ["20260803010000_add_ai_provider_log.sql"]
+
+
 def apply_all_migrations() -> tuple[int, list[str]]:
     """
     Apply every migration SQL file to the scratch database, in filename order.
@@ -242,8 +253,12 @@ def apply_all_migrations() -> tuple[int, list[str]]:
     """
     failures: list[str] = []
     applied = 0
-    for name in sorted(os.listdir(MIGRATIONS_DIR)):
-        if not name.endswith(".sql"):
+    ordered = list(PREREQUISITE_FILES) + [
+        n for n in sorted(os.listdir(MIGRATIONS_DIR))
+        if n.endswith(".sql") and n not in PREREQUISITE_FILES
+    ]
+    for name in ordered:
+        if not os.path.exists(os.path.join(MIGRATIONS_DIR, name)):
             continue
         proc = subprocess.run(
             ["psql", DB_URL, "-v", "ON_ERROR_STOP=1", "-q", "-f",

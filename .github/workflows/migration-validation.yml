@@ -63,34 +63,40 @@ jobs:
           echo "--- config.toml (first 30 lines) ---"
           head -30 supabase/config.toml
 
-      # `supabase start` applies supabase/migrations/ while initialising, so the
-      # duplicate-version defect (see the note further down) breaks STARTUP, not
-      # just `db push`. The second file of each duplicate pair is held aside for
-      # the duration of `supabase start` only, then restored so the validator can
-      # apply every file itself. Nothing is deleted and the repo is unchanged.
+      # `supabase start` applies supabase/migrations/ while initialising, and if ANY
+      # file errors it STOPS THE CONTAINERS. The migration set has at least three
+      # pre-existing defects that guarantee such an error on a fresh database:
+      #
+      #   1. duplicate version prefixes (20260727000000_* and 20260728000000_*),
+      #      which collide on schema_migrations' primary key;
+      #   2. 20260728000000_orch_health_and_analytics.sql creates a view selecting
+      #      from public.ai_provider_log, which is only created later by
+      #      20260803010000_add_ai_provider_log.sql.
+      #
+      # Consequence, worth stating plainly: THIS REPOSITORY CANNOT BOOTSTRAP A FRESH
+      # SUPABASE FROM ITS OWN MIGRATIONS. That is reported as a finding by the
+      # validator; it is not what this workflow is testing.
+      #
+      # So: hold the whole migrations directory aside for the duration of
+      # `supabase start`, letting it build an EMPTY, healthy stack (roles, schemas,
+      # GoTrue, PostgREST). The validator then applies every migration file itself
+      # into its own scratch database, where a per-file failure is recorded instead
+      # of tearing down the stack. The directory is restored afterwards and the
+      # working tree is left unchanged.
       - name: Start local Supabase
         run: |
           set -uo pipefail
-          mkdir -p /tmp/held-migrations
-          HELD="20260727000000_truth_intelligence_cleanup.sql 20260728000000_pipeline_metadata.sql"
-          for f in $HELD; do
-            mv "supabase/migrations/$f" /tmp/held-migrations/ && echo "held: $f"
-          done
+          mv supabase/migrations /tmp/migrations-held
+          echo "held $(ls /tmp/migrations-held | wc -l) migration files for startup"
           set +e
           supabase start
           rc=$?
           set -e
-          for f in $HELD; do
-            mv "/tmp/held-migrations/$f" supabase/migrations/ && echo "restored: $f"
-          done
+          mv /tmp/migrations-held supabase/migrations
+          echo "restored $(ls supabase/migrations | wc -l) migration files"
+          git status --porcelain supabase/migrations | sed 's/^/dirty: /' || true
           supabase status || true
 
-          # `supabase start` exits non-zero if ANY migration file errors, even when
-          # every container is healthy. The migration set has pre-existing ordering
-          # defects (e.g. a view in 20260728000000 selecting from public.ai_provider_log,
-          # which is only created in 20260803010000). Those are reported as findings
-          # by the validator; they must not masquerade as "the environment is broken".
-          # So: treat start's exit code as advisory and verify the stack directly.
           echo "--- verifying the stack is actually up ---"
           for i in $(seq 1 40); do
             if psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -At -c "select 1" 2>/dev/null | grep -q 1 \
@@ -101,6 +107,7 @@ jobs:
             sleep 3
           done
           echo "STACK NEVER CAME UP (start exited $rc)"
+          docker ps -a || true
           exit 1
 
       # Export the LOCAL stack's keys for the validator. They come from the

@@ -92,6 +92,8 @@ jobs:
         env:
           WRANGLER_HOME: ${{ runner.temp }}/wrangler-home
         run: npm run verify:e2e
+        # (verify:e2e = `bash scripts/verify-local-workflows.sh`; invoked via
+        # bash so the script does not depend on git exec bits.)
 
       - name: Dump dev log on failure
         if: failure()

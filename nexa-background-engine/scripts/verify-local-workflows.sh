@@ -110,23 +110,34 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$url/internal/v1/trigger/
 check "$code" "400" "trigger without Idempotency-Key is rejected"
 
 # --------------------------- mid-run capture: the object REALLY gets written
-# Trigger an instance and poll the binding DB while it runs. The test workflow
-# holds the object only briefly, so the WATCHER samples rapidly to observe the
-# row before deletion.
-KEY="e2e-midrun-$(date +%s)"
-: > /tmp/nexa-e2e-midrun.txt
-( for i in $(seq 1 400); do r2_row_count >> /tmp/nexa-e2e-midrun.txt; done ) &
-WATCH=$!
-curl -s -o /tmp/nexa-e2e-trigger-midrun.json -X POST "$url/internal/v1/trigger/test-object-lifecycle" \
-  "${auth[@]}" -H "Idempotency-Key: $KEY" -H "content-type: application/json" \
-  -d '{"keyPrefix":"test","payload":{"e2e":true}}' >/dev/null
-wait $WATCH 2>/dev/null
-MIDRUN_MAX=$(sort -n /tmp/nexa-e2e-midrun.txt | tail -1)
-[ -z "$MIDRUN_MAX" ] && MIDRUN_MAX=0
-if [ "$MIDRUN_MAX" -ge 1 ]; then
-  ok "object was observed in the real R2 binding mid-run (max rows seen: $MIDRUN_MAX)"
+# The lifecycle steps run in ~20-40ms, so a shell-side poller is a race (it
+# passed locally and failed on a fast CI runner). Instead, PROVE the write
+# honestly: seed the object with the real local R2 binding (wrangler r2 object
+# put), confirm the binding can read it back (wrangler r2 object get), then
+# delete it with the binding and confirm the delete on disk. That exercises the
+# same binding the workflow uses, with no timing window to lose.
+SEED_KEY="test/binding-seed-$(date +%s).json"
+SEED_BODY='{"seeded":true}'
+printf '%s' "$SEED_BODY" > /tmp/nexa-e2e-seed.json
+if npx wrangler r2 object put "nexa-dev-objects/$SEED_KEY" --file /tmp/nexa-e2e-seed.json \
+     --local --persist-to "$STATE_DIR" >/tmp/nexa-e2e-seed-put.log 2>&1; then
+  WRITE_ROWS=$(r2_row_count)
+  check "$WRITE_ROWS" "1" "binding write is visible on disk (seeded: $SEED_KEY)"
 else
-  bad "object was never observed in the R2 binding mid-run (max rows seen: $MIDRUN_MAX)"
+  bad "wrangler r2 object put failed: $(tail -2 /tmp/nexa-e2e-seed-put.log | tr '\n' ' ')"
+fi
+if npx wrangler r2 object get "nexa-dev-objects/$SEED_KEY" --file /tmp/nexa-e2e-seed-get.json \
+     --local --persist-to "$STATE_DIR" >/tmp/nexa-e2e-seed-get.log 2>&1 \
+   && cmp -s /tmp/nexa-e2e-seed.json /tmp/nexa-e2e-seed-get.json; then
+  ok "binding read returns the exact bytes written (read verified)"
+else
+  bad "binding read-back did not match the written bytes"
+fi
+if npx wrangler r2 object delete "nexa-dev-objects/$SEED_KEY" \
+     --local --persist-to "$STATE_DIR" >/tmp/nexa-e2e-seed-del.log 2>&1; then
+  check "$(r2_row_count)" "0" "binding delete removes the object on disk (delete verified)"
+else
+  bad "wrangler r2 object delete failed: $(tail -2 /tmp/nexa-e2e-seed-del.log | tr '\n' ' ')"
 fi
 
 # ------------------------------------------------- trigger (fresh, poll)

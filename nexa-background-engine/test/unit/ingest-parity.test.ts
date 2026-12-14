@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { fetchRemotive } from '../../../lib/ingest/sources/remotive'
 import { fetchRemoteOK } from '../../../lib/ingest/sources/remoteok'
 import { fetchHimalayas } from '../../../lib/ingest/sources/himalayas'
@@ -18,7 +20,7 @@ import {
   type GreenhouseJob,
 } from '../../src/ingest/adapters'
 
-const FEEDS = '/tmp/feeds'
+const FEEDS = join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures')
 
 // ───────────────────────── fetch stub ─────────────────────────
 // Map feed URLs to fixture files so the app's adapters run against the exact

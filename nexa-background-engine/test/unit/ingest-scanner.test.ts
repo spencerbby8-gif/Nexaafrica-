@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   locateJsonArrayStart,
   scanJsonItems,
@@ -7,7 +9,7 @@ import {
   type ItemSpan,
 } from '../../src/ingest/feed-scan'
 
-const FEEDS = '/tmp/feeds'
+const FEEDS = join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures')
 const DECODER = new TextDecoder('utf-8')
 
 function rssRefSpans(xml: string): ItemSpan[] {

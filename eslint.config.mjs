@@ -35,6 +35,7 @@ export default tseslint.config(
       'coverage/**',
       'next-env.d.ts',
       'tsconfig.tsbuildinfo',
+      'nexa-background-engine/**',
     ],
   },
   js.configs.recommended,

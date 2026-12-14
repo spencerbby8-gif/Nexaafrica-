@@ -1,0 +1,381 @@
+// B1 Shadow Ingest Workflow.
+//
+// Manual-only authenticated shadow pipeline that runs the Worker's ingestion
+// port against real feeds WITHOUT writing to Supabase. It:
+//
+//   1. fetch-feed       — fetches the feed URL (1 external subrequest), stores
+//                         the raw payload in R2, and locates the JSON array
+//                         start (for JSON feeds) to seed the scan cursor.
+//   2. scan-slice-{n}   — reads a bounded R2 range, scans for item boundaries
+//                         using feed-scan.ts, maps each item through the
+//                         appropriate adapter, computes content_hash + slug,
+//                         and writes the slice's results to R2. Bounded by
+//                         cpuBudgetMs and maxItemsPerSlice (limits.ts).
+//   3. write-summary    — writes a JSON summary to R2 and returns it.
+//
+// Strict boundaries (enforced by design):
+//   - Manual authenticated triggers only (no cron, no schedules).
+//   - Zero Supabase writes — results go to the dev R2 bucket only.
+//   - No AI processing, no provider calls, no CV migration.
+//   - ≤ 10 ms CPU per step (sized via limits.ts cost model).
+//   - ≤ 50 external subrequests per instance (only the fetch step uses one).
+//   - Cloudflare Free plan only.
+
+import { WorkflowEntrypoint, WorkflowStep, type WorkflowEvent } from "cloudflare:workers";
+import type {
+  ShadowIngestParams,
+  ShadowIngestResult,
+  ShadowJobResult,
+  ShadowSliceResult,
+} from "../types";
+import type { NormalizedJob } from "../ingest/normalize";
+import { resolveSliceLimits, estimateItemCpuMs, estimateScanCpuMs, assertExternalBudget, assertSliceBudget, type InstanceBudgetState, type SliceLimits } from "../ingest/limits";
+import { locateJsonArrayStart, scanJsonItems, scanRssItems } from "../ingest/feed-scan";
+import { mapRemotiveJob, mapRemoteOkJob, mapHimalayasJob, parseWwrItem, mapGreenhouseJob } from "../ingest/adapters";
+import { computeContentHash } from "../ingest/normalize";
+import { buildJobSlug } from "../ingest/slug";
+import { resolveSourceEntry } from "../ingest/sources-registry";
+import { makeLogger } from "../lib/log";
+
+const SHADOW_PREFIX = "shadow";
+
+/** Map a raw item through the correct adapter based on the source. */
+function mapRawItem(
+  source: string,
+  raw: unknown,
+  ctx: { boardSlug?: string; companyName?: string; wwrCategory?: string },
+): NormalizedJob | null {
+  switch (source) {
+    case "remotive":
+      return mapRemotiveJob(raw as Parameters<typeof mapRemotiveJob>[0]);
+    case "remoteok":
+      return mapRemoteOkJob(raw as Parameters<typeof mapRemoteOkJob>[0]);
+    case "himalayas":
+      return mapHimalayasJob(raw as Parameters<typeof mapHimalayasJob>[0]);
+    case "wwr-sales":
+      return parseWwrItem(raw as string, ctx.wwrCategory ?? "sales-and-marketing");
+    case "greenhouse-cloudflare":
+      return mapGreenhouseJob(
+        raw as Parameters<typeof mapGreenhouseJob>[0],
+        ctx.boardSlug ?? "cloudflare",
+        ctx.companyName ?? "Cloudflare",
+      );
+    default:
+      return null;
+  }
+}
+
+/** Compute content_hash and slug for a mapped job. */
+function computeJobHashes(job: NormalizedJob): { content_hash: string; slug: string } {
+  const content_hash = computeContentHash({
+    title: job.title,
+    description_md: job.description_md,
+    location: job.location,
+    country: job.country,
+    salary_range: job.salary_range,
+    is_remote: job.is_remote,
+  });
+  const slug = buildJobSlug(job.title, job.company, job.country);
+  return { content_hash, slug };
+}
+
+export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestParams> {
+  async run(event: WorkflowEvent<ShadowIngestParams>, step: WorkflowStep): Promise<ShadowIngestResult> {
+    const startMs = Date.now();
+    const params = event.payload;
+    const env = this.env;
+    const logger = makeLogger(env, (env.LOG_LEVEL ?? "info") as "info" | "warn" | "error");
+
+    const limits: SliceLimits = resolveSliceLimits(
+      params.sliceLimits as Partial<SliceLimits> | undefined,
+    );
+    const budget: InstanceBudgetState = {
+      externalSubrequests: 0,
+      cfSubrequests: 0,
+      slices: 0,
+    };
+
+    const entry = resolveSourceEntry(params.source, {
+      feedUrl: params.feedUrl,
+      boardSlug: params.boardSlug,
+      companyName: params.companyName,
+      wwrCategory: params.wwrCategory,
+    });
+    const mapperCtx = {
+      boardSlug: entry.boardSlug,
+      companyName: entry.companyName,
+      wwrCategory: entry.wwrCategory,
+    };
+    const instanceId = event.instanceId;
+
+    // ── Step 1: fetch-feed ──────────────────────────────────────
+    // External subrequests: one per page URL (himalayas has 5 pages).
+    // For single-page feeds, store the raw payload directly. For multi-page
+    // JSON feeds, fetch each page, parse the array, and concatenate into a
+    // single JSON array payload so the scan logic works unchanged.
+    const allUrls = entry.feedUrls ?? [entry.feedUrl];
+    assertExternalBudget(budget, limits, allUrls.length);
+    budget.externalSubrequests += allUrls.length;
+
+    const fetchResult = await step.do("fetch-feed", async () => {
+      if (allUrls.length === 1) {
+        // Single-page feed — store raw payload as-is.
+        const res = await fetch(allUrls[0], {
+          headers: {
+            Accept: entry.feedKind === "json" ? "application/json" : "application/rss+xml, application/xml",
+            "User-Agent": "Nexa Africa Job Aggregator (shadow-ingest)",
+          },
+        });
+        if (!res.ok) {
+          throw new Error(`fetch ${entry.source} → ${res.status} ${res.statusText}`);
+        }
+        const arrayBuffer = await res.arrayBuffer();
+        const bytes = new Uint8Array(arrayBuffer);
+
+        const rawR2Key = `${SHADOW_PREFIX}/${entry.source}/${instanceId}/raw`;
+        await env.NEXA_OBJECTS!.put(rawR2Key, bytes, {
+          httpMetadata: { contentType: "application/octet-stream" },
+        });
+        budget.cfSubrequests++;
+
+        let initialCursor = 0;
+        if (entry.feedKind === "json") {
+          const head = bytes.subarray(0, 4096);
+          const loc = locateJsonArrayStart(head);
+          if (!loc.ok) {
+            throw new Error(`locateJsonArrayStart failed for ${entry.source}: ${loc.error}`);
+          }
+          initialCursor = loc.contentStart;
+        }
+
+        return {
+          rawR2Key,
+          byteLength: bytes.length,
+          feedKind: entry.feedKind,
+          initialCursor,
+        };
+      }
+
+      // Multi-page JSON feed — fetch each page, extract the items array,
+      // and concatenate into a single JSON array payload.
+      // Himalayas wraps its items in { jobs: [...] } — unwrap it here.
+      const DECODER = new TextDecoder("utf-8");
+      const allItems: unknown[] = [];
+      for (const url of allUrls) {
+        const res = await fetch(url, {
+          headers: {
+            Accept: "application/json",
+            "User-Agent": "Nexa Africa Job Aggregator (shadow-ingest)",
+          },
+        });
+        if (!res.ok) {
+          throw new Error(`fetch ${entry.source} page → ${res.status} ${res.statusText}`);
+        }
+        const text = DECODER.decode(new Uint8Array(await res.arrayBuffer()));
+        const parsed = JSON.parse(text);
+        // Unwrap { jobs: [...] } or similar envelope shapes.
+        const items = Array.isArray(parsed)
+          ? parsed
+          : Array.isArray(parsed.jobs)
+            ? parsed.jobs
+            : null;
+        if (!items) {
+          throw new Error(
+            `multi-page fetch: ${entry.source} page did not contain a JSON array or { jobs: [...] }`,
+          );
+        }
+        allItems.push(...items);
+      }
+      const payload = JSON.stringify(allItems);
+      const payloadBytes = new TextEncoder().encode(payload);
+
+      const rawR2Key = `${SHADOW_PREFIX}/${entry.source}/${instanceId}/raw`;
+      await env.NEXA_OBJECTS!.put(rawR2Key, payloadBytes, {
+        httpMetadata: { contentType: "application/octet-stream" },
+      });
+      budget.cfSubrequests++;
+
+      // JSON array starts at byte 1 (after the opening bracket).
+      return {
+        rawR2Key,
+        byteLength: payloadBytes.length,
+        feedKind: entry.feedKind,
+        initialCursor: 1,
+      };
+    });
+
+    logger.info("shadow fetch complete", {
+      source: entry.source,
+      bytes: fetchResult.byteLength,
+      feedKind: fetchResult.feedKind,
+    });
+
+    // ── Steps 2+: scan-slice-{n} ────────────────────────────────
+    let cursor = fetchResult.initialCursor;
+    let totalItems = 0;
+    let totalScannedBytes = 0;
+    let sliceCount = 0;
+
+    while (true) {
+      assertSliceBudget(budget, limits);
+      budget.slices++;
+      sliceCount++;
+
+      const sliceResult: ShadowSliceResult = await step.do(
+        `scan-slice-${sliceCount}`,
+        async () => {
+          // Read a bounded window from R2.
+          const windowStart = cursor;
+          const windowEnd = Math.min(fetchResult.byteLength, cursor + limits.windowBytes);
+          const r2Obj = await env.NEXA_OBJECTS!.get(fetchResult.rawR2Key, {
+            range: { offset: windowStart, length: windowEnd - windowStart },
+          });
+          budget.cfSubrequests++;
+          if (!r2Obj) throw new Error(`raw payload not found in R2: ${fetchResult.rawR2Key}`);
+          const windowBuf = new Uint8Array(await r2Obj.arrayBuffer());
+
+          // Scan for item boundaries.
+          const scanResult =
+            fetchResult.feedKind === "json"
+              ? scanJsonItems(windowBuf, windowStart, cursor, {
+                  maxScanBytes: limits.maxScanBytesPerStep,
+                  totalBytes: fetchResult.byteLength,
+                })
+              : scanRssItems(windowBuf, windowStart, cursor, {
+                  maxScanBytes: limits.maxScanBytesPerStep,
+                  totalBytes: fetchResult.byteLength,
+                });
+          budget.cfSubrequests++;
+
+          if (scanResult.error) {
+            throw new Error(`scan error: ${scanResult.error}`);
+          }
+
+          // Map items, bounded by CPU budget and maxItemsPerSlice.
+          const DECODER = new TextDecoder("utf-8");
+          const items: ShadowJobResult[] = [];
+          let itemBytes = 0;
+          let cpuUsed = estimateScanCpuMs(scanResult.scannedBytes);
+          let nextCursor = scanResult.next;
+          let done = scanResult.done;
+
+          for (let i = 0; i < scanResult.items.length; i++) {
+            const span = scanResult.items[i];
+            const itemBytesRaw = span.end - span.start;
+            const itemCpu = estimateItemCpuMs(itemBytesRaw, limits);
+
+            // Stop if this item would exceed the CPU budget or item cap.
+            // For RSS, span.start is the content start (after "<item>"), so
+            // back up 6 bytes to the "<item>" tag so the next slice re-scans
+            // from the correct position. For JSON, span.start is already the
+            // "{" position.
+            if (
+              items.length >= limits.maxItemsPerSlice ||
+              (items.length > 0 && cpuUsed + itemCpu > limits.cpuBudgetMs)
+            ) {
+              nextCursor = fetchResult.feedKind === "rss" ? span.start - 6 : span.start;
+              done = false;
+              break;
+            }
+
+            // Decode and map.
+            const rawText = DECODER.decode(
+              windowBuf.subarray(span.start - windowStart, span.end - windowStart),
+            );
+            let job: NormalizedJob | null;
+            if (fetchResult.feedKind === "json") {
+              job = mapRawItem(entry.source, JSON.parse(rawText), mapperCtx);
+            } else {
+              job = mapRawItem(entry.source, rawText, mapperCtx);
+            }
+
+            if (job) {
+              const hashes = computeJobHashes(job);
+              items.push({ job, content_hash: hashes.content_hash, slug: hashes.slug });
+              itemBytes += job.description_md.length;
+              cpuUsed += itemCpu;
+            } else {
+              // Item was filtered by the adapter (e.g. description < 60 chars).
+              // Still count the CPU so the budget reflects actual work.
+              cpuUsed += itemCpu;
+            }
+          }
+
+          // If we processed all items in the window but the scanner says done,
+          // the done flag is already set. If we stopped early, done is false.
+          // If the scanner returned 0 items and next == cursor (window too small
+          // for any item), slide forward to make progress.
+          if (scanResult.items.length === 0 && scanResult.next <= cursor) {
+            nextCursor = cursor + 1;
+            done = false;
+          }
+
+          // Write slice results to R2.
+          if (items.length > 0) {
+            const sliceKey = `${SHADOW_PREFIX}/${entry.source}/${instanceId}/slice-${sliceCount}.json`;
+            await env.NEXA_OBJECTS!.put(sliceKey, JSON.stringify(items), {
+              httpMetadata: { contentType: "application/json" },
+            });
+            budget.cfSubrequests++;
+          }
+
+          return {
+            nextCursor,
+            done,
+            scannedBytes: scanResult.scannedBytes,
+            itemCount: items.length,
+            itemBytes,
+          };
+        },
+      );
+
+      totalItems += sliceResult.itemCount;
+      totalScannedBytes += sliceResult.scannedBytes;
+      cursor = sliceResult.nextCursor;
+
+      logger.info("shadow slice complete", {
+        source: entry.source,
+        slice: sliceCount,
+        items: sliceResult.itemCount,
+        scannedBytes: sliceResult.scannedBytes,
+        done: sliceResult.done,
+      });
+
+      if (sliceResult.done) break;
+    }
+
+    // ── Final step: write-summary ──────────────────────────────
+    const summary: ShadowIngestResult = {
+      source: entry.source,
+      feedUrl: entry.feedUrl,
+      feedKind: entry.feedKind,
+      instanceId,
+      totalItems,
+      totalScannedBytes,
+      sliceCount,
+      externalSubrequests: budget.externalSubrequests,
+      cfSubrequests: budget.cfSubrequests,
+      rawR2Key: fetchResult.rawR2Key,
+      summaryR2Key: `${SHADOW_PREFIX}/${entry.source}/${instanceId}/summary.json`,
+      durationMs: Date.now() - startMs,
+    };
+
+    await step.do("write-summary", async () => {
+      await env.NEXA_OBJECTS!.put(summary.summaryR2Key, JSON.stringify(summary), {
+        httpMetadata: { contentType: "application/json" },
+      });
+    });
+
+    logger.info("shadow ingest complete", {
+      source: entry.source,
+      items: totalItems,
+      slices: sliceCount,
+      scannedBytes: totalScannedBytes,
+      durationMs: summary.durationMs,
+      externalSubrequests: summary.externalSubrequests,
+      cfSubrequests: summary.cfSubrequests,
+    });
+
+    return summary;
+  }
+}

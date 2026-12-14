@@ -16,7 +16,8 @@
 //   - No scraping, no AI workloads, no cron, no production data migration.
 
 import { TestObjectLifecycleWorkflow } from "./workflows/test-object-lifecycle";
-import type { TestObjectParams } from "./types";
+import { ShadowIngestWorkflow } from "./workflows/shadow-ingest";
+import type { TestObjectParams, ShadowIngestParams } from "./types";
 import { resolveLimits } from "./lib/config";
 import { makeLogger, type LogContext } from "./lib/log";
 import { verifyInternalToken } from "./lib/auth";
@@ -150,7 +151,111 @@ export default {
         }
       }
 
+      // ---- Secure internal trigger: shadow ingest (B1) ----
+      // Manual authenticated trigger only — no cron, no schedules.
+      // Zero Supabase writes; results go to the dev R2 bucket only.
+      if (request.method === "POST" && url.pathname === "/internal/v1/trigger/shadow-ingest") {
+        if (!verifyInternalToken(request, env)) {
+          logger.warn("unauthorized shadow-ingest trigger attempt", logCtx);
+          return jsonResponse({ error: "unauthorized" }, 401);
+        }
+
+        const rawKey = request.headers.get("idempotency-key");
+        if (!rawKey) {
+          return jsonResponse({ error: "missing Idempotency-Key header" }, 400);
+        }
+        let instanceId: string;
+        try {
+          instanceId = normalizeIdempotencyKey(rawKey);
+        } catch {
+          return jsonResponse({ error: "invalid Idempotency-Key" }, 400);
+        }
+
+        let release: () => void;
+        try {
+          release = await limiter(env).acquire(250);
+        } catch (e) {
+          if (e instanceof ConcurrencyExceededError) {
+            logger.warn("shadow-ingest concurrency limit reached", logCtx);
+            return jsonResponse({ error: "concurrency limit reached", retryAfterMs: 500 }, 429);
+          }
+          throw e;
+        }
+
+        try {
+          const body = (await readJsonBody<ShadowIngestParams>(request)) as ShadowIngestParams | null;
+          if (!body) {
+            return jsonResponse({ error: "missing request body" }, 400);
+          }
+          if (!body.source) {
+            return jsonResponse({ error: "missing required field: source" }, 400);
+          }
+          const client = env.NEXA_SHADOW_WORKFLOW;
+          if (!client) {
+            return jsonResponse({ error: "shadow workflow binding not configured" }, 503);
+          }
+
+          const outcome = await createOrGetInstance(
+            client as unknown as Workflow<never>,
+            instanceId,
+            body,
+          );
+          const { snapshot } = outcome;
+
+          if (outcome.created) {
+            logger.info("shadow-ingest workflow triggered", {
+              ...logCtx,
+              instanceId,
+              source: body.source,
+              status: snapshot.status,
+            });
+            return jsonResponse(
+              {
+                ok: true,
+                created: true,
+                alreadyTriggered: false,
+                instanceId,
+                workflow: "nexa-shadow-ingest",
+                source: body.source,
+                status: snapshot.status,
+                statusUrl: `/internal/v1/workflows/${instanceId}`,
+              },
+              202,
+            );
+          }
+
+          logger.info("shadow-ingest already triggered (idempotent replay)", {
+            ...logCtx,
+            instanceId,
+            source: body.source,
+            status: snapshot.status,
+          });
+          return jsonResponse(
+            {
+              ok: true,
+              created: false,
+              alreadyTriggered: true,
+              instanceId,
+              workflow: "nexa-shadow-ingest",
+              source: body.source,
+              status: snapshot.status,
+              error: snapshot.error,
+              statusUrl: `/internal/v1/workflows/${instanceId}`,
+            },
+            200,
+          );
+        } catch (e) {
+          logger.error("shadow-ingest trigger failed", { ...logCtx, error: String(e) });
+          return jsonResponse({ error: "trigger failed", detail: String(e) }, 500);
+        } finally {
+          release();
+        }
+      }
+
       // ---- Internal workflow status ----
+      // Route to the correct workflow binding based on the instance ID prefix:
+      //   shadow-* → NEXA_SHADOW_WORKFLOW (B1 shadow ingest)
+      //   anything else → NEXA_TEST_WORKFLOW (test object lifecycle)
       const m = url.pathname.match(/^\/internal\/v1\/workflows\/([A-Za-z0-9._-]+)$/);
       if (request.method === "GET" && m) {
         if (!verifyInternalToken(request, env)) {
@@ -158,8 +263,11 @@ export default {
           return jsonResponse({ error: "unauthorized" }, 401);
         }
         const id = m[1];
-        const client = env.NEXA_TEST_WORKFLOW;
-        if (!client) return jsonResponse({ error: "workflow binding not configured" }, 503);
+        const isShadow = id.startsWith("shadow-");
+        const client = isShadow ? env.NEXA_SHADOW_WORKFLOW : env.NEXA_TEST_WORKFLOW;
+        if (!client) {
+          return jsonResponse({ error: "workflow binding not configured" }, 503);
+        }
         try {
           const snapshot = await getInstanceSnapshot(client as unknown as Workflow<unknown>, id);
           return jsonResponse(snapshot);
@@ -179,3 +287,4 @@ export default {
 };
 
 export { TestObjectLifecycleWorkflow };
+export { ShadowIngestWorkflow };

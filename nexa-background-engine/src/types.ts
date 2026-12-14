@@ -1,4 +1,4 @@
-// Shared parameter / result types for the NEXA test object lifecycle workflow.
+// Shared parameter / result types for the NEXA background engine.
 
 export interface TestObjectParams {
   /** Prefix for the test object key (sanitized; defaults to "test"). */
@@ -19,4 +19,81 @@ export interface TestObjectResult {
   size: number;
   durationMs: number;
   steps: number;
+}
+
+// ──────────────────────────────────────────────────────────────────
+// Shadow Ingest (B1) — types
+// ──────────────────────────────────────────────────────────────────
+
+/** Supported shadow source identifiers (B1). */
+export type ShadowSource =
+  | "remotive"
+  | "remoteok"
+  | "himalayas"
+  | "wwr-sales"
+  | "greenhouse-cloudflare";
+
+export interface ShadowIngestParams {
+  /** Source identifier — selects the default feed URL and mapper. */
+  source: ShadowSource;
+  /** Override the default feed URL (optional). */
+  feedUrl?: string;
+  /** Greenhouse board slug (optional, greenhouse sources only). */
+  boardSlug?: string;
+  /** Greenhouse company name (optional, greenhouse sources only). */
+  companyName?: string;
+  /** WWR category slug (optional, weworkremotely sources only). */
+  wwrCategory?: string;
+  /** Override execution budget (ms). */
+  executionBudgetMs?: number;
+  /** Override max steps. */
+  maxSteps?: number;
+  /** Override slice limits (optional). */
+  sliceLimits?: Record<string, number>;
+}
+
+/** A single shadow-mapped job with all computed fields for parity checking. */
+export interface ShadowJobResult {
+  /** The normalized job (all fields from the adapter mapper). */
+  job: import("./ingest/normalize").NormalizedJob;
+  /** content_hash = sha256(title|description_md|location|country|salary_range|is_remote).slice(0,32) */
+  content_hash: string;
+  /** buildJobSlug(title, company, country) */
+  slug: string;
+}
+
+export interface ShadowSliceResult {
+  /** Absolute byte offset to resume scanning from. */
+  nextCursor: number;
+  /** True when the entire payload has been scanned. */
+  done: boolean;
+  /** Payload bytes scanned in this step. */
+  scannedBytes: number;
+  /** Number of items mapped in this slice. */
+  itemCount: number;
+  /** Total bytes of mapped items (for sizing). */
+  itemBytes: number;
+}
+
+export interface ShadowIngestResult {
+  source: ShadowSource;
+  feedUrl: string;
+  feedKind: "json" | "rss";
+  instanceId: string;
+  /** Total NormalizedJobs produced across all slices. */
+  totalItems: number;
+  /** Total raw payload bytes scanned. */
+  totalScannedBytes: number;
+  /** Number of scan slice steps executed. */
+  sliceCount: number;
+  /** External (non-Cloudflare) subrequests used. */
+  externalSubrequests: number;
+  /** Cloudflare-service subrequests (R2) used. */
+  cfSubrequests: number;
+  /** R2 key for the raw payload. */
+  rawR2Key: string;
+  /** R2 key for the summary. */
+  summaryR2Key: string;
+  /** Wall-clock duration of the workflow run (ms, best-effort). */
+  durationMs: number;
 }

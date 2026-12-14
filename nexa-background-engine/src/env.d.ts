@@ -25,6 +25,18 @@ declare global {
     maxSteps?: number;
   }
 
+  // Params carried by a shadow-ingest workflow instance (mirrors src/types.ts).
+  interface ShadowIngestParams {
+    source: string;
+    feedUrl?: string;
+    boardSlug?: string;
+    companyName?: string;
+    wwrCategory?: string;
+    executionBudgetMs?: number;
+    maxSteps?: number;
+    sliceLimits?: Record<string, number>;
+  }
+
   interface Env {
     // --- Non-secret configuration (from wrangler `vars`) ---
     ENVIRONMENT: string;
@@ -43,6 +55,26 @@ declare global {
     NEXA_OBJECTS?: R2Bucket;
     // Workflows binding used to start / inspect the test lifecycle workflow.
     NEXA_TEST_WORKFLOW?: Workflow<TestWorkflowParams>;
+    // Workflows binding used to start / inspect the B1 shadow ingest workflow.
+    NEXA_SHADOW_WORKFLOW?: Workflow<ShadowIngestParams>;
+  }
+
+  // The differential parity tests import the parent app's source
+  // (lib/ingest/sources/*.ts), which calls `fetch(url, { cache: 'no-store' })`.
+  // The Workers types' RequestInit deliberately omits `cache` (the Workers
+  // runtime does not implement it), so this augmentation adds it back for test
+  // typechecking only. It does not affect the production bundle — the app code
+  // is never shipped in the Worker.
+  //
+  // workers-types declares `RequestInit<Cf = CfProperties>` as a generic
+  // interface, so the augmentation must match the type-parameter name exactly
+  // to merge correctly.
+  interface RequestInit<Cf = CfProperties> {
+    cache?: RequestCache | 'no-store';
+  }
+
+  interface RequestCache {
+    readonly mode: 'default' | 'reload' | 'no-cache' | 'force-cache' | 'only-if-cached';
   }
 }
 

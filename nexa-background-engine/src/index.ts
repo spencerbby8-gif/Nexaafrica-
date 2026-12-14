@@ -4,7 +4,11 @@
 //   - GET  /healthz  (public, harmless) : liveness + binding presence.
 //   - POST /internal/v1/trigger/test-object-lifecycle (auth required): starts the
 //     harmless test workflow (write/read/delete a test object in dev R2).
-//   - GET  /internal/v1/workflows/:id (auth required): inspect instance status.
+//     Idempotent: replaying the same Idempotency-Key returns the existing
+//     instance's REAL status (200, "alreadyTriggered": true) instead of an
+//     error or a fabricated success.
+//   - GET  /internal/v1/workflows/:id (auth required): inspect instance status
+//     via Cloudflare's WorkflowInstance.status() API.
 //
 // Architecture rules honored:
 //   - Vercel / Supabase / the existing DB-backed AI queue are NOT touched here.
@@ -19,6 +23,7 @@ import { verifyInternalToken } from "./lib/auth";
 import { normalizeIdempotencyKey } from "./lib/idempotency";
 import { Semaphore, ConcurrencyExceededError } from "./lib/concurrency";
 import { jsonResponse, readJsonBody } from "./lib/http";
+import { createOrGetInstance, getInstanceSnapshot } from "./lib/workflow";
 
 const VERSION = "0.1.0-phase1";
 const WORKFLOW_NAME = "nexa-test-object-lifecycle";
@@ -93,18 +98,49 @@ export default {
           if (!client) {
             return jsonResponse({ error: "workflow binding not configured" }, 503);
           }
-          // `id` makes the instance idempotent for a given Idempotency-Key.
-          const instance = await client.create({ id: instanceId, params: body });
-          const id = instance.id ?? instanceId;
-          logger.info("workflow triggered", { ...logCtx, instanceId: id });
+
+          const outcome = await createOrGetInstance(
+            client as unknown as Workflow<never>,
+            instanceId,
+            body,
+          );
+          const { snapshot } = outcome;
+
+          if (outcome.created) {
+            logger.info("workflow triggered", { ...logCtx, instanceId, status: snapshot.status });
+            return jsonResponse(
+              {
+                ok: true,
+                created: true,
+                alreadyTriggered: false,
+                instanceId,
+                workflow: WORKFLOW_NAME,
+                status: snapshot.status,
+                statusUrl: `/internal/v1/workflows/${instanceId}`,
+              },
+              202,
+            );
+          }
+
+          // Idempotent replay: the instance already existed. Report its real,
+          // freshly-read status; never claim a new run was started.
+          logger.info("workflow already triggered (idempotent replay)", {
+            ...logCtx,
+            instanceId,
+            status: snapshot.status,
+          });
           return jsonResponse(
             {
               ok: true,
-              instanceId: id,
+              created: false,
+              alreadyTriggered: true,
+              instanceId,
               workflow: WORKFLOW_NAME,
-              statusUrl: `/internal/v1/workflows/${id}`,
+              status: snapshot.status,
+              error: snapshot.error,
+              statusUrl: `/internal/v1/workflows/${instanceId}`,
             },
-            202,
+            200,
           );
         } catch (e) {
           logger.error("trigger failed", { ...logCtx, error: String(e) });
@@ -118,13 +154,20 @@ export default {
       const m = url.pathname.match(/^\/internal\/v1\/workflows\/([A-Za-z0-9._-]+)$/);
       if (request.method === "GET" && m) {
         if (!verifyInternalToken(request, env)) {
+          logger.warn("unauthorized status attempt", logCtx);
           return jsonResponse({ error: "unauthorized" }, 401);
         }
         const id = m[1];
         const client = env.NEXA_TEST_WORKFLOW;
         if (!client) return jsonResponse({ error: "workflow binding not configured" }, 503);
-        const inst = await client.get(id);
-        return jsonResponse({ instanceId: id, status: inst.status, instance: inst });
+        try {
+          const snapshot = await getInstanceSnapshot(client as unknown as Workflow<unknown>, id);
+          return jsonResponse(snapshot);
+        } catch (e) {
+          // A missing instance surfaces here; report it honestly, not as an empty object.
+          logger.warn("workflow status lookup failed", { ...logCtx, instanceId: id, error: String(e) });
+          return jsonResponse({ error: "instance not found or status unavailable", instanceId: id, detail: String(e) }, 404);
+        }
       }
 
       return jsonResponse({ error: "not found" }, 404);

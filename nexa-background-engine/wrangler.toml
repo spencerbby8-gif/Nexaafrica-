@@ -1,7 +1,9 @@
 name = "nexa-background-engine"
 main = "src/index.ts"
 compatibility_date = "2026-12-13"
-# Prevent accidental public publish; deploy explicitly with --env staging.
+# Top-level (bare `wrangler deploy`) is kept non-public: any deploy must name an
+# environment explicitly (--env staging / --env dev). There is NO workers.dev
+# route and NO custom route at this level.
 workers_dev = false
 
 # ---- Observability (structured logs + traces) ----
@@ -24,11 +26,24 @@ binding = "NEXA_TEST_WORKFLOW"
 class_name = "TestObjectLifecycleWorkflow"
 
 # =====================================================================
-# STAGING environment -- separate from production. Reuses the dev R2 bucket
-# for this phase. Deploy with:  wrangler deploy --env staging
-# (requires CLOUDFLARE_ACCOUNT_ID and secrets set via `wrangler secret put`)
+# STAGING environment -- separate from production.
+#
+# Endpoint access (issue: "explicitly accessible staging endpoint"):
+#   workers_dev = true  -- the ONLY environment with a public workers.dev
+#   hostname. Cloudflare serves it at:
+#     https://nexa-background-engine-staging.<account-subdomain>.workers.dev
+#   This is a STAGING-ONLY, documented temporary access route: it exists so
+#   the harmless test workflow can be triggered and verified end-to-end
+#   without touching production or customer DNS. It is protected by the
+#   constant-time INTERNAL_API_TOKEN check (fail-closed), and it serves only
+#   the dev R2 bucket via the harmless test workflow.
+#   Once a staging custom domain is attached, set workers_dev = false here.
+#
+# Deploy with:  wrangler deploy --env staging
+# (requires CLOUDFLARE_ACCOUNT_ID and `wrangler secret put INTERNAL_API_TOKEN --env staging`)
 # =====================================================================
 [env.staging]
+workers_dev = true
 vars = { ENVIRONMENT = "staging", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000" }
 [[env.staging.r2_buckets]]
 binding = "NEXA_OBJECTS"
@@ -39,9 +54,12 @@ binding = "NEXA_TEST_WORKFLOW"
 class_name = "TestObjectLifecycleWorkflow"
 
 # =====================================================================
-# PRODUCTION -- intentionally minimal. NO R2 binding and NO workflow yet.
-# Phase 1 keeps production untouched: real buckets, Queues, cron and CV
-# migration are added in later phases. Do not point at production data.
+# PRODUCTION -- intentionally minimal and NOT reachable.
+#   workers_dev = false (no workers.dev hostname), no routes and no custom
+#   domains. NO R2 binding and NO workflow yet. Phase 1 keeps production
+#   untouched: real buckets, Queues, cron and CV migration are added in
+#   later phases. Do not point at production data.
 # =====================================================================
 [env.production]
+workers_dev = false
 vars = { ENVIRONMENT = "production", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000" }

@@ -1,22 +1,28 @@
 /// <reference types="@cloudflare/workers-types" />
 
-// Global environment / binding types for the NEXA background engine Worker.
-// Declared in the global scope so every module can reference `Env` without
-// importing it. The actual binding values are supplied by wrangler at runtime.
+// Binding types for the NEXA background engine Worker.
+//
+// `@cloudflare/workers-types` is pulled in through the triple-slash reference
+// above and through `types: ["@cloudflare/workers-types"]` in tsconfig.json.
+// That provides the real runtime types used below: `R2Bucket`, `R2Object`,
+// `R2ObjectBody`, `ExecutionContext`, and the `Workflow` binding with its
+// `WorkflowInstance` handles (whose `status()` is an async METHOD).
+//
+// Do NOT redeclare those globals locally. An earlier revision declared a
+// custom `WorkflowStub` with an optional `status` property; the real API has
+// `status(): Promise<{ status, error?, output? }>` and the local stub silently
+// shadowed it.
+//
+// This file only adds the `Env` contract the Worker code is written against.
 
 declare global {
-  // Client interface for a Cloudflare Workflows binding.
-  // Mirrors the subset of the runtime `Workflow` binding we use.
-  interface WorkflowStub {
-    id: string;
-    status?: string;
-    output?: unknown;
-    [key: string]: unknown;
-  }
-
-  interface WorkflowClient {
-    create(opts: { id?: string; params?: unknown }): Promise<WorkflowStub>;
-    get(id: string): Promise<WorkflowStub>;
+  // Params carried by a test-workflow instance (mirrors src/types.ts).
+  // Kept structural here so env.d.ts does not import application modules.
+  interface TestWorkflowParams {
+    keyPrefix?: string;
+    payload?: Record<string, unknown>;
+    executionBudgetMs?: number;
+    maxSteps?: number;
   }
 
   interface Env {
@@ -36,7 +42,7 @@ declare global {
     // Development-only R2 bucket for file / object storage.
     NEXA_OBJECTS?: R2Bucket;
     // Workflows binding used to start / inspect the test lifecycle workflow.
-    NEXA_TEST_WORKFLOW?: WorkflowClient;
+    NEXA_TEST_WORKFLOW?: Workflow<TestWorkflowParams>;
   }
 }
 

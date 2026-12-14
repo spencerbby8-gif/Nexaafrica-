@@ -1,0 +1,98 @@
+name: Background engine (Cloudflare Worker)
+
+# Independent CI for the isolated Cloudflare Worker in nexa-background-engine/.
+#
+# The Worker is a SEPARATE service with its own package.json and its own
+# TypeScript project (tsconfig-pinned @cloudflare/workers-types). The root
+# project excludes it (see root tsconfig.json). These checks run the Worker's
+# own typecheck, unit tests, Wrangler dry-run builds and a real local
+# Workflows + R2 end-to-end verification, so the Worker can never be silently
+# type-broken or runtime-broken again.
+#
+# Nothing here touches Vercel, Supabase, production data, DNS or secrets.
+# No deploy happens: `wrangler deploy --dry-run` bundles only.
+
+on:
+  pull_request:
+    paths:
+      - 'nexa-background-engine/**'
+      - '.github/workflows/nexa-background-engine.yml'
+  push:
+    branches: [main, arena/019f4801-freeborn, 'recovery/**', 'infra/**']
+    paths:
+      - 'nexa-background-engine/**'
+      - '.github/workflows/nexa-background-engine.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: nexa-background-engine-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: nexa-background-engine
+
+jobs:
+  verify:
+    name: typecheck · unit tests · dry-run builds · local Workflows E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Wrangler 4 requires Node >= 22.19.0.
+          node-version: 22
+          cache: npm
+          cache-dependency-path: nexa-background-engine/package-lock.json
+
+      - name: Toolchain versions
+        run: |
+          node --version
+          npm --version
+          npx wrangler --version
+
+      - name: Install Worker dependencies (lockfile-pinned)
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck (Worker's own tsconfig)
+        run: npm run typecheck
+
+      - name: Unit tests (vitest)
+        run: npm test
+
+      - name: Wrangler dry-run build -- staging
+        # Verifies the staging bundle + bindings resolve (NEXA_TEST_WORKFLOW,
+        # NEXA_OBJECTS) WITHOUT deploying anything.
+        run: npm run build
+
+      - name: Wrangler dry-run build -- dev
+        run: npm run build:dev
+
+      - name: Wrangler dry-run build -- production (must stay binding-free)
+        run: |
+          set -o pipefail
+          npm run build:production 2>&1 | tee /tmp/prod-dryrun.log
+          if grep -qE 'NEXA_OBJECTS|NEXA_TEST_WORKFLOW|R2 Bucket|Workflow ' /tmp/prod-dryrun.log; then
+            echo "::error::production dry-run unexpectedly exposes R2/Workflow bindings"
+            exit 1
+          fi
+          echo "production dry-run has no R2/Workflow bindings (expected)"
+
+      - name: Local Workflows + R2 end-to-end verification
+        # Runs the Worker under `wrangler dev --env dev` with a writable
+        # WRANGLER_HOME, triggers the real Workflow through the local
+        # Workflows engine, and proves the full R2 write -> read -> verify ->
+        # delete cycle by inspecting the binding's on-disk state.
+        env:
+          WRANGLER_HOME: ${{ runner.temp }}/wrangler-home
+        run: npm run verify:e2e
+
+      - name: Dump dev log on failure
+        if: failure()
+        run: tail -100 /tmp/nexa-e2e-dev.log || true

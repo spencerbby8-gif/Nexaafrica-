@@ -3,9 +3,10 @@
 // Manual-only authenticated shadow pipeline that runs the Worker's ingestion
 // port against real feeds WITHOUT writing to Supabase. It:
 //
-//   1. fetch-feed       — fetches the feed URL (1 external subrequest), stores
-//                         the raw payload in R2, and locates the JSON array
-//                         start (for JSON feeds) to seed the scan cursor.
+//   1. fetch-feed       — fetches the feed URL(s) (1 external subrequest per
+//                         page), stores the raw payload in R2, and locates the
+//                         JSON array start (for JSON feeds) to seed the scan
+//                         cursor.
 //   2. scan-slice-{n}   — reads a bounded R2 range, scans for item boundaries
 //                         using feed-scan.ts, maps each item through the
 //                         appropriate adapter, computes content_hash + slug,
@@ -18,8 +19,14 @@
 //   - Zero Supabase writes — results go to the dev R2 bucket only.
 //   - No AI processing, no provider calls, no CV migration.
 //   - ≤ 10 ms CPU per step (sized via limits.ts cost model).
-//   - ≤ 50 external subrequests per instance (only the fetch step uses one).
+//   - ≤ 50 external subrequests per instance (only the fetch step uses them).
 //   - Cloudflare Free plan only.
+//
+// cfSubrequests accounting: only R2 put/get operations count as Cloudflare
+// subrequests. Local JavaScript scanning (scanJsonItems/scanRssItems),
+// JSON.parse, adapter mapping, and hashing are NOT Cloudflare requests and are
+// NOT counted. Each step's wall-clock time is recorded for CPU compliance
+// evidence; actual Cloudflare CPU is measured by Workflow telemetry.
 
 import { WorkflowEntrypoint, WorkflowStep, type WorkflowEvent } from "cloudflare:workers";
 import type {
@@ -27,6 +34,7 @@ import type {
   ShadowIngestResult,
   ShadowJobResult,
   ShadowSliceResult,
+  StepTiming,
 } from "../types";
 import type { NormalizedJob } from "../ingest/normalize";
 import { resolveSliceLimits, estimateItemCpuMs, estimateScanCpuMs, assertExternalBudget, assertSliceBudget, type InstanceBudgetState, type SliceLimits } from "../ingest/limits";
@@ -95,8 +103,10 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       slices: 0,
     };
 
+    // feedUrl override removed — the source registry is the sole source of
+    // feed URLs. This prevents the internal endpoint from becoming an
+    // unrestricted URL-fetch mechanism.
     const entry = resolveSourceEntry(params.source, {
-      feedUrl: params.feedUrl,
       boardSlug: params.boardSlug,
       companyName: params.companyName,
       wwrCategory: params.wwrCategory,
@@ -107,6 +117,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       wwrCategory: entry.wwrCategory,
     };
     const instanceId = event.instanceId;
+    const stepTimings: StepTiming[] = [];
 
     // ── Step 1: fetch-feed ──────────────────────────────────────
     // External subrequests: one per page URL (himalayas has 5 pages).
@@ -117,6 +128,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     assertExternalBudget(budget, limits, allUrls.length);
     budget.externalSubrequests += allUrls.length;
 
+    const fetchStepStart = Date.now();
     const fetchResult = await step.do("fetch-feed", async () => {
       if (allUrls.length === 1) {
         // Single-page feed — store raw payload as-is.
@@ -136,6 +148,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
         await env.NEXA_OBJECTS!.put(rawR2Key, bytes, {
           httpMetadata: { contentType: "application/octet-stream" },
         });
+        // R2 put = 1 Cloudflare subrequest
         budget.cfSubrequests++;
 
         let initialCursor = 0;
@@ -193,6 +206,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       await env.NEXA_OBJECTS!.put(rawR2Key, payloadBytes, {
         httpMetadata: { contentType: "application/octet-stream" },
       });
+      // R2 put = 1 Cloudflare subrequest
       budget.cfSubrequests++;
 
       // JSON array starts at byte 1 (after the opening bracket).
@@ -203,11 +217,13 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
         initialCursor: 1,
       };
     });
+    stepTimings.push({ name: "fetch-feed", wallMs: Date.now() - fetchStepStart });
 
     logger.info("shadow fetch complete", {
       source: entry.source,
       bytes: fetchResult.byteLength,
       feedKind: fetchResult.feedKind,
+      wallMs: stepTimings[0].wallMs,
     });
 
     // ── Steps 2+: scan-slice-{n} ────────────────────────────────
@@ -221,8 +237,11 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       budget.slices++;
       sliceCount++;
 
+      const sliceStepName = `scan-slice-${sliceCount}`;
+      const sliceStepStart = Date.now();
+
       const sliceResult: ShadowSliceResult = await step.do(
-        `scan-slice-${sliceCount}`,
+        sliceStepName,
         async () => {
           // Read a bounded window from R2.
           const windowStart = cursor;
@@ -230,11 +249,14 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
           const r2Obj = await env.NEXA_OBJECTS!.get(fetchResult.rawR2Key, {
             range: { offset: windowStart, length: windowEnd - windowStart },
           });
+          // R2 get = 1 Cloudflare subrequest
           budget.cfSubrequests++;
           if (!r2Obj) throw new Error(`raw payload not found in R2: ${fetchResult.rawR2Key}`);
           const windowBuf = new Uint8Array(await r2Obj.arrayBuffer());
 
           // Scan for item boundaries.
+          // NOTE: scanJsonItems/scanRssItems are pure local JavaScript — they
+          // are NOT Cloudflare subrequests and are NOT counted in cfSubrequests.
           const scanResult =
             fetchResult.feedKind === "json"
               ? scanJsonItems(windowBuf, windowStart, cursor, {
@@ -245,7 +267,6 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
                   maxScanBytes: limits.maxScanBytesPerStep,
                   totalBytes: fetchResult.byteLength,
                 });
-          budget.cfSubrequests++;
 
           if (scanResult.error) {
             throw new Error(`scan error: ${scanResult.error}`);
@@ -316,6 +337,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
             await env.NEXA_OBJECTS!.put(sliceKey, JSON.stringify(items), {
               httpMetadata: { contentType: "application/json" },
             });
+            // R2 put = 1 Cloudflare subrequest
             budget.cfSubrequests++;
           }
 
@@ -328,6 +350,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
           };
         },
       );
+      stepTimings.push({ name: sliceStepName, wallMs: Date.now() - sliceStepStart });
 
       totalItems += sliceResult.itemCount;
       totalScannedBytes += sliceResult.scannedBytes;
@@ -339,6 +362,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
         items: sliceResult.itemCount,
         scannedBytes: sliceResult.scannedBytes,
         done: sliceResult.done,
+        wallMs: stepTimings[stepTimings.length - 1].wallMs,
       });
 
       if (sliceResult.done) break;
@@ -353,18 +377,25 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       totalItems,
       totalScannedBytes,
       sliceCount,
+      totalSteps: sliceCount + 2, // fetch + slices + summary
       externalSubrequests: budget.externalSubrequests,
       cfSubrequests: budget.cfSubrequests,
+      stepTimings,
       rawR2Key: fetchResult.rawR2Key,
       summaryR2Key: `${SHADOW_PREFIX}/${entry.source}/${instanceId}/summary.json`,
       durationMs: Date.now() - startMs,
     };
 
+    const summaryStepStart = Date.now();
     await step.do("write-summary", async () => {
       await env.NEXA_OBJECTS!.put(summary.summaryR2Key, JSON.stringify(summary), {
         httpMetadata: { contentType: "application/json" },
       });
+      // R2 put = 1 Cloudflare subrequest (counted AFTER the summary is
+      // assembled, so the count is deterministic regardless of retries).
+      budget.cfSubrequests++;
     });
+    stepTimings.push({ name: "write-summary", wallMs: Date.now() - summaryStepStart });
 
     logger.info("shadow ingest complete", {
       source: entry.source,
@@ -374,6 +405,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       durationMs: summary.durationMs,
       externalSubrequests: summary.externalSubrequests,
       cfSubrequests: summary.cfSubrequests,
+      totalSteps: summary.totalSteps,
     });
 
     return summary;

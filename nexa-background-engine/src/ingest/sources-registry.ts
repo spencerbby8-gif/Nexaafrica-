@@ -1,8 +1,10 @@
 // Source registry for the B1 shadow ingest workflow.
 //
-// Each entry defines the default feed URL, feed kind, and adapter-specific
+// Each entry defines the feed URL(s), feed kind, and adapter-specific
 // context (board slug / company name / WWR category) needed to map items.
-// The trigger can override `feedUrl` to point at a different payload.
+// Feed URLs are hardcoded here only — the trigger endpoint cannot override
+// them. This prevents the internal endpoint from becoming an unrestricted
+// URL-fetch mechanism.
 
 import type { ShadowSource } from "../types";
 
@@ -67,13 +69,12 @@ export const SOURCE_REGISTRY: Record<ShadowSource, SourceRegistryEntry> = {
 
 export function resolveSourceEntry(
   source: ShadowSource,
-  overrides?: { feedUrl?: string; boardSlug?: string; companyName?: string; wwrCategory?: string },
+  overrides?: { boardSlug?: string; companyName?: string; wwrCategory?: string },
 ): SourceRegistryEntry {
   const entry = SOURCE_REGISTRY[source];
   if (!entry) throw new Error(`unknown shadow source: ${source}`);
   return {
     ...entry,
-    feedUrl: overrides?.feedUrl ?? entry.feedUrl,
     boardSlug: overrides?.boardSlug ?? entry.boardSlug,
     companyName: overrides?.companyName ?? entry.companyName,
     wwrCategory: overrides?.wwrCategory ?? entry.wwrCategory,

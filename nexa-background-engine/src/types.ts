@@ -36,8 +36,6 @@ export type ShadowSource =
 export interface ShadowIngestParams {
   /** Source identifier — selects the default feed URL and mapper. */
   source: ShadowSource;
-  /** Override the default feed URL (optional). */
-  feedUrl?: string;
   /** Greenhouse board slug (optional, greenhouse sources only). */
   boardSlug?: string;
   /** Greenhouse company name (optional, greenhouse sources only). */
@@ -86,14 +84,26 @@ export interface ShadowIngestResult {
   totalScannedBytes: number;
   /** Number of scan slice steps executed. */
   sliceCount: number;
+  /** Total workflow steps executed (fetch + slices + summary). */
+  totalSteps: number;
   /** External (non-Cloudflare) subrequests used. */
   externalSubrequests: number;
-  /** Cloudflare-service subrequests (R2) used. */
+  /** Cloudflare-service subrequests (R2 put/get) used — deterministic, no local JS work counted. */
   cfSubrequests: number;
+  /** Per-step wall-clock timings (ms) for CPU compliance evidence. */
+  stepTimings: StepTiming[];
   /** R2 key for the raw payload. */
   rawR2Key: string;
   /** R2 key for the summary. */
   summaryR2Key: string;
   /** Wall-clock duration of the workflow run (ms, best-effort). */
   durationMs: number;
+}
+
+/** Per-step timing record for Cloudflare CPU compliance evidence. */
+export interface StepTiming {
+  /** Step name (e.g. "fetch-feed", "scan-slice-1", "write-summary"). */
+  name: string;
+  /** Wall-clock time in ms (best-effort; actual CPU is measured by Cloudflare telemetry). */
+  wallMs: number;
 }

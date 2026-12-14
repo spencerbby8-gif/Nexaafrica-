@@ -63,6 +63,9 @@ jobs:
       - name: Typecheck (Worker's own tsconfig)
         run: npm run typecheck
 
+      - name: Lint (ESLint flat config, dual tsconfig)
+        run: npm run lint
+
       - name: Unit tests (vitest)
         run: npm test
 

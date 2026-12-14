@@ -1,0 +1,44 @@
+name: E2E — Build & End-to-End
+
+on:
+  push:
+    branches: [feat/phase2b-b0-b1-ingest-shadow, main]
+  pull_request:
+    branches: [feat/phase2b-b0-b1-ingest-shadow, main]
+
+defaults:
+  run:
+    working-directory: nexa-background-engine
+
+jobs:
+  e2e:
+    name: Build dry-runs & E2E workflows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: nexa-background-engine/package-lock.json
+
+      - name: Install worker dependencies
+        run: npm ci
+
+      - name: Build (staging dry-run)
+        run: npm run build
+
+      - name: Build (dev dry-run)
+        run: npm run build:dev
+
+      - name: Build (production dry-run)
+        run: npm run build:production
+
+      - name: E2E — local workflow verification
+        run: |
+          mkdir -p /tmp/nexa-wrangler-home
+          export HOME=/tmp/nexa-wrangler-home
+          export WRANGLER_SEND_METRICS=false
+          export CI=1
+          bash scripts/verify-local-workflows.sh

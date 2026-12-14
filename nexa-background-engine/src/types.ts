@@ -48,6 +48,15 @@ export interface ShadowIngestParams {
   maxSteps?: number;
   /** Override slice limits (optional). */
   sliceLimits?: Record<string, number>;
+  /**
+   * When true, the raw payload is assumed to already be split into individual
+   * item JSON files in R2 (uploaded by an offline pre-processing script).
+   * The fetch step reads a manifest instead of fetching the feed, and each
+   * slice step reads one item file directly — eliminating the byte-scan
+   * overhead. Used for feeds whose individual items exceed the 10 ms CPU
+   * per-step limit when combined with the adapter mapping.
+   */
+  preSplit?: boolean;
 }
 
 /** A single shadow-mapped job with all computed fields for parity checking. */

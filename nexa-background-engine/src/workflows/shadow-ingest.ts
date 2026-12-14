@@ -130,6 +130,34 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
 
     const fetchStepStart = Date.now();
     const fetchResult = await step.do("fetch-feed", async () => {
+      if (params.preSplit) {
+        // Pre-split mode: the raw payload has already been split into individual
+        // item JSON files in R2 by an offline script. Read the manifest instead
+        // of fetching the feed. This eliminates the byte-scan overhead per step
+        // for feeds whose items are too large to scan+map within 10 ms CPU.
+        const manifestKey = `${SHADOW_PREFIX}/${entry.source}/${instanceId}/manifest.json`;
+        const manifestObj = await env.NEXA_OBJECTS!.get(manifestKey);
+        // R2 get = 1 Cloudflare subrequest
+        budget.cfSubrequests++;
+        if (!manifestObj) {
+          throw new Error(`preSplit manifest not found in R2: ${manifestKey}`);
+        }
+        const manifest = JSON.parse(await manifestObj.text()) as {
+          rawR2Key: string;
+          itemCount: number;
+          feedKind: "json" | "rss";
+          feedUrl: string;
+        };
+        return {
+          rawR2Key: manifest.rawR2Key,
+          byteLength: 0,
+          feedKind: manifest.feedKind,
+          initialCursor: -1,
+          preSplit: true as const,
+          preSplitItemCount: manifest.itemCount,
+        };
+      }
+
       if (allUrls.length === 1) {
         // Single-page feed — store raw payload as-is.
         const res = await fetch(allUrls[0], {
@@ -231,6 +259,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     let totalItems = 0;
     let totalScannedBytes = 0;
     let sliceCount = 0;
+    const preSplit = fetchResult.preSplit === true;
 
     while (true) {
       assertSliceBudget(budget, limits);
@@ -243,6 +272,45 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       const sliceResult: ShadowSliceResult = await step.do(
         sliceStepName,
         async () => {
+          if (preSplit) {
+            // Pre-split mode: read one individual item file from R2.
+            const itemKey = `${SHADOW_PREFIX}/${entry.source}/${instanceId}/item-${sliceCount}.json`;
+            const itemObj = await env.NEXA_OBJECTS!.get(itemKey);
+            // R2 get = 1 Cloudflare subrequest
+            budget.cfSubrequests++;
+            if (!itemObj) {
+              throw new Error(`preSplit item not found in R2: ${itemKey}`);
+            }
+            const itemText = await itemObj.text();
+            const rawItem = JSON.parse(itemText);
+            const job = mapRawItem(entry.source, rawItem, mapperCtx);
+
+            const items: ShadowJobResult[] = [];
+            if (job) {
+              const hashes = computeJobHashes(job);
+              items.push({ job, content_hash: hashes.content_hash, slug: hashes.slug });
+            }
+
+            // Write slice results to R2.
+            if (items.length > 0) {
+              const sliceKey = `${SHADOW_PREFIX}/${entry.source}/${instanceId}/slice-${sliceCount}.json`;
+              await env.NEXA_OBJECTS!.put(sliceKey, JSON.stringify(items), {
+                httpMetadata: { contentType: "application/json" },
+              });
+              // R2 put = 1 Cloudflare subrequest
+              budget.cfSubrequests++;
+            }
+
+            const done = sliceCount >= fetchResult.preSplitItemCount;
+            return {
+              nextCursor: sliceCount + 1,
+              done,
+              scannedBytes: itemText.length,
+              itemCount: items.length,
+              itemBytes: items.reduce((s, i) => s + i.job.description_md.length, 0),
+            };
+          }
+
           // Read a bounded window from R2.
           const windowStart = cursor;
           const windowEnd = Math.min(fetchResult.byteLength, cursor + limits.windowBytes);

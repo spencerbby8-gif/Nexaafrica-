@@ -1,8 +1,9 @@
 # Phase 2B — B1 Shadow Ingest Workflow Completion Report
 
-**Date:** 2026-12-14
+**Date:** 2026-12-15
+**HEAD:** `ca508d7`
 **Branch:** `feat/phase2b-b0-b1-ingest-shadow`
-**Status:** B1 verification gaps fixed — all 9 corrections + 6 review corrections complete, staging verified
+**Status:** B1 verification gaps fixed — Round 3 corrections complete (validator typing, preSplit format enforcement, budget rebuild). **Note: latest validator changes have CI/unit-test verification but have NOT been redeployed to staging.**
 
 ## Scope
 
@@ -86,8 +87,10 @@ Both workflows pass:
 
 | Workflow | Steps | Result | Link |
 |----------|-------|--------|------|
-| CI (root `.github/workflows/ci.yml`) | typecheck · lint · tests · build · audits | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49521141090 |
-| Background engine (`nexa-background-engine.yml`) | typecheck · lint · tests · 3 builds · E2E | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49521141108 |
+| CI (root `.github/workflows/ci.yml`) | typecheck · lint · tests · build · audits | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49526191908 |
+| Background engine (`nexa-background-engine.yml`) | typecheck · lint · tests · 3 builds · E2E | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49526191873 |
+
+> **Deployment note:** The Round 3 validator changes (employment_type union validation, preSplit exact-array format enforcement via `extractPreSplitItem`, and the updated validator tests) are verified by CI and the 88-test unit suite on `ca508d7`. They have **NOT been redeployed to the Cloudflare staging Worker**. The staging run5 results referenced throughout this report used the Round 2 Worker build (`7547ad23`). The validator code changes are production-module and workflow-level — they will be deployed when the Worker is next deployed, but no deployment has been performed as part of this verification round.
 
 ### ESLint (Gap 2)
 
@@ -104,7 +107,7 @@ Both workflows pass:
 
 ### Unit Tests
 
-- `npx vitest run` → **62/62 pass** (11 test files)
+- `npx vitest run` → **88/88 pass** (12 test files)
 - `npm run typecheck` → both tsconfigs exit 0
 
 ### Build
@@ -320,7 +323,12 @@ Each staging run was inspected via `wrangler workflows instances describe --json
 
 The active ingest inventory is audited from `INGEST_SOURCES` in `lib/ingest/companies.ts`. Dead/empty sources are commented out and are **dormant**.
 
-**`INGEST_MAX_RECORDS_PER_SOURCE = 400`**: The current app caps each source at 400 records. This cap is applied below when estimating parity with the current app. The Worker itself does not apply this cap — it processes all items in the feed. The cap is an app-level behavior for estimating what a full app-parity ingestion would cost.
+**`INGEST_MAX_RECORDS_PER_SOURCE = 400`**: The current app caps each source at 400 records. This is an **app-level** behavior. The Worker itself does **not** apply this cap — it processes every item in the feed. The two scenarios are calculated separately below and must not be conflated.
+
+**Source-count distinction:**
+- **24 active ATS boards**: 12 Greenhouse + 10 Ashby + 1 Lever + 1 Recruitee = 24
+- **4 existing remote-board providers**: remotive, remoteok, himalayas, weworkremotely (the latter aggregates all 6 WWR category feeds as a single source)
+- **6 proposed WWR feed workflows** (Worker change): wwr-sales, wwr-programming, wwr-design, wwr-customer-support, wwr-marketing, wwr-devops
 
 #### Active boards (in `INGEST_SOURCES`, enabled)
 
@@ -329,7 +337,7 @@ Item counts marked "actual" are from dated staging runs (2026-12-15). Item count
 | # | ATS | Slug | Company | Items | Source | Mode | Steps |
 |---|-----|------|---------|-------|--------|------|-------|
 | 1 | Greenhouse | cloudflare | Cloudflare | 556 | actual (staging) | preSplit (10/slice) | 58 |
-| 2 | Greenhouse | stripe | Stripe | 519 | est. (capped 400) | preSplit | 42 |
+| 2 | Greenhouse | stripe | Stripe | 519 | est. | preSplit | 54 |
 | 3 | Greenhouse | mongodb | MongoDB | 394 | est. | preSplit | 42 |
 | 4 | Greenhouse | reddit | Reddit | 192 | est. | preSplit | 22 |
 | 5 | Greenhouse | elastic | Elastic | 209 | est. | preSplit | 23 |
@@ -340,7 +348,7 @@ Item counts marked "actual" are from dated staging runs (2026-12-15). Item count
 | 10 | Greenhouse | airbnb | Airbnb | 157 | est. | preSplit | 18 |
 | 11 | Greenhouse | mozilla | Mozilla | 72 | est. | preSplit | 10 |
 | 12 | Greenhouse | discord | Discord | 24 | est. | preSplit | 5 |
-| 13 | Ashby | openai | OpenAI | 737 | est. (capped 400) | normal (1/slice) | 402 |
+| 13 | Ashby | openai | OpenAI | 737 | est. | normal (1/slice) | 739 |
 | 14 | Ashby | ramp | Ramp | 121 | est. | normal | 123 |
 | 15 | Ashby | notion | Notion | 138 | est. | normal | 140 |
 | 16 | Ashby | replit | Replit | 93 | est. | normal | 95 |
@@ -355,51 +363,101 @@ Item counts marked "actual" are from dated staging runs (2026-12-15). Item count
 | 25 | Remote board | remotive | Remotive | ~12 | actual (staging) | normal | 13 |
 | 26 | Remote board | remoteok | RemoteOK | ~100 | actual (staging) | normal | 93 |
 | 27 | Remote board | himalayas | Himalayas | ~100 | actual (staging) | normal | 71 |
-| 28 | WWR | wwr-sales | WWR Sales & Marketing | 557 | actual (staging) | normal (1/slice) | 402 |
+| 28 | WWR | wwr-sales | WWR Sales & Marketing | 557 | actual (staging) | normal (1/slice) | 559 |
 | 29 | WWR | wwr-programming | WWR Programming | ~300 | est. | normal | 302 |
 | 30 | WWR | wwr-design | WWR Design | ~150 | est. | normal | 152 |
 | 31 | WWR | wwr-customer-support | WWR Customer Support | ~100 | est. | normal | 102 |
 | 32 | WWR | wwr-marketing | WWR Marketing | ~100 | est. | normal | 102 |
 | 33 | WWR | wwr-devops | WWR DevOps | ~100 | est. | normal | 102 |
 
-**Step calculation formulas:**
-- **preSplit (10/slice):** `ceil(min(items, 400) / 10) + 2` (fetch + slices + summary)
-- **normal (1/slice):** `min(items, 400) + 2` (fetch + slices + summary)
+**Step calculation formulas (Worker, uncapped):**
+- **preSplit (10/slice):** `ceil(items / 10) + 2` (fetch + slices + summary)
+- **normal (1/slice):** `items + 2` (fetch + slices + summary)
 - Actual staging step counts are used for the 5 verified sources (dated 2026-12-15).
 
-**Source-by-source step calculation (with 400-cap, Worker proposal):**
+**Step calculation formulas (current app, 400-cap applied):**
+- **preSplit (10/slice):** `ceil(min(items, 400) / 10) + 2`
+- **normal (1/slice):** `min(items, 400) + 2`
 
-| Category | Sources | Steps | Subtotal |
-|----------|---------|-------|----------|
-| Greenhouse (preSplit, 10/slice, 400 cap) | 12 | 5–58 | 291 |
-| Ashby (normal, 1/slice, 400 cap) | 10 | 4–402 | 923 |
+#### Cloudflare Greenhouse — uncapped vs 400-cap
+
+Cloudflare Greenhouse is the only source with both a measured uncapped step count and a computable 400-cap equivalent. These are **two separate scenarios** and must not be mixed in a single total.
+
+| Scenario | Items | Steps | Source |
+|----------|-------|-------|--------|
+| Worker (uncapped, current behavior) | 556 | 58 | Actual staging run `shadow-gh-staging-run5` |
+| 400-cap equivalent | 400 | 42 | `ceil(400 / 10) + 2` |
+
+The 58-step figure is the **actual measured** count from staging. The 42-step figure is what the source would cost **if** the 400-record cap were applied.
+
+#### Source-by-source step calculation (Worker, uncapped)
+
+This is the Worker's **actual current behavior** — no 400-cap is applied.
+
+| Category | Sources | Steps Range | Subtotal |
+|----------|---------|-------------|----------|
+| Greenhouse (preSplit, 10/slice, uncapped) | 12 | 5–58 | 303 |
+| Ashby (normal, 1/slice, uncapped) | 10 | 4–739 | 1,259 |
+| Lever (normal, 1/slice, uncapped) | 1 | 40 | 40 |
+| Recruitee (normal, 1/slice, uncapped) | 1 | 15 | 15 |
+| Remote boards (normal, verified actual) | 3 | 13–93 | 177 |
+| WWR (6 feeds, normal, uncapped) | 6 | 102–559 | 1,319 |
+| **Total (Worker, uncapped)** | **33** | | **3,114** |
+
+**The Worker's uncapped total is 3,114 steps, which exceeds the Cloudflare Free plan's 3,000 Workflow steps per day limit.** The Worker does not currently apply `INGEST_MAX_RECORDS_PER_SOURCE`, so this is the actual daily step risk.
+
+#### Source-by-source step calculation (Worker, 400-cap hypothetical)
+
+This is what the Worker **would** cost if the 400-record cap were implemented. Uses the actual 58-step cloudflare count (since preSplit cloudflare was measured at 556 items) and capped estimates for all other sources.
+
+| Category | Sources | Steps Range | Subtotal |
+|----------|---------|-------------|----------|
+| Greenhouse (preSplit, 10/slice, 400 cap; cloudflare actual 58) | 12 | 5–58 | 291 |
+| Ashby (normal, 1/slice, 400 cap) | 10 | 4–402 | 922 |
 | Lever (normal, 1/slice, 400 cap) | 1 | 40 | 40 |
 | Recruitee (normal, 1/slice, 400 cap) | 1 | 15 | 15 |
-| Remote boards (normal, verified) | 3 | 13–93 | 177 |
+| Remote boards (normal, verified actual) | 3 | 13–93 | 177 |
 | WWR (6 feeds, normal, 400 cap each) | 6 | 102–402 | 1,162 |
-| **Total (proposed Worker)** | **33** | | **2,608** |
+| **Total (Worker, 400-cap hypothetical)** | **33** | | **2,607** |
 
-**WWR aggregation — current app vs proposed Worker:**
+#### Current app behavior (400-cap applied, WWR aggregated)
 
-The current app aggregates all 6 WWR category feeds under a **single source** (`weworkremotely:rss`). `fetchWeWorkRemotelyAll()` fetches all 6 categories, deduplicates by `apply_url`, and the app caps the total at 400 records.
+The current app applies `INGEST_MAX_RECORDS_PER_SOURCE=400` to every source and aggregates all 6 WWR category feeds under a **single source** (`weworkremotely:rss`). `fetchWeWorkRemotelyAll()` fetches all 6 categories, deduplicates by `apply_url`, and the app caps the total at 400 records.
 
-| Scenario | WWR Sources | WWR Steps | Total Steps |
-|----------|------------|-----------|-------------|
-| **Current app behavior** (1 aggregated source, 400 cap) | 1 | 402 | **1,848** |
-| **Proposed Worker** (6 separate feeds, 400 cap each) | 6 | 1,162 | **2,608** |
+| Category | Sources | Steps Range | Subtotal |
+|----------|---------|-------------|----------|
+| Greenhouse (preSplit, 10/slice, 400 cap; cloudflare actual 58) | 12 | 5–58 | 291 |
+| Ashby (normal, 1/slice, 400 cap) | 10 | 4–402 | 922 |
+| Lever (normal, 1/slice, 400 cap) | 1 | 40 | 40 |
+| Recruitee (normal, 1/slice, 400 cap) | 1 | 15 | 15 |
+| Remote boards (normal, verified actual) | 3 | 13–93 | 177 |
+| WWR (1 aggregated source, normal, 400 cap) | 1 | 402 | 402 |
+| **Total (current app)** | **31** | | **1,847** |
 
-**Daily budget assessment:** Cloudflare Free plan allows 3,000 Workflow steps per day.
-- **Current app behavior** (~1,848 steps): Under the 3,000-step daily budget.
-- **Proposed Worker** (~2,608 steps): Under the 3,000-step daily budget, but with limited headroom (~392 steps remaining).
-- OpenAI (Ashby) is the largest single source at 402 steps (capped from 737).
-- WWR split into 6 feeds adds 760 steps vs the aggregated app behavior.
-- Greenhouse preSplit is the most efficient: 2,447 items across 12 boards produce only 291 steps.
+#### Scenario comparison
+
+| Scenario | Sources | Steps | Under 3,000 Free daily budget? |
+|----------|---------|-------|-------------------------------|
+| **Current app** (400-cap, WWR aggregated) | 31 | 1,847 | ✅ Yes (1,153 headroom) |
+| **Worker, 400-cap hypothetical** (6 WWR feeds) | 33 | 2,607 | ✅ Would be, if cap is implemented (393 headroom) |
+| **Worker, uncapped** (current behavior) | 33 | 3,114 | ❌ No (114 over budget) |
+
+**Key findings:**
+- The current app (1,847 steps) fits comfortably under the 3,000-step daily budget.
+- The Worker **does not** apply the 400-record cap. Its uncapped total (3,114 steps) **exceeds** the Free daily budget by 114 steps.
+- If the 400-record cap were implemented in the Worker, the total would be 2,607 steps — under budget with 393 steps of headroom.
+- OpenAI (Ashby) is the largest single source at 739 uncapped steps (402 capped).
+- WWR split into 6 feeds adds 760 steps over the aggregated app behavior (1,162 vs 402).
+- Greenhouse preSplit is the most efficient: 3,442 items across 12 boards produce only 303 uncapped steps.
+
+**The Worker should not be claimed to fit the Free daily budget until the 400-record cap is implemented or the uncapped estimate (3,114 steps) is accepted as the actual daily step consumption.**
 
 **Mitigation strategies (all within free infrastructure):**
-1. **Stagger ingestion** — rotate sources across multiple days if adding more sources
-2. **Increase items-per-slice for Ashby** — Ashby items are small JSON; batching 5–10 per slice would reduce Ashby from 923 to ~200 steps
-3. **Prioritize** — run high-value sources first, defer low-value sources to off-peak days
-4. **Pre-convert large HTML feeds** — the preSplit approach already reduces Greenhouse from ~2,447 to 291 steps
+1. **Implement the 400-record cap in the Worker** — the single highest-impact change; reduces from 3,114 to 2,607 steps (507-step reduction)
+2. **Stagger ingestion** — rotate sources across multiple days if adding more sources
+3. **Increase items-per-slice for Ashby** — Ashby items are small JSON; batching 5–10 per slice would reduce Ashby from 1,259 to ~250 uncapped steps
+4. **Prioritize** — run high-value sources first, defer low-value sources to off-peak days
+5. **Pre-convert large HTML feeds** — the preSplit approach already reduces Greenhouse from ~3,442 to 303 uncapped steps
 
 #### Dormant adapters (app adapter exists, NOT in active `INGEST_SOURCES`)
 
@@ -416,7 +474,7 @@ These sources have adapters in `lib/ingest/sources/` but are not in the active `
 | Dead Lever boards | `lever.ts` | Dormant | 8 boards 404 or 0 (netflix, github, shopify, eventbrite, kong, mux, turing, remote, deel) |
 | Dead Recruitee boards | `recruitee.ts` | Dormant | 1 board 404 (datacamp) |
 
-**Note:** The previous ~3,086/~3,153 estimates are **removed**. They contained arithmetic errors (Greenhouse subtotal 245 vs actual row sum 303; Ashby subtotal 1,250 vs actual row sum 1,259) and did not apply the 400-record cap. The corrected budget applies `INGEST_MAX_RECORDS_PER_SOURCE=400` and distinguishes current app behavior (WWR aggregated) from the proposed Worker change (WWR split).
+**Note:** The previous ~3,086/~3,153 estimates are **removed**. They contained arithmetic errors (Greenhouse subtotal 245 vs actual row sum 303; Ashby subtotal 1,250 vs actual row sum 1,259) and did not apply the 400-record cap. The corrected budget distinguishes current app behavior (400-cap, WWR aggregated) from the Worker's uncapped behavior, and separately shows the Worker with a hypothetical 400-cap.
 
 ### R2 Artifacts
 

@@ -44,7 +44,7 @@ import { computeContentHash } from "../ingest/normalize";
 import { buildJobSlug } from "../ingest/slug";
 import { resolveSourceEntry } from "../ingest/sources-registry";
 import { makeLogger } from "../lib/log";
-import { validatePreConvertedRecord } from "../ingest/pre-split-validate";
+import { validatePreConvertedRecord, extractPreSplitItem } from "../ingest/pre-split-validate";
 
 const SHADOW_PREFIX = "shadow";
 
@@ -323,8 +323,10 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
               const itemText = await itemObj.text();
               scannedBytes += itemText.length;
               const parsed = JSON.parse(itemText);
-              // Item files are stored as [item] arrays — extract the single item.
-              const rawItem = Array.isArray(parsed) ? parsed[0] : parsed;
+              // Item files must be stored as [item] arrays with exactly one
+              // record. Reject plain objects, empty arrays, and multi-record
+              // arrays — never silently discard extra records.
+              const rawItem = extractPreSplitItem(parsed);
 
               // Pre-converted mode: the item already contains a NormalizedJob with
               // content_hash and slug computed locally. Validate the record

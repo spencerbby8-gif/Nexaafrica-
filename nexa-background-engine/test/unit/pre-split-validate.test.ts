@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { validatePreConvertedRecord } from '../../src/ingest/pre-split-validate'
+import { validatePreConvertedRecord, extractPreSplitItem } from '../../src/ingest/pre-split-validate'
 import { computeContentHash } from '../../src/ingest/normalize'
 import { buildJobSlug } from '../../src/ingest/slug'
 import type { NormalizedJob } from '../../src/ingest/normalize'
@@ -30,7 +30,10 @@ function makeValidJob(): NormalizedJob {
 }
 
 function makeValidRecord() {
-  const job = makeValidJob()
+  return makeValidRecordForJob(makeValidJob())
+}
+
+function makeValidRecordForJob(job: NormalizedJob) {
   const content_hash = computeContentHash({
     title: job.title,
     description_md: job.description_md,
@@ -144,22 +147,40 @@ describe('validatePreConvertedRecord — job field validation', () => {
     const job = makeValidJob() as unknown as Record<string, unknown>
     delete job.employment_type
     const r = { job, content_hash: validHashFor(job), slug: 'test' }
-    expect(() => validatePreConvertedRecord(r)).toThrow(/job.employment_type must be string/)
+    expect(() => validatePreConvertedRecord(r)).toThrow(/job.employment_type must be one of/)
   })
 
   it('rejects job with employment_type as non-string', () => {
     const job = makeValidJob() as unknown as Record<string, unknown>
     job.employment_type = 99
     const r = { job, content_hash: validHashFor(job), slug: 'test' }
-    expect(() => validatePreConvertedRecord(r)).toThrow(/job.employment_type must be string/)
+    expect(() => validatePreConvertedRecord(r)).toThrow(/job.employment_type must be one of/)
+  })
+
+  it('rejects job with employment_type as invalid union value', () => {
+    const job = makeValidJob() as unknown as Record<string, unknown>
+    job.employment_type = 'permanent'
+    const r = { job, content_hash: validHashFor(job), slug: 'test' }
+    expect(() => validatePreConvertedRecord(r)).toThrow(/job.employment_type must be one of/)
+  })
+
+  it('accepts each valid employment_type union value', () => {
+    const validValues = ['full_time', 'part_time', 'contract', 'freelance', 'consultant', 'temporary', 'internship', 'unknown']
+    for (const et of validValues) {
+      const job = makeValidJob()
+      job.employment_type = et as typeof job.employment_type
+      const r = makeValidRecordForJob(job)
+      expect(() => validatePreConvertedRecord(r)).not.toThrow()
+    }
   })
 
   it('accepts job with null posted_at (nullable field)', () => {
-    const job = makeValidJob() as unknown as Record<string, unknown>
+    const job = makeValidJob()
     job.posted_at = null
-    const r = { job, content_hash: validHashFor(job), slug: 'test' }
-    // Should pass field validation, fail on hash/slug (expected)
-    expect(() => validatePreConvertedRecord(r)).toThrow(/content_hash mismatch|slug mismatch/)
+    // Use genuinely valid hash and slug — the validator should accept null posted_at
+    const r = makeValidRecordForJob(job)
+    const result = validatePreConvertedRecord(r)
+    expect(result.job.posted_at).toBeNull()
   })
 
   it('rejects job with posted_at as non-string non-null', () => {
@@ -260,5 +281,42 @@ describe('validatePreConvertedRecord — hash and slug verification', () => {
     })
     const r = { job, content_hash: validHash, slug: 'definitely-wrong-slug' }
     expect(() => validatePreConvertedRecord(r)).toThrow(/slug mismatch/)
+  })
+})
+
+// ───────────────────────── tests: extractPreSplitItem ──────
+
+describe('extractPreSplitItem — exact array format', () => {
+  it('accepts a single-record array and returns the record', () => {
+    const record = makeValidRecord()
+    const result = extractPreSplitItem([record])
+    expect(result).toEqual(record)
+  })
+
+  it('rejects a plain object (not wrapped in an array)', () => {
+    const record = makeValidRecord()
+    expect(() => extractPreSplitItem(record)).toThrow(/must be a JSON array/)
+  })
+
+  it('rejects null', () => {
+    expect(() => extractPreSplitItem(null)).toThrow(/must be a JSON array/)
+  })
+
+  it('rejects an empty array', () => {
+    expect(() => extractPreSplitItem([])).toThrow(/must contain exactly one record, got 0/)
+  })
+
+  it('rejects a multi-record array (length 2)', () => {
+    const record = makeValidRecord()
+    expect(() => extractPreSplitItem([record, record])).toThrow(/must contain exactly one record, got 2/)
+  })
+
+  it('rejects a multi-record array (length 3)', () => {
+    const record = makeValidRecord()
+    expect(() => extractPreSplitItem([record, record, record])).toThrow(/must contain exactly one record, got 3/)
+  })
+
+  it('rejects a string (not an array)', () => {
+    expect(() => extractPreSplitItem('not-an-array')).toThrow(/must be a JSON array/)
   })
 })

@@ -11,6 +11,7 @@
 import type { NormalizedJob } from "./normalize";
 import { computeContentHash } from "./normalize";
 import { buildJobSlug } from "./slug";
+import type { EmploymentType } from "./types";
 
 export interface ValidatedRecord {
   job: NormalizedJob;
@@ -84,8 +85,14 @@ export function validatePreConvertedRecord(
   requireString("source", job.source);
   requireString("source_id", job.source_id);
   requireStringOrNull("expires_at", job.expires_at);
-  // employment_type is a required string union on NormalizedJob
-  requireString("employment_type", job.employment_type);
+  // employment_type must be one of the EmploymentType union values
+  const EMPLOYMENT_TYPES: readonly EmploymentType[] = [
+    'full_time', 'part_time', 'contract', 'freelance',
+    'consultant', 'temporary', 'internship', 'unknown',
+  ]
+  if (typeof job.employment_type !== "string" || !EMPLOYMENT_TYPES.includes(job.employment_type as EmploymentType)) {
+    fieldErrors.push(`job.employment_type must be one of ${EMPLOYMENT_TYPES.join('|')}, got ${JSON.stringify(job.employment_type)}`);
+  }
   if (!Array.isArray(job.tags)) {
     fieldErrors.push("job.tags must be array");
   } else {
@@ -141,4 +148,32 @@ export function verifyRecordHashes(
   if (r.content_hash !== hashes.content_hash) return false;
   if (r.slug !== hashes.slug) return false;
   return true;
+}
+
+/**
+ * Extract the single record from a preSplit item file.
+ *
+ * The documented format is a JSON array containing exactly one record:
+ * `[{ job, content_hash, slug }]`.
+ *
+ * This function enforces that format strictly:
+ *   - Rejects plain objects (not wrapped in an array)
+ *   - Rejects empty arrays (`[]`)
+ *   - Rejects multi-record arrays (length > 1) — never silently discards
+ *     extra records; the workflow must fail instead
+ *
+ * Returns the single record element for downstream validation.
+ */
+export function extractPreSplitItem(parsed: unknown): unknown {
+  if (!Array.isArray(parsed)) {
+    throw new Error(
+      `preSplit item must be a JSON array with exactly one record, got ${parsed === null ? "null" : typeof parsed}`,
+    );
+  }
+  if (parsed.length !== 1) {
+    throw new Error(
+      `preSplit item must contain exactly one record, got ${parsed.length}`,
+    );
+  }
+  return parsed[0];
 }

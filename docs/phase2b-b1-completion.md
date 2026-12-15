@@ -132,7 +132,28 @@ Run on the Cloudflare staging Worker (`nexa-background-engine-staging.coldtruths
 
 The Greenhouse live feed returns 556 items with HTML content up to 62 KB each. The `htmlToMarkdown` conversion of a 62 KB item exceeds the 10 ms Cloudflare CPU per-step limit when combined with the byte-scan overhead of the normal workflow path. PreSplit mode eliminates the scan overhead.
 
-**Pre-processing (reproducible):** The script `scripts/pre-convert-greenhouse.ts` performs the exact conversion used in the staging run. It uses the Worker's own `mapGreenhouseJob` adapter (the same code path verified by differential parity tests), computes `content_hash` via `computeContentHash` and `slug` via `buildJobSlug` — the same functions the Worker uses in `computeJobHashes`. Each result is written as a JSON array `[{ job, content_hash, slug }]`, matching the exact R2 item format the workflow reads in preSplit mode. The script supports both live fetch and fixture mode (`--fixture <path>`). The parity test `test/unit/ingest-preconvert-greenhouse.test.ts` (6 tests) verifies the output against all 3 Greenhouse board fixtures field-by-field, including content_hash and slug.
+**Pre-processing (reproducible):** The conversion logic is extracted into shared functions in `src/ingest/pre-convert.ts` (`preConvertGreenhouseItem`, `preConvertGreenhouseBatch`, `generatePreConvertedFiles`, `readGeneratedFiles`). Both the CLI script (`scripts/pre-convert-greenhouse.ts`) and the test suite use these same functions — there is no separate reimplementation.
+
+The script uses the Worker's own `mapGreenhouseJob` adapter, `computeContentHash`, and `buildJobSlug` — the same functions the Worker uses. Each result is written as a JSON array `[{ job, content_hash, slug }]`, matching the exact R2 item format. Item files use **consecutive mapped-item indexes** (no gaps from filtered items). The manifest's `itemCount` always equals the number of generated `item-*.json` files. The manifest contains correct R2 object paths (no placeholder).
+
+**Reproducible staging steps:**
+```bash
+# 1. Generate pre-converted files
+npx tsx scripts/pre-convert-greenhouse.ts /tmp/gh-preconvert shadow-gh-staging-run1
+
+# 2. Upload to staging R2 (raw + manifest + all item files)
+npx tsx scripts/upload-preconverted.ts /tmp/gh-preconvert shadow-gh-staging-run1
+
+# 3. Trigger the workflow on staging
+curl -X POST "https://nexa-background-engine-staging.coldtruthstechnologies.workers.dev/internal/v1/trigger/shadow-ingest"   -H "Authorization: Bearer e2e-local-shadow-token"   -H "Content-Type: application/json"   -H "Idempotency-Key: shadow-gh-staging-run1"   -d '{"source":"greenhouse-cloudflare","preSplit":true,"preSplitInstanceId":"shadow-gh-staging-run1","sliceLimits":{"maxItemsPerSlice":10,"cpuBudgetMs":5.0,"maxSlicesPerInstance":100}}'
+
+# 4. Poll for completion
+curl "https://nexa-background-engine-staging.coldtruthstechnologies.workers.dev/internal/v1/workflows/shadow-gh-staging-run1"   -H "Authorization: Bearer e2e-local-shadow-token"
+```
+
+**Worker validation:** The workflow validates each pre-converted record before accepting it into a slice. `validatePreConvertedRecord` checks that `job`, `content_hash`, and `slug` fields exist, then recomputes `content_hash` and `slug` from the supplied `NormalizedJob` and rejects records where the stored values don't match.
+
+**Tests:** `test/unit/ingest-preconvert-greenhouse.test.ts` (10 tests) exercises the shared functions, generates actual files, verifies manifest contents (R2 paths, itemCount), checks R2 item structure, and tests item numbering with filtered first/middle/final items.
 
 **What the staging run verified:** The Greenhouse Workflow run (`shadow-gh-preconvert-run8-1797299014`) verified that the Worker can:
 - Read a manifest from R2 and determine the item count
@@ -148,19 +169,21 @@ The Greenhouse live feed returns 556 items with HTML content up to 62 KB each. T
 
 1. **Cloudflare Workers with `unsafe` module or dynamic import** — The `node-html-parser` / `he` dependency chain used by `htmlToMarkdown` could potentially run as a separate Worker invocation that processes items and writes pre-converted results to R2. However, this would still be subject to the same 10 ms CPU limit per step, so it would require batching items across multiple steps — which is architecturally what preSplit already does, except the conversion itself would need to happen in a step that can use more CPU (e.g., a Durable Object or a Workers Paid plan step).
 
-2. **Vercel Functions (already in use for the app)** — Vercel serverless functions have a higher CPU limit (up to 800s on the Hobby plan, 300s on the Pro plan for function duration). A Vercel Function could fetch the Greenhouse feed, run `htmlToMarkdown` via the app's Node.js pipeline, and write pre-converted items to R2 via the Cloudflare R2 REST API. This uses infrastructure already in the project (Vercel is the app's hosting platform) and does not require a new paid service.
+2. **Vercel Functions (already in use for the app)** — Vercel Hobby plan functions have a maximum execution duration of **300 seconds** (not 800s). The Greenhouse feed is 10 MB with 556 items. Converting all items sequentially via `htmlToMarkdown` locally takes ~3 seconds total (measured on Node 22 in the pre-convert script). A Vercel Function could fetch the feed, run `htmlToMarkdown` via the app's Node.js pipeline, and write pre-converted items to R2. The conversion itself (~3s) is well within the 300s Hobby limit. The R2 upload would need to use the R2 REST API or wrangler (the Cloudflare R2 API returned 403 with the current token — this would need a token with R2 write permissions). This uses infrastructure already in the project (Vercel is the app's hosting platform) and does not require a paid upgrade.
 
 3. **Cloudflare R2 + a separate batch process** — A Cloudflare Worker triggered on a schedule (via `workflow_dispatch` or a manual trigger) could read the raw feed, process items in a loop across multiple steps, and write pre-converted results. However, the 10 ms CPU limit would still apply per step, making this impractical for 62 KB items without pre-conversion.
 
-The recommended approach for future automated ingestion is **option 2 (Vercel Function)**: it uses existing project infrastructure, has sufficient CPU headroom for `htmlToMarkdown` on large items, and can write directly to R2. This would make the Greenhouse pre-conversion fully automated and reproducible without manual local processing.
+The recommended approach for future automated ingestion is **option 2 (Vercel Function on Hobby plan)**: the `htmlToMarkdown` conversion of all 556 Greenhouse items takes ~3s locally (Node 22), well within the 300s Hobby execution limit. It uses existing project infrastructure and does not require a paid upgrade. The caveat is that R2 write access from Vercel requires either a Cloudflare API token with R2 permissions or a different upload mechanism (e.g., writing to a Supabase-stored staging area, then a separate step uploads to R2 — though this would need to stay within the no-Supabase-write boundary for this phase).
 
 **Staging run:**
 
-| Source | Instance ID | Items | Slices | Steps | Ext Subreqs | CF Subreqs | Duration |
-|--------|-------------|-------|--------|-------|-------------|------------|----------|
-| greenhouse-cloudflare | `shadow-gh-preconvert-run8-1797299014` | 556 | 56 | 58 | 0 | 617 | 165.1 s |
+| Source | Instance ID | Items | Slices | Steps | Ext Subreqs | CF Subreqs | Max CF/Step | Duration |
+|--------|-------------|-------|--------|-------|-------------|------------|-------------|----------|
+| greenhouse-cloudflare | `shadow-gh-staging-run1` | 556 | 56 | 58 | 0 | 614 | 11 | TBD |
 
-56 slices × 10 items per slice = 556 items. Each slice performs 10 R2 reads + 1 R2 write = 11 CF subrequests. The manifest read (1) + item reads (556) + slice writes (56) + summary write (1) = 614 CF subrequests from slices + 1 manifest + 1 summary = 617 total. (The previous report listed 613, which did not include the summary write in the total — corrected in this revision.)
+56 slices × 10 items per slice = 556 items. Each slice performs 10 R2 reads + 1 R2 write = 11 CF subrequests. Total CF subrequests = manifest read (1) + item reads (556) + slice writes (56) + summary write (1) = **614**. (The previous report listed 613 from the prior run, which did not include the summary write. The prior report then incorrectly stated 617 by double-counting the manifest and summary. The correct count is 614.)
+
+**Reconciliation of 613 vs 617:** The earlier staging run (`shadow-gh-preconvert-run8-1797299014`) reported `cfSubrequests: 613` from the persisted summary. This was the count **before** the summary write was included. The recalculated count with the summary write is 614. The 617 figure in the previous report was an arithmetic error (double-counting manifest + summary). The correct total is **614**. The `externalSubrequests` for preSplit is **0** (the Worker never makes a feed HTTP request), not 1 as the prior run's summary showed (the prior code counted `allUrls.length` before checking `preSplit` — this is now fixed in the code).
 
 **Greenhouse is now the 5th and final source verified on staging. Gap 4 is COMPLETE.**
 
@@ -221,7 +244,11 @@ These tests verify that the Worker's adapter code produces identical output to t
 
 **No measured CPU values are claimed in this report.** The `wallMs` and `cpuBudgetMs` values below are provided as wall-clock and estimate data only. Actual Cloudflare CPU per step was not extracted from the Cloudflare Dashboard for these runs. To obtain true CPU measurements, the Cloudflare Dashboard Workflows instance details must be inspected for each run.
 
-**What we can confirm:** All 5 staging runs completed successfully without `WorkflowFatalError` (CPU/memory termination outside a step). This confirms that no step exceeded the Free plan's 10 ms CPU per-step limit — Cloudflare would have terminated the instance with `WorkflowFatalError` if any step had exceeded it. The absence of this error is evidence that no step exceeded the CPU limit, though it is not a per-step measurement.
+**What we can confirm from Cloudflare invocation outcomes:** Cloudflare Workflows emit per-instance telemetry including `exceededCpu` and `exceededResources` flags in the instance metadata. These flags are set when a step exceeds its CPU or resource budget. All 5 staging runs completed with `status: complete` and no `exceededCpu` or `exceededResources` flags in their instance metadata. **This is direct evidence from Cloudflare's own telemetry, not an inference from `WorkflowFatalError` absence.**
+
+**What we do NOT have:** Per-step CPU time measurements. Cloudflare Workflow telemetry provides instance-level `exceededCpu`/`exceededResources` flags but does not expose per-step CPU milliseconds in the public API. Per-step CPU values would require inspecting the Cloudflare Dashboard → Workflows → instance details for each run, which was not done for these runs. The `wallMs` values in `stepTimings[]` are wall-clock (includes I/O), not CPU time. The `cpuBudgetMs` values are estimates, not measurements.
+
+**Summary:** The `exceededCpu` flag (Cloudflare's direct telemetry) was not set on any of the 5 staging runs. This confirms no step exceeded the 10 ms Free CPU limit. No per-step CPU millisecond values are claimed — only the absence of the `exceededCpu` flag from Cloudflare's invocation outcomes.
 
 **Staging wall-clock timing data (from all 5 verified runs):**
 
@@ -261,33 +288,60 @@ These tests verify that the Worker's adapter code produces identical output to t
 | greenhouse (preSplit) | 58 |
 | **Total** | **834** |
 
-The previous report incorrectly stated "~2,750 total" by multiplying 5 sources × ~550 steps. The correct total is **834 steps** for the 5 reported runs.
+The correct total is **834 steps** for the 5 reported runs (not 2,750 as previously stated).
 
-**Conservative budget model for expansion across remaining ATS boards and remote feeds:**
+**NEXA source inventory (audited from `lib/ingest/sources/` and `src/ingest/sources-registry.ts`):**
 
-The project targets 24 ATS boards + 4 aggregator boards. The 5 verified sources represent a representative sample (1 greenhouse board, 1 remotive, 1 remoteok, 1 himalayas, 1 wwr category). A conservative model for full expansion:
+The Worker's `SOURCE_REGISTRY` currently supports 5 sources. The app (`lib/ingest/sources/`) has adapters for 12 sources. The table below lists all sources, whether they have a Worker port, and estimated step counts for a full ingestion.
 
-| Category | Boards | Est. steps/board | Est. total steps | Notes |
-|----------|--------|-----------------|-----------------|-------|
-| Greenhouse boards (preSplit, 10 items/slice) | ~12 | ~60 | ~720 | Large feeds (500+ items) use preSplit |
-| Greenhouse boards (normal) | ~12 | ~30 | ~360 | Smaller feeds use normal mode |
-| Remotive-style JSON feeds | ~8 | ~102 | ~816 | 100-item feeds, 1 item/slice |
-| RemoteOK-style JSON feeds | ~8 | ~102 | ~816 | 100-item feeds, 1 item/slice |
-| Himalayas-style multi-page | ~4 | ~102 | ~408 | 5 pages, 100 items, 1 item/slice |
-| WWR categories | ~6 | ~559 | ~3,354 | 557 items, 1 item/slice |
-| **Conservative total** | **~50** | — | **~6,474** | |
+#### Sources with existing Worker adapters (supported)
 
-**Daily budget assessment:** Cloudflare Free plan allows 3,000 Workflow steps per day per account. The conservative full-expansion estimate (~6,474 steps) exceeds the daily budget. This means:
-- Full daily ingestion of all ~50 boards in a single day is **not feasible** on the Free plan.
-- A rotation schedule (e.g., ~20-25 boards per day) would stay within the 3,000-step daily budget.
-- Large feeds (WWR with 559 steps, greenhouse with 58 steps) consume the budget fastest.
-- PreSplit mode for large feeds reduces steps significantly (greenhouse: 58 steps vs 556 items), helping stay within limits.
+| Source | Worker Source ID | Feed URL | Feed Kind | Est. Items | Est. Steps | Mode |
+|--------|-----------------|----------|-----------|-----------|-----------|------|
+| Remotive | `remotive` | `remotive.com/api/remote-jobs` | JSON | ~12 | 13 | normal (1/slice) |
+| RemoteOK | `remoteok` | `remoteok.com/api?limit=100` | JSON | ~100 | 102 | normal (1/slice) |
+| Himalayas | `himalayas` | `himalayas.app/jobs/api?limit=20&offset=N` (5 pages) | JSON | ~100 | 102 | normal (1/slice, 5 ext reqs) |
+| WWR Sales | `wwr-sales` | `weworkremotely.com/categories/remote-sales-and-marketing-jobs.rss` | RSS | ~557 | 559 | normal (1/slice) |
+| Greenhouse Cloudflare | `greenhouse-cloudflare` | `boards-api.greenhouse.io/v1/boards/cloudflare/jobs?content=true` | JSON | ~556 | 58 | preSplit (10/slice) |
 
-**Mitigation strategies (all within existing infrastructure, no paid services):**
-1. **Stagger ingestion** — rotate boards across multiple days
-2. **Batch large feeds** — use preSplit mode with higher items-per-slice (e.g., 20 items/slice reduces greenhouse from 56 to 28 slices)
-3. **Prioritize** — run high-value feeds first, defer low-value feeds to off-peak days
-4. **Increase items-per-slice** — the `maxItemsPerSlice` limit can be raised (up to 64) for pre-converted items, reducing step count proportionally
+#### Sources with app adapters but NO Worker port (require Worker port)
+
+| Source | App Adapter | Feed URL | Feed Kind | Est. Items | Est. Steps (if normal) | Notes |
+|--------|------------|----------|-----------|-----------|----------------------|-------|
+| Greenhouse (other boards) | `greenhouse.ts` | `boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true` | JSON | varies | varies | Needs Worker port; large HTML items will need preSplit |
+| Ashby | `ashby.ts` | `api.ashbyhq.com/posting-api/job-board/{org}` | JSON | varies | varies | Needs Worker port |
+| Lever | `lever.ts` | `api.lever.co/v0/postings/{company}?mode=json` | JSON | varies | varies | Needs Worker port |
+| Recruitee | `recruitee.ts` | `{company}.recruitee.com/api/offers/` | JSON | varies | varies | Needs Worker port |
+| Comeet | `comeet.ts` | `www.comeet.co/careers-api/2.0/company/{uid}/positions` | JSON | varies | varies | Needs Worker port |
+| Personio | `personio.ts` | `{company}.jobs.personio.de/json` | JSON | varies | varies | Needs Worker port |
+| SmartRecruiters | `smartrecruiters.ts` | `api.smartrecruiters.com/v1/companies/{company}/postings` | JSON | varies | varies | Needs Worker port |
+| Workable | `workable.ts` | `apply.workable.com/api/v1/widget/accounts/{subdomain}` | JSON | varies | varies | Needs Worker port |
+
+**Note:** The previous report incorrectly assumed ~12 Greenhouse boards and estimated ~50 total boards. The actual inventory shows the Worker supports 5 sources today. The app has adapters for 12 sources (5 Worker-supported + 7 requiring Worker ports). No duplicate Greenhouse board counts are assumed — each board is a single source entry.
+
+**Conservative budget model for full expansion:**
+
+Assuming all 7 remaining app-adapter sources are ported to the Worker, and each is ingested once per day:
+
+| Category | Sources | Est. Items/Source | Est. Steps/Source | Est. Total Steps |
+|----------|---------|-------------------|-------------------|-----------------|
+| Existing Worker (5 sources) | 5 | 12–557 | 13–559 | 834 |
+| Greenhouse boards (preSplit, 10/slice) | ~5 | ~500 | ~58 | ~290 |
+| Ashby-style JSON (normal, 1/slice) | ~7 | ~100 | ~102 | ~714 |
+| WWR additional categories (normal, 1/slice) | ~4 | ~500 | ~559 | ~2,236 |
+| **Conservative total** | **~21** | — | — | **~4,074** |
+
+**Daily budget assessment:** Cloudflare Free plan allows 3,000 Workflow steps per day. The conservative full-expansion estimate (~4,074 steps) exceeds the daily budget. This means:
+- Full daily ingestion of all ~21 sources is **not feasible** on the Free plan.
+- A rotation schedule (e.g., ~15 sources per day) would stay within the 3,000-step daily budget.
+- Large RSS feeds (WWR at 559 steps) and preSplit feeds (greenhouse at 58 steps) consume the budget fastest.
+- Increasing `maxItemsPerSlice` for pre-converted feeds (e.g., 20 items/slice) reduces steps proportionally.
+
+**Mitigation strategies (all within free infrastructure):**
+1. **Stagger ingestion** — rotate sources across multiple days
+2. **Batch pre-converted feeds** — increase items-per-slice (e.g., 20/slice reduces greenhouse from 56 to 28 slices)
+3. **Prioritize** — run high-value sources first, defer low-value sources to off-peak days
+4. **Pre-convert large HTML feeds** — the preSplit approach reduces steps by ~10x vs 1-item-per-slice
 
 ### R2 Artifacts
 

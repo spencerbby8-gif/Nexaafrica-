@@ -78,7 +78,9 @@ console.log(`Instance ID: ${INSTANCE_ID}`);
 console.log(`Mapped items: ${itemCount}, filtered: ${filtered}`);
 console.log(`Manifest itemCount: ${manifest.itemCount}`);
 console.log(`Raw R2 key: ${manifest.rawR2Key}`);
+
+const keyBase = manifest.rawR2Key.replace(/\/raw$/, '');
 console.log(`\nTo upload to staging R2:`);
 console.log(`  npx wrangler r2 object put "nexa-dev-objects/${manifest.rawR2Key}" --env staging --remote -f ${OUTPUT_DIR}/raw`);
-console.log(`  npx wrangler r2 object put "nexa-dev-objects/${manifest.rawR2Key%/raw}/manifest.json" --env staging --remote -f ${OUTPUT_DIR}/manifest.json`);
-console.log(`  # Then upload each item-N.json to "nexa-dev-objects/${manifest.rawR2Key%/raw}/item-N.json"`);
+console.log(`  npx wrangler r2 object put "nexa-dev-objects/${keyBase}/manifest.json" --env staging --remote -f ${OUTPUT_DIR}/manifest.json`);
+console.log(`  # Then upload each item-N.json to "nexa-dev-objects/${keyBase}/item-N.json"`);

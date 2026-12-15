@@ -120,4 +120,13 @@ describe("truncateToRecordCap — the enforcement rule", () => {
     expect(r.truncated).toBe(false); // nothing was dropped, because nothing was offered
     expect(r.reachedCap).toBe(true);
   });
+
+  it("separates 'cap reached' from 'this batch was cut' (a run can stop on an exact boundary)", () => {
+    // 16-item batch, cap 32, 16 already accepted: fills the cap with nothing dropped,
+    // yet the run must still stop because the ceiling is consumed.
+    const r = truncateToRecordCap(seq(16), 32, 16);
+    expect(r.kept.length).toBe(16);
+    expect(r.truncated).toBe(false);
+    expect(r.reachedCap).toBe(true);
+  });
 });

@@ -379,8 +379,8 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
               sliceWrites = 1;
             }
 
-            const done =
-              capped.reachedCap || sliceCount * batchSize >= fetchResult.preSplitItemCount;
+            const moreToRead = sliceCount * batchSize < fetchResult.preSplitItemCount;
+            const done = capped.reachedCap || !moreToRead;
             // CF subrequests = item reads + slice write (counted after step success).
             return {
               nextCursor: sliceCount + 1,
@@ -389,7 +389,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
               itemCount: writeItems.length,
               itemBytes: writtenBytes,
               cfSubrequests: (endItem - startItem + 1) + sliceWrites,
-              capReached: capped.truncated,
+              capReached: capped.reachedCap && (capped.truncated || moreToRead),
             };
           }
 
@@ -509,7 +509,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
             itemCount: writeItems.length,
             itemBytes: writtenBytes,
             cfSubrequests: 1 + sliceWrites,
-            capReached: capped.truncated,
+            capReached: capped.reachedCap && (capped.truncated || !done),
           };
         },
       );

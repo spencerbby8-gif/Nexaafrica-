@@ -1,9 +1,10 @@
 # Phase 2B — B1 Shadow Ingest Workflow Completion Report
 
 **Date:** 2026-12-15
-**HEAD:** `f3a0160`
+**PR HEAD:** `45f9bb55a98c128b131d515aea98e5c1cf0c04ae` (documentation commit)
+**Validator code commit:** `f3a01604ba5447616edc78327aa1931110f3a518` (code: validator typing, preSplit format enforcement)
 **Branch:** `feat/phase2b-b0-b1-ingest-shadow`
-**Status:** B1 verification gaps fixed — Round 3 corrections complete (validator typing, preSplit format enforcement, budget rebuild). **Note: latest validator changes have CI/unit-test verification but have NOT been redeployed to staging.**
+**Status:** B1 verification gaps fixed — Round 3 code corrections + Round 3.1 documentation corrections complete. **Note: latest validator changes have CI and local E2E verification but have NOT been redeployed to Cloudflare staging.**
 
 ## Scope
 
@@ -23,7 +24,7 @@ been addressed:
 | 2 | ESLint project config — test files linted with test tsconfig | ✅ Fixed — `eslint.config.js` with dual typed projects (`src/**` → `tsconfig.json`, `test/**` → `tsconfig.test.json`) |
 | 3 | Rerun both GitHub Actions workflows | ✅ Both pass — see CI links below |
 | 4 | B1 staging verification on Cloudflare staging Worker | ✅ All 5/5 sources complete on staging (remotive, remoteok, himalayas, wwr-sales, greenhouse-cloudflare) |
-| 5 | Measure actual Cloudflare CPU per step | ✅ Step timings recorded; Cloudflare telemetry referenced (see below) |
+| 5 | Measure actual Cloudflare CPU per step | ⚠️ **UNVERIFIED** — step wall-clock timings and estimated CPU budgets recorded, but these do **not** constitute CPU measurements. Cloudflare telemetry exposes no per-step CPU fields. See below. |
 | 6 | Fix cfSubrequests accounting | ✅ Fixed — local JS scan calls no longer counted; summary write counted; deterministic |
 | 7 | Remove feedUrl overrides / allowlist domains | ✅ Fixed — `feedUrl?` removed from params; registry is sole source of URLs (hardcoded allowlist) |
 | 8 | Correct completion report | ✅ This document distinguishes completed workflow runs from component-level parity |
@@ -87,10 +88,10 @@ Both workflows pass:
 
 | Workflow | Steps | Result | Link |
 |----------|-------|--------|------|
-| CI (root `.github/workflows/ci.yml`) | typecheck · lint · tests · build · audits | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49529628112 |
-| Background engine (`nexa-background-engine.yml`) | typecheck · lint · tests · 3 builds · E2E | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49529628122 |
+| CI (root `.github/workflows/ci.yml`) | typecheck · lint · tests · build · audits | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49539983186 |
+| Background engine (`nexa-background-engine.yml`) | typecheck · lint · tests · 3 builds · E2E | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49539983111 |
 
-> **Deployment note:** The Round 3 validator changes (employment_type union validation, preSplit exact-array format enforcement via `extractPreSplitItem`, and the updated validator tests) are verified by CI and the 88-test unit suite on `f3a0160`. They have **NOT been redeployed to the Cloudflare staging Worker**. The staging run5 results referenced throughout this report used the Round 2 Worker build (`7547ad23`). The validator code changes are production-module and workflow-level — they will be deployed when the Worker is next deployed, but no deployment has been performed as part of this verification round.
+> **Deployment note:** The Round 3 validator changes (employment_type union validation, preSplit exact-array format enforcement via `extractPreSplitItem`, and the updated validator tests) are verified by CI (root `49539983186`, Worker `49539983111`) and the 88-test unit suite on code commit `f3a0160`. They have **NOT been redeployed to the Cloudflare staging Worker**. The staging run5 results referenced throughout this report used the Round 2 Worker build (`7547ad23`). The validator code changes are production-module and workflow-level — they will be deployed when the Worker is next deployed, but no deployment has been performed as part of this verification round.
 
 ### ESLint (Gap 2)
 
@@ -332,7 +333,7 @@ The active ingest inventory is audited from `INGEST_SOURCES` in `lib/ingest/comp
 
 #### Active boards (in `INGEST_SOURCES`, enabled)
 
-Item counts marked "actual" are from dated staging runs (2026-12-15). Item counts marked "est." are from company-list comments in `companies.ts` — these are stale estimates and have not been verified against live feeds.
+**Measured vs estimated:** Item counts and step counts marked "actual" are from dated staging runs (2026-12-15) and are measured Cloudflare Workflow evidence. Item counts and step counts marked "est." are from stale company-list comments in `companies.ts` — these are estimates and have not been verified against live feeds. The 5 verified sources (remotive, remoteok, himalayas, wwr-sales, greenhouse-cloudflare) are the only ones with measured step counts.
 
 | # | ATS | Slug | Company | Items | Source | Mode | Steps |
 |---|-----|------|---------|-------|--------|------|-------|
@@ -390,9 +391,9 @@ Cloudflare Greenhouse is the only source with both a measured uncapped step coun
 
 The 58-step figure is the **actual measured** count from staging. The 42-step figure is what the source would cost **if** the 400-record cap were applied.
 
-#### Source-by-source step calculation (Worker, uncapped)
+#### Source-by-source step calculation (Worker, uncapped — full-source projection)
 
-This is the Worker's **actual current behavior** — no 400-cap is applied.
+This is a **projected full-source Worker rollout**, not current Worker daily consumption. The current B1 Worker registry contains only **5 sources** (remotive, remoteok, himalayas, wwr-sales, greenhouse-cloudflare) and is manual-trigger only with schedules disabled. The 33-source figure below assumes all active `INGEST_SOURCES` were wired into the Worker. No 400-record cap is applied in this projection.
 
 | Category | Sources | Steps Range | Subtotal |
 |----------|---------|-------------|----------|
@@ -404,7 +405,7 @@ This is the Worker's **actual current behavior** — no 400-cap is applied.
 | WWR (6 feeds, normal, uncapped) | 6 | 102–559 | 1,319 |
 | **Total (Worker, uncapped)** | **33** | | **3,113** |
 
-**The Worker's uncapped total is 3,113 steps, which exceeds the Cloudflare Free plan's 3,000 Workflow steps per day limit.** The Worker does not currently apply `INGEST_MAX_RECORDS_PER_SOURCE`, so this is the actual daily step risk.
+**The projected full-source uncapped total is 3,113 steps, which would exceed the Cloudflare Free plan's 3,000 Workflow steps per day limit.** This is a projected rollout figure, not actual current daily consumption or actual daily risk. The Worker does not currently apply `INGEST_MAX_RECORDS_PER_SOURCE`.
 
 #### Source-by-source step calculation (Worker, 400-cap hypothetical)
 
@@ -438,24 +439,28 @@ The current app applies `INGEST_MAX_RECORDS_PER_SOURCE=400` to every source and 
 
 #### Scenario comparison
 
+**All three figures below are projections or modelled estimates, not measured Cloudflare Workflow consumption.** The current B1 Worker has 5 sources and is manual-trigger only; the 33-source figures assume a full-source rollout.
+
 | Scenario | Sources | Steps | Under 3,000 Free daily budget? |
 |----------|---------|-------|-------------------------------|
 | **Current app inventory model** (400-cap, WWR aggregated) | 28 | 1,831 | ✅ Yes (1,169 headroom) |
-| **Worker, 400-cap hypothetical** (6 WWR feeds) | 33 | 2,591 | ✅ Would be, if cap is implemented (409 headroom) |
-| **Worker, uncapped** (current behavior) | 33 | 3,113 | ❌ No (113 over budget) |
+| **Worker, 400-cap hypothetical** (full-source rollout, uniform cap) | 33 | 2,591 | ✅ Would be, if cap is implemented (409 headroom) |
+| **Worker, uncapped** (full-source projection) | 33 | 3,113 | ❌ No (113 over budget) |
 
 **Key findings:**
 - The current app inventory model (1,831 steps) fits comfortably under the 3,000-step daily budget. **This is a modelled estimate, not measured Cloudflare Workflow consumption.**
-- The Worker **does not** apply the 400-record cap. Its uncapped total (3,113 steps) **exceeds** the Free daily budget by 113 steps.
+- The Worker **does not** apply the 400-record cap. The projected full-source uncapped total (3,113 steps) **would exceed** the Free daily budget by 113 steps — but this is a projection, not actual current daily consumption.
+- The current B1 Worker registry has only **5 sources** and is **manual-trigger only** with schedules disabled. The 3,113 figure assumes all 33 sources were wired into the Worker.
+- Step counts marked "est." in the active boards table are stale company-list estimates from `companies.ts`, not measured against live feeds. Only the 5 verified staging sources have measured step counts.
 - If the 400-record cap were implemented uniformly in the Worker, the total would be 2,591 steps — under budget with 409 steps of headroom.
 - OpenAI (Ashby) is the largest single source at 739 uncapped steps (402 capped).
 - WWR split into 6 feeds adds 760 steps over the aggregated app behavior (1,162 vs 402).
 - Greenhouse preSplit is the most efficient: 2,739 items across 12 boards produce only 303 uncapped steps (275 capped).
 
-**The Worker should not be claimed to fit the Free daily budget until the 400-record cap is implemented or the uncapped estimate (3,113 steps) is accepted as the actual daily step consumption.**
+**The Worker should not be claimed to fit the Free daily budget on a full-source rollout until the 400-record cap is implemented or the uncapped projection (3,113 steps) is accepted as the projected daily step consumption.**
 
 **Mitigation strategies (all within free infrastructure):**
-1. **Implement the 400-record cap in the Worker** — the single highest-impact change; reduces from 3,113 to 2,591 steps (522-step reduction)
+1. **Implement the 400-record cap in the Worker** — the single highest-impact change for a full-source rollout; reduces the projected total from 3,113 to 2,591 steps (522-step reduction)
 2. **Stagger ingestion** — rotate sources across multiple days if adding more sources
 3. **Increase items-per-slice for Ashby** — Ashby items are small JSON; batching 5–10 per slice would reduce Ashby from 1,259 to ~250 uncapped steps (922 capped to ~200)
 4. **Prioritize** — run high-value sources first, defer low-value sources to off-peak days

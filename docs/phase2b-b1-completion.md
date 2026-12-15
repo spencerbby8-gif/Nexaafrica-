@@ -1,7 +1,7 @@
 # Phase 2B — B1 Shadow Ingest Workflow Completion Report
 
 **Date:** 2026-12-15
-**PR HEAD:** `a5f2fb2ff23e1113dc224cb2eb7bac8304c6865c` (documentation commit)
+**PR HEAD:** `263d2eda226de2a0c53635e82dac2b7b64643f1e` (documentation commit)
 **Validator code commit:** `f3a01604ba5447616edc78327aa1931110f3a518` (code: validator typing, preSplit format enforcement)
 **Branch:** `feat/phase2b-b0-b1-ingest-shadow`
 **Status:** B1 verification — 7 of 8 gaps resolved, Gap 5 (CPU measurement) UNVERIFIED. Round 3 code corrections + Round 3.1/3.2 documentation corrections complete. **Note: latest validator changes have CI and local E2E verification but have NOT been redeployed to Cloudflare staging.**
@@ -85,14 +85,16 @@ Extended with `ShadowSource` union, `ShadowIngestParams` (with `preSplit?`), `Sh
 
 ### GitHub Actions CI (Gap 3)
 
+Latest successful runs on the final PR revision (`263d2ed`):
+
 Both workflows pass:
 
 | Workflow | Steps | Result | Link |
 |----------|-------|--------|------|
-| CI (root `.github/workflows/ci.yml`) | typecheck · lint · tests · build · audits | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49542058559 |
-| Background engine (`nexa-background-engine.yml`) | typecheck · lint · tests · 3 builds · E2E | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49542058579 |
+| CI (root `.github/workflows/ci.yml`) | typecheck · lint · tests · build · audits | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49545539918 |
+| Background engine (`nexa-background-engine.yml`) | typecheck · lint · tests · 3 builds · E2E | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49545539940 |
 
-> **Deployment note:** The Round 3 validator changes (employment_type union validation, preSplit exact-array format enforcement via `extractPreSplitItem`, and the updated validator tests) are verified by CI (root `49542058559`, Worker `49542058579`) and the 88-test unit suite on code commit `f3a0160`. They have **NOT been redeployed to the Cloudflare staging Worker**. The staging run5 results referenced throughout this report used the Round 2 Worker build (`7547ad23`). The validator code changes are production-module and workflow-level — they will be deployed when the Worker is next deployed, but no deployment has been performed as part of this verification round.
+> **Deployment note:** The Round 3 validator changes (employment_type union validation, preSplit exact-array format enforcement via `extractPreSplitItem`, and the updated validator tests) are verified by CI (root `49545539918`, Worker `49545539940`) and the 88-test unit suite on code commit `f3a0160`. They have **NOT been redeployed to the Cloudflare staging Worker**. The staging run5 results referenced throughout this report used the Round 2 Worker build (`7547ad23`). The validator code changes are production-module and workflow-level — they will be deployed when the Worker is next deployed, but no deployment has been performed as part of this verification round.
 
 ### ESLint (Gap 2)
 

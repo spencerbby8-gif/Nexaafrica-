@@ -291,7 +291,7 @@ Each staging run was inspected via `wrangler workflows instances describe --json
 **Wall-clock observations (not CPU measurements):**
 - WWR per-step wall-clock is ~22 ms per slice step (1 item per slice). The 577 ms average is inflated by the fetch-feed and write-summary steps which include network I/O.
 - Greenhouse preSplit slices process 10 items per step at ~2.7–2.9 s wall-clock per step. This includes 10 R2 reads + 1 R2 write (11 CF subrequests). The wall-clock time is dominated by R2 I/O latency, not CPU.
-- All runs completed without `WorkflowFatalError`, confirming no step exceeded the 10 ms CPU limit.
+- All runs completed without step errors. **This does not confirm CPU compliance** — step success does not measure CPU time. CPU compliance remains UNVERIFIED.
 
 **Free plan limits verified against design:**
 
@@ -303,9 +303,9 @@ Each staging run was inspected via `wrangler workflows instances describe --json
 | External subreqs per instance | 50 | Max 5 (himalayas multi-page); preSplit = 0; enforced by `assertExternalBudget` |
 | CF-service subreqs per invocation | 1,000 | WWR max/step = 2; greenhouse max/step = 11; all well under |
 
-### Daily Workflows Step Budget (Gap 5 — rebuilt from audited inventory)
+### Daily Workflows Step Budget (rebuilt from audited inventory)
 
-**Reported runs step count (5 verified staging runs):**
+**Reported runs step count (5 verified staging runs, dated 2026-12-15):**
 
 | Source | Instance ID | Steps |
 |--------|-------------|-------|
@@ -316,77 +316,90 @@ Each staging run was inspected via `wrangler workflows instances describe --json
 | greenhouse (preSplit) | `shadow-gh-staging-run5` | 58 |
 | **Total** | | **804** |
 
-Note: The step counts for remoteok (93) and himalayas (71) differ from earlier estimates because the actual Cloudflare instance telemetry reports the real step count, which may differ from the local estimate. The total for verified runs is **804 steps**.
-
 **Audited active inventory (from `lib/ingest/companies.ts`):**
 
-The active ingest inventory is audited from `INGEST_SOURCES` in `lib/ingest/companies.ts`. This file contains the curated list of sources actually fetched by the app. Dead/empty sources are commented out with reasons and are **dormant** — they are not counted.
+The active ingest inventory is audited from `INGEST_SOURCES` in `lib/ingest/companies.ts`. Dead/empty sources are commented out and are **dormant**.
+
+**`INGEST_MAX_RECORDS_PER_SOURCE = 400`**: The current app caps each source at 400 records. This cap is applied below when estimating parity with the current app. The Worker itself does not apply this cap — it processes all items in the feed. The cap is an app-level behavior for estimating what a full app-parity ingestion would cost.
 
 #### Active boards (in `INGEST_SOURCES`, enabled)
 
-| # | ATS | Slug | Company | Est. Items (from comment) | Mode | Est. Steps |
-|---|-----|------|---------|--------------------------|------|-----------|
-| 1 | Greenhouse | cloudflare | Cloudflare | 271 | preSplit (10/slice) | 58 |
-| 2 | Greenhouse | stripe | Stripe | 519 | preSplit | 54 |
-| 3 | Greenhouse | mongodb | MongoDB | 394 | preSplit | 42 |
-| 4 | Greenhouse | reddit | Reddit | 192 | preSplit | 22 |
-| 5 | Greenhouse | elastic | Elastic | 209 | preSplit | 23 |
-| 6 | Greenhouse | figma | Figma | 172 | preSplit | 20 |
-| 7 | Greenhouse | gitlab | GitLab | 178 | preSplit | 20 |
-| 8 | Greenhouse | pinterest | Pinterest | 139 | preSplit | 16 |
-| 9 | Greenhouse | instacart | Instacart | 127 | preSplit | 15 |
-| 10 | Greenhouse | airbnb | Airbnb | 157 | preSplit | 18 |
-| 11 | Greenhouse | mozilla | Mozilla | 72 | preSplit | 10 |
-| 12 | Greenhouse | discord | Discord | 24 | preSplit | 5 |
-| 13 | Ashby | openai | OpenAI | 737 | normal (1/slice) | 739 |
-| 14 | Ashby | ramp | Ramp | 121 | normal | 123 |
-| 15 | Ashby | notion | Notion | 138 | normal | 140 |
-| 16 | Ashby | replit | Replit | 93 | normal | 95 |
-| 17 | Ashby | supabase | Supabase | 55 | normal | 57 |
-| 18 | Ashby | attio | Attio | 37 | normal | 39 |
-| 19 | Ashby | linear | Linear | 24 | normal | 26 |
-| 20 | Ashby | posthog | PostHog | 17 | normal | 19 |
-| 21 | Ashby | zapier | Zapier | 15 | normal | 17 |
-| 22 | Ashby | browserbase | Browserbase | 2 | normal | 4 |
-| 23 | Lever | spotify | Spotify | 38 | normal | 40 |
-| 24 | Recruitee | channable | Channable | 13 | normal | 15 |
-| 25 | Remote board | remotive | Remotive | ~12 | normal | 13 |
-| 26 | Remote board | remoteok | RemoteOK | ~100 | normal | 102 |
-| 27 | Remote board | himalayas | Himalayas | ~100 | normal (5 ext reqs) | 102 |
-| 28 | WWR | wwr-sales | WWR Sales & Marketing | 557 | normal (1/slice) | 559 |
-| 29 | WWR | wwr-programming | WWR Programming | ~300 | normal | 302 |
-| 30 | WWR | wwr-design | WWR Design | ~150 | normal | 152 |
-| 31 | WWR | wwr-customer-support | WWR Customer Support | ~100 | normal | 102 |
-| 32 | WWR | wwr-marketing | WWR Marketing | ~100 | normal | 102 |
-| 33 | WWR | wwr-devops | WWR DevOps | ~100 | normal | 102 |
+Item counts marked "actual" are from dated staging runs (2026-12-15). Item counts marked "est." are from company-list comments in `companies.ts` — these are stale estimates and have not been verified against live feeds.
 
-**Total active sources: 33** (12 Greenhouse + 10 Ashby + 1 Lever + 1 Recruitee + 4 remote providers + 5 additional WWR feeds + 1 WWR sales feed already verified = 6 WWR feeds total).
+| # | ATS | Slug | Company | Items | Source | Mode | Steps |
+|---|-----|------|---------|-------|--------|------|-------|
+| 1 | Greenhouse | cloudflare | Cloudflare | 556 | actual (staging) | preSplit (10/slice) | 58 |
+| 2 | Greenhouse | stripe | Stripe | 519 | est. (capped 400) | preSplit | 42 |
+| 3 | Greenhouse | mongodb | MongoDB | 394 | est. | preSplit | 42 |
+| 4 | Greenhouse | reddit | Reddit | 192 | est. | preSplit | 22 |
+| 5 | Greenhouse | elastic | Elastic | 209 | est. | preSplit | 23 |
+| 6 | Greenhouse | figma | Figma | 172 | est. | preSplit | 20 |
+| 7 | Greenhouse | gitlab | GitLab | 178 | est. | preSplit | 20 |
+| 8 | Greenhouse | pinterest | Pinterest | 139 | est. | preSplit | 16 |
+| 9 | Greenhouse | instacart | Instacart | 127 | est. | preSplit | 15 |
+| 10 | Greenhouse | airbnb | Airbnb | 157 | est. | preSplit | 18 |
+| 11 | Greenhouse | mozilla | Mozilla | 72 | est. | preSplit | 10 |
+| 12 | Greenhouse | discord | Discord | 24 | est. | preSplit | 5 |
+| 13 | Ashby | openai | OpenAI | 737 | est. (capped 400) | normal (1/slice) | 402 |
+| 14 | Ashby | ramp | Ramp | 121 | est. | normal | 123 |
+| 15 | Ashby | notion | Notion | 138 | est. | normal | 140 |
+| 16 | Ashby | replit | Replit | 93 | est. | normal | 95 |
+| 17 | Ashby | supabase | Supabase | 55 | est. | normal | 57 |
+| 18 | Ashby | attio | Attio | 37 | est. | normal | 39 |
+| 19 | Ashby | linear | Linear | 24 | est. | normal | 26 |
+| 20 | Ashby | posthog | PostHog | 17 | est. | normal | 19 |
+| 21 | Ashby | zapier | Zapier | 15 | est. | normal | 17 |
+| 22 | Ashby | browserbase | Browserbase | 2 | est. | normal | 4 |
+| 23 | Lever | spotify | Spotify | 38 | est. | normal | 40 |
+| 24 | Recruitee | channable | Channable | 13 | est. | normal | 15 |
+| 25 | Remote board | remotive | Remotive | ~12 | actual (staging) | normal | 13 |
+| 26 | Remote board | remoteok | RemoteOK | ~100 | actual (staging) | normal | 93 |
+| 27 | Remote board | himalayas | Himalayas | ~100 | actual (staging) | normal | 71 |
+| 28 | WWR | wwr-sales | WWR Sales & Marketing | 557 | actual (staging) | normal (1/slice) | 402 |
+| 29 | WWR | wwr-programming | WWR Programming | ~300 | est. | normal | 302 |
+| 30 | WWR | wwr-design | WWR Design | ~150 | est. | normal | 152 |
+| 31 | WWR | wwr-customer-support | WWR Customer Support | ~100 | est. | normal | 102 |
+| 32 | WWR | wwr-marketing | WWR Marketing | ~100 | est. | normal | 102 |
+| 33 | WWR | wwr-devops | WWR DevOps | ~100 | est. | normal | 102 |
 
-**Source-by-source step calculation:**
+**Step calculation formulas:**
+- **preSplit (10/slice):** `ceil(min(items, 400) / 10) + 2` (fetch + slices + summary)
+- **normal (1/slice):** `min(items, 400) + 2` (fetch + slices + summary)
+- Actual staging step counts are used for the 5 verified sources (dated 2026-12-15).
 
-| Category | Sources | Steps/Source | Subtotal Steps |
-|----------|---------|-------------|----------------|
-| Greenhouse (preSplit, 10/slice) | 12 | 5–58 | 245 |
-| Ashby (normal, 1/slice) | 10 | 4–739 | 1,250 |
-| Lever (normal, 1/slice) | 1 | 40 | 40 |
-| Recruitee (normal, 1/slice) | 1 | 15 | 15 |
-| Remote boards (normal, 1/slice) | 3 | 13–102 | 217 |
-| WWR (normal, 1/slice) | 6 | 102–559 | 1,319 |
-| **Total** | **33** | | **3,086** |
+**Source-by-source step calculation (with 400-cap, Worker proposal):**
 
-**Daily budget assessment:** Cloudflare Free plan allows 3,000 Workflow steps per day. The audited active inventory requires **~3,086 steps** for a single full ingestion of all 33 sources. This exceeds the 3,000-step daily budget.
+| Category | Sources | Steps | Subtotal |
+|----------|---------|-------|----------|
+| Greenhouse (preSplit, 10/slice, 400 cap) | 12 | 5–58 | 291 |
+| Ashby (normal, 1/slice, 400 cap) | 10 | 4–402 | 923 |
+| Lever (normal, 1/slice, 400 cap) | 1 | 40 | 40 |
+| Recruitee (normal, 1/slice, 400 cap) | 1 | 15 | 15 |
+| Remote boards (normal, verified) | 3 | 13–93 | 177 |
+| WWR (6 feeds, normal, 400 cap each) | 6 | 102–402 | 1,162 |
+| **Total (proposed Worker)** | **33** | | **2,608** |
 
-**Key observations:**
-- OpenAI (Ashby) alone requires 739 steps (737 items at 1/slice). This is the single largest source.
-- WWR feeds collectively require 1,319 steps (6 feeds). The sales-and-marketing feed alone requires 559 steps.
-- Greenhouse preSplit is the most efficient: 2,518 items across 12 boards produce only 245 steps.
-- Ashby normal mode is the least efficient per item: 1,271 items produce 1,250 steps.
+**WWR aggregation — current app vs proposed Worker:**
+
+The current app aggregates all 6 WWR category feeds under a **single source** (`weworkremotely:rss`). `fetchWeWorkRemotelyAll()` fetches all 6 categories, deduplicates by `apply_url`, and the app caps the total at 400 records.
+
+| Scenario | WWR Sources | WWR Steps | Total Steps |
+|----------|------------|-----------|-------------|
+| **Current app behavior** (1 aggregated source, 400 cap) | 1 | 402 | **1,848** |
+| **Proposed Worker** (6 separate feeds, 400 cap each) | 6 | 1,162 | **2,608** |
+
+**Daily budget assessment:** Cloudflare Free plan allows 3,000 Workflow steps per day.
+- **Current app behavior** (~1,848 steps): Under the 3,000-step daily budget.
+- **Proposed Worker** (~2,608 steps): Under the 3,000-step daily budget, but with limited headroom (~392 steps remaining).
+- OpenAI (Ashby) is the largest single source at 402 steps (capped from 737).
+- WWR split into 6 feeds adds 760 steps vs the aggregated app behavior.
+- Greenhouse preSplit is the most efficient: 2,447 items across 12 boards produce only 291 steps.
 
 **Mitigation strategies (all within free infrastructure):**
-1. **Stagger ingestion** — rotate sources across multiple days (e.g., ~25 sources per day)
-2. **Increase items-per-slice for Ashby** — Ashby items are small JSON; batching 5–10 per slice would reduce Ashby from 1,250 to ~250 steps
+1. **Stagger ingestion** — rotate sources across multiple days if adding more sources
+2. **Increase items-per-slice for Ashby** — Ashby items are small JSON; batching 5–10 per slice would reduce Ashby from 923 to ~200 steps
 3. **Prioritize** — run high-value sources first, defer low-value sources to off-peak days
-4. **Pre-convert large HTML feeds** — the preSplit approach already reduces Greenhouse from ~2,500 steps to 245
+4. **Pre-convert large HTML feeds** — the preSplit approach already reduces Greenhouse from ~2,447 to 291 steps
 
 #### Dormant adapters (app adapter exists, NOT in active `INGEST_SOURCES`)
 
@@ -403,7 +416,7 @@ These sources have adapters in `lib/ingest/sources/` but are not in the active `
 | Dead Lever boards | `lever.ts` | Dormant | 8 boards 404 or 0 (netflix, github, shopify, eventbrite, kong, mux, turing, remote, deel) |
 | Dead Recruitee boards | `recruitee.ts` | Dormant | 1 board 404 (datacamp) |
 
-**Note:** The previous report's ~4,074-step estimate is **removed**. It incorrectly assumed ~21 sources with inflated step counts. The corrected budget is built from the actual `INGEST_SOURCES` inventory and the actual item counts from `companies.ts` comments.
+**Note:** The previous ~3,086/~3,153 estimates are **removed**. They contained arithmetic errors (Greenhouse subtotal 245 vs actual row sum 303; Ashby subtotal 1,250 vs actual row sum 1,259) and did not apply the 400-record cap. The corrected budget applies `INGEST_MAX_RECORDS_PER_SOURCE=400` and distinguishes current app behavior (WWR aggregated) from the proposed Worker change (WWR split).
 
 ### R2 Artifacts
 

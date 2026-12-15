@@ -44,6 +44,7 @@ import { computeContentHash } from "../ingest/normalize";
 import { buildJobSlug } from "../ingest/slug";
 import { resolveSourceEntry } from "../ingest/sources-registry";
 import { makeLogger } from "../lib/log";
+import { validatePreConvertedRecord } from "../ingest/pre-split-validate";
 
 const SHADOW_PREFIX = "shadow";
 
@@ -87,86 +88,6 @@ function computeJobHashes(job: NormalizedJob): { content_hash: string; slug: str
   return { content_hash, slug };
 }
 
-/**
- * Validate a pre-converted record before accepting it into a slice.
- * Checks that the expected fields exist with correct types, that the
- * NormalizedJob has all required fields with correct types, and that
- * content_hash and slug match the values recomputed from the job.
- *
- * Invalid records throw — the workflow fails rather than silently
- * producing a partial result. This ensures corrupt or tampered
- * pre-converted data never reaches the slice output.
- */
-function validatePreConvertedRecord(
-  record: unknown,
-): { job: NormalizedJob; content_hash: string; slug: string } {
-  if (record === null || typeof record !== 'object' || Array.isArray(record)) {
-    throw new Error('pre-converted record is not an object');
-  }
-  const r = record as Record<string, unknown>;
-  if (!('job' in r) || r.job === null || typeof r.job !== 'object' || Array.isArray(r.job)) {
-    throw new Error('pre-converted record missing job field');
-  }
-  if (!('content_hash' in r) || typeof r.content_hash !== 'string') {
-    throw new Error('pre-converted record missing content_hash field');
-  }
-  if (!('slug' in r) || typeof r.slug !== 'string') {
-    throw new Error('pre-converted record missing slug field');
-  }
-  if (r.content_hash.length !== 32) {
-    throw new Error(`pre-converted record content_hash length ${r.content_hash.length} ≠ 32`);
-  }
-
-  const job = r.job as NormalizedJob;
-
-  // Validate NormalizedJob required fields and types
-  const fieldErrors: string[] = [];
-  const requireString = (name: string, val: unknown) => {
-    if (typeof val !== 'string') fieldErrors.push(`job.${name} must be string, got ${typeof val}`);
-  };
-  const requireStringOrNull = (name: string, val: unknown) => {
-    if (val !== null && typeof val !== 'string') fieldErrors.push(`job.${name} must be string or null, got ${typeof val}`);
-  };
-  const requireBoolean = (name: string, val: unknown) => {
-    if (typeof val !== 'boolean') fieldErrors.push(`job.${name} must be boolean, got ${typeof val}`);
-  };
-
-  requireString('title', job.title);
-  requireString('company', job.company);
-  requireStringOrNull('company_logo', job.company_logo);
-  requireString('description_md', job.description_md);
-  requireString('apply_url', job.apply_url);
-  requireString('category', job.category);
-  requireStringOrNull('location', job.location);
-  requireString('country', job.country);
-  requireStringOrNull('salary_range', job.salary_range);
-  requireBoolean('is_remote', job.is_remote);
-  requireBoolean('is_open_to_africa', job.is_open_to_africa);
-  requireString('posted_at', job.posted_at);
-  requireString('source', job.source);
-  requireString('source_id', job.source_id);
-  requireStringOrNull('expires_at', job.expires_at);
-  if (!Array.isArray(job.tags)) fieldErrors.push('job.tags must be array');
-  // Eligibility is a string union: 'explicit' | 'likely' | 'restricted' | 'unknown'
-  if (typeof job.eligibility !== 'string' || !['explicit', 'likely', 'restricted', 'unknown'].includes(job.eligibility)) {
-    fieldErrors.push(`job.eligibility must be one of 'explicit'|'likely'|'restricted'|'unknown', got ${JSON.stringify(job.eligibility)}`);
-  }
-
-  if (fieldErrors.length > 0) {
-    throw new Error(`pre-converted job field validation failed: ${fieldErrors.join('; ')}`);
-  }
-
-  // Recompute and compare hash and slug
-  const hashes = computeJobHashes(job);
-  if (r.content_hash !== hashes.content_hash) {
-    throw new Error(`content_hash mismatch: stored=${r.content_hash} recomputed=${hashes.content_hash}`);
-  }
-  if (r.slug !== hashes.slug) {
-    throw new Error(`slug mismatch: stored=${r.slug} recomputed=${hashes.slug}`);
-  }
-
-  return { job, content_hash: r.content_hash, slug: r.slug };
-}
 
 export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestParams> {
   async run(event: WorkflowEvent<ShadowIngestParams>, step: WorkflowStep): Promise<ShadowIngestResult> {
@@ -412,20 +333,17 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
               // rather than silently producing a partial result.
               // Skip the adapter mapping (htmlToMarkdown is too expensive
               // for 62KB items within 10ms CPU).
-              if (rawItem && typeof rawItem === 'object' && 'job' in rawItem && 'content_hash' in rawItem) {
-                const validation = validatePreConvertedRecord(rawItem);
-                items.push({
-                  job: validation.job,
-                  content_hash: validation.content_hash,
-                  slug: validation.slug,
-                });
-              } else {
-                const job = mapRawItem(entry.source, rawItem, mapperCtx);
-                if (job) {
-                  const hashes = computeJobHashes(job);
-                  items.push({ job, content_hash: hashes.content_hash, slug: hashes.slug });
-                }
-              }
+              // PreSplit mode: EVERY item must be a validated pre-converted
+              // record. There is NO fallback to adapter mapping. If a record
+              // does not have the expected { job, content_hash, slug } shape,
+              // or if validation fails, the workflow throws and fails. This
+              // prevents silently producing partial results from corrupt data.
+              const validation = validatePreConvertedRecord(rawItem);
+              items.push({
+                job: validation.job,
+                content_hash: validation.content_hash,
+                slug: validation.slug,
+              });
               // Count itemBytes only for accepted items
               const acceptedItem = items[items.length - 1];
               if (acceptedItem) {

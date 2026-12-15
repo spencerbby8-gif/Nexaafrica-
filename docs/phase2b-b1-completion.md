@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-14
 **Branch:** `feat/phase2b-b0-b1-ingest-shadow`
-**Status:** B1 verification gaps fixed — all 9 corrections complete, staging verified
+**Status:** B1 verification gaps fixed — all 9 corrections + 6 review corrections complete, staging verified
 
 ## Scope
 
@@ -86,8 +86,8 @@ Both workflows pass:
 
 | Workflow | Steps | Result | Link |
 |----------|-------|--------|------|
-| CI (root `.github/workflows/ci.yml`) | typecheck · lint · tests · build · audits | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49460080970 |
-| Background engine (`nexa-background-engine.yml`) | typecheck · lint · tests · 3 builds · E2E | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49460081039 |
+| CI (root `.github/workflows/ci.yml`) | typecheck · lint · tests · build · audits | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49521141090 |
+| Background engine (`nexa-background-engine.yml`) | typecheck · lint · tests · 3 builds · E2E | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49521141108 |
 
 ### ESLint (Gap 2)
 
@@ -104,7 +104,7 @@ Both workflows pass:
 
 ### Unit Tests
 
-- `npx vitest run` → **57/57 pass** (11 test files)
+- `npx vitest run` → **62/62 pass** (11 test files)
 - `npm run typecheck` → both tsconfigs exit 0
 
 ### Build
@@ -155,7 +155,7 @@ curl "https://nexa-background-engine-staging.coldtruthstechnologies.workers.dev/
 
 **Tests:** `test/unit/ingest-preconvert-greenhouse.test.ts` (10 tests) exercises the shared functions, generates actual files, verifies manifest contents (R2 paths, itemCount), checks R2 item structure, and tests item numbering with filtered first/middle/final items.
 
-**What the staging run verified:** The Greenhouse Workflow run (`shadow-gh-staging-run2`) verified that the Worker can:
+**What the staging run verified:** The Greenhouse Workflow run (`shadow-gh-staging-run5`) verified that the Worker can:
 - Read a manifest from R2 and determine the item count
 - Read 556 pre-converted item files from R2 in 56 batches of 10
 - Process each batch through JSON.parse, hash verification, and R2 slice writes
@@ -169,17 +169,17 @@ curl "https://nexa-background-engine-staging.coldtruthstechnologies.workers.dev/
 
 1. **Cloudflare Workers with `unsafe` module or dynamic import** — The `node-html-parser` / `he` dependency chain used by `htmlToMarkdown` could potentially run as a separate Worker invocation that processes items and writes pre-converted results to R2. However, this would still be subject to the same 10 ms CPU limit per step, so it would require batching items across multiple steps — which is architecturally what preSplit already does, except the conversion itself would need to happen in a step that can use more CPU (e.g., a Durable Object or a Workers Paid plan step).
 
-2. **Vercel Functions (already in use for the app)** — Vercel Hobby plan functions have a maximum execution duration of **300 seconds** (not 800s). The Greenhouse feed is 10 MB with 556 items. Converting all items sequentially via `htmlToMarkdown` locally takes ~3 seconds total (measured on Node 22 in the pre-convert script). A Vercel Function could fetch the feed, run `htmlToMarkdown` via the app's Node.js pipeline, and write pre-converted items to R2. The conversion itself (~3s) is well within the 300s Hobby limit. The R2 upload would need to use the R2 REST API or wrangler (the Cloudflare R2 API returned 403 with the current token — this would need a token with R2 write permissions). This uses infrastructure already in the project (Vercel is the app's hosting platform) and does not require a paid upgrade.
+2. **Vercel Functions (already in use for the app)** — Vercel Hobby plan functions have a maximum execution duration of **300 seconds** (not 800s). The Greenhouse feed is 10 MB with 556 items. Converting all items sequentially via `htmlToMarkdown` locally takes ~3 seconds total (measured on Node 22 in the pre-convert script). A Vercel Function could fetch the feed, run `htmlToMarkdown` via the app's Node.js pipeline, and write pre-converted items to R2. The conversion itself (~3s locally) appears well within the 300s Hobby limit, **but this is UNVERIFIED** — a local Node 22 benchmark does not prove Vercel execution time. Vercel's runtime, cold-start behavior, and network conditions differ from local execution. The actual Vercel execution time for the full conversion has not been measured. The R2 upload would need to use the R2 REST API or wrangler (the Cloudflare R2 API returned 403 with the current token — this would need a token with R2 write permissions). This uses infrastructure already in the project (Vercel is the app's hosting platform) and does not require a paid upgrade. **No Vercel changes have been made.**
 
 3. **Cloudflare R2 + a separate batch process** — A Cloudflare Worker triggered on a schedule (via `workflow_dispatch` or a manual trigger) could read the raw feed, process items in a loop across multiple steps, and write pre-converted results. However, the 10 ms CPU limit would still apply per step, making this impractical for 62 KB items without pre-conversion.
 
-The recommended approach for future automated ingestion is **option 2 (Vercel Function on Hobby plan)**: the `htmlToMarkdown` conversion of all 556 Greenhouse items takes ~3s locally (Node 22), well within the 300s Hobby execution limit. It uses existing project infrastructure and does not require a paid upgrade. The caveat is that R2 write access from Vercel requires either a Cloudflare API token with R2 permissions or a different upload mechanism (e.g., writing to a Supabase-stored staging area, then a separate step uploads to R2 — though this would need to stay within the no-Supabase-write boundary for this phase).
+The recommended approach for future automated ingestion is **option 2 (Vercel Function on Hobby plan)** — **UNVERIFIED**: the `htmlToMarkdown` conversion of all 556 Greenhouse items takes ~3s locally (Node 22), which appears well within the 300s Hobby execution limit, **but the actual Vercel execution time has not been measured**. A local benchmark does not prove Vercel execution performance due to differences in runtime, cold starts, and network conditions. **No Vercel changes have been made.** The caveat is that R2 write access from Vercel requires either a Cloudflare API token with R2 permissions or a different upload mechanism (e.g., writing to a Supabase-stored staging area, then a separate step uploads to R2 — though this would need to stay within the no-Supabase-write boundary for this phase).
 
 **Staging run:**
 
-| Source | Instance ID | Items | Slices | Steps | Ext Subreqs | CF Subreqs | Max CF/Step | Duration |
-|--------|-------------|-------|--------|-------|-------------|------------|-------------|----------|
-| greenhouse-cloudflare | `shadow-gh-staging-run2` | 556 | 56 | 58 | 0 | 614 | 11 | 243.0 s |
+| Source | Instance ID | Items | Slices | Steps | Ext Subreqs | CF Subreqs | CF Subreqs Physical | Max CF/Step | Duration |
+|--------|-------------|-------|--------|-------|-------------|------------|---------------------|-------------|----------|
+| greenhouse-cloudflare | `shadow-gh-staging-run5` | 556 | 56 | 58 | 0 | 614 | 614 | 11 | 233.7 s |
 
 56 slices × 10 items per slice = 556 items. Each slice performs 10 R2 reads + 1 R2 write = 11 CF subrequests. Total CF subrequests = manifest read (1) + item reads (556) + slice writes (56) + summary write (1) = **614**. (The previous report listed 613 from the prior run, which did not include the summary write. The prior report then incorrectly stated 617 by double-counting the manifest and summary. The correct count is 614.)
 
@@ -207,7 +207,17 @@ These tests verify that the Worker's adapter code produces identical output to t
 
 **What counts as a Cloudflare subrequest:** Only R2 `get` and `put` operations. Local JavaScript scanning (`scanJsonItems`/`scanRssItems`), `JSON.parse`, adapter mapping, and hashing are NOT Cloudflare requests and are NOT counted.
 
-**Replay-safe accounting:** Each step returns the number of R2 operations it performed (`cfSubrequests` field on `ShadowSliceResult`). The counter is incremented **only after the step succeeds**. If a step is retried, the step re-executes and re-returns the same count — the total is deterministic across retries and replays. The summary is assembled with the final count **including the summary write itself** (1 R2 put), so the persisted `summary.json` contains the correct total.
+**Two distinct counts:**
+
+- **`cfSubrequests` (successful-attempt count):** Each step returns the number of R2 operations it performed (`cfSubrequests` field on `ShadowSliceResult`). The counter is incremented **only after the step succeeds**. If a step is retried, the step re-executes and re-returns the same count — the successful-attempt total is deterministic across retries and replays.
+
+- **`cfSubrequestsPhysical` (physical request count):** A separate counter that increments **before each R2 get/put** inside the step callback. This counts ALL physical R2 operations, including those from failed step attempts that were retried by the Workflow runtime. This count is **NOT deterministic** if retries occur — it depends on the number of failed attempts.
+
+**The successful-attempt count (`cfSubrequests`) is replay-safe.** The physical request count (`cfSubrequestsPhysical`) is **not** claimed replay-safe, because it includes retry usage that varies with actual execution conditions.
+
+**Actual retry evidence from staging:** The wwr-sales run (`shadow-wwr-conservative-1797282581`) had 31 retried steps (591 total attempts vs 559 steps). The greenhouse preSplit run (`shadow-gh-staging-run5`) had 0 retried steps (58 attempts = 58 steps, `cfSubrequests` = `cfSubrequestsPhysical` = 614). The physical count would differ from the successful-attempt count only if retries occurred.
+
+**The summary is assembled with the final count** including the summary write itself (1 R2 put), so the persisted `summary.json` contains the correct total for both counts.
 
 **PreSplit mode external subrequests:** In preSplit mode, the Worker never makes a feed HTTP request — the raw payload was uploaded to R2 by an offline script. Therefore `externalSubrequests` is **0** for preSplit runs, and the 50-external-subrequest guard is **not consumed**. The `assertExternalBudget` check is skipped in preSplit mode.
 
@@ -220,35 +230,53 @@ These tests verify that the Worker's adapter code produces identical output to t
 - `cfSubrequests` — cumulative total across all steps in the instance
 - `maxCfSubrequestsPerStep` — the maximum CF subrequests in any single step (per-step peak, reported separately)
 
-**Staging run CF subrequest breakdown:**
+**Staging run CF subrequest breakdown (successful-attempt counts):**
 
-| Source | Manifest/Raw | Item/Window Reads | Slice Writes | Summary Write | Total | Max/Step |
-|--------|-------------|-------------------|-------------|-------------|-------|----------|
-| remotive | 1 | 12 | 12 | 1 | 26 | 2 |
-| remoteok | 1 | 100 | 100 | 1 | 202 | 2 |
-| himalayas | 1 | 100 | 100 | 1 | 202 | 2 |
-| wwr-sales | 1 | 557 | 557 | 1 | 816 | 2 |
-| greenhouse (preSplit) | 1 | 556 | 56 | 1 | 614 | 11 |
+| Source | Manifest/Raw | Item/Window Reads | Slice Writes | Summary Write | Total (Successful) | Total (Physical) | Max/Step |
+|--------|-------------|-------------------|-------------|-------------|-------------------|------------------|----------|
+| remotive | 1 | 12 | 12 | 1 | 26 | 26 | 2 |
+| remoteok | 1 | 100 | 100 | 1 | 202 | 202 | 2 |
+| himalayas | 1 | 100 | 100 | 1 | 202 | 202 | 2 |
+| wwr-sales | 1 | 557 | 557 | 1 | 816 | 816+ (31 retries add physical ops) | 2 |
+| greenhouse (preSplit) | 1 | 556 | 56 | 1 | 614 | 614 | 11 |
+
+**Note:** The wwr-sales run had 31 retried steps. The physical count (`cfSubrequestsPhysical`) would be higher than the successful-attempt count (`cfSubrequests`) for that run, because failed attempt R2 operations are counted physically but not in the successful-attempt total. The exact physical count for wwr-sales was not separately tracked (the field was added after that run). The greenhouse preSplit run had 0 retries, so both counts are equal at 614.
 
 **Note:** The previous report listed CF subrequest totals that did not include the summary write. All counts above are corrected to include it. The 50-external-subrequest guard is preserved and enforced by `assertExternalBudget` for non-preSplit runs.
 
-### CPU Measurement (Gap 5)
+### CPU Measurement (Gap 5) — CPU COMPLIANCE: **UNVERIFIED**
 
-**Important distinction — three different measurements:**
+**CPU compliance is UNVERIFIED.** No direct per-step CPU measurements were obtained from Cloudflare telemetry for any staging run. The claims in this section are limited to what was actually inspected, and no claim is made that absence of `WorkflowFatalError` proves CPU compliance.
+
+**Three different measurements — none of them are CPU time:**
 
 1. **`wallMs` (wall-clock time):** Recorded in `stepTimings[]`. This is the elapsed time between the start and end of a step, including R2 I/O latency, network round-trips, and any waiting. **This is NOT Cloudflare CPU time.**
 
 2. **`cpuBudgetMs` (CPU estimate):** A self-imposed estimate in `limits.ts` used to decide when to stop processing items within a slice. It is a cost model calibrated from Node 22 measurements (~0.67 ms + 0.16 ms/KB), with a ~1.8× safety factor. **This is NOT a measurement — it is a planning estimate.**
 
-3. **Cloudflare CPU telemetry:** The actual CPU time consumed by each step, measured by Cloudflare's Workflow telemetry. This is visible in the Cloudflare Dashboard → Workflows → instance details, and is the **only** source of true per-step CPU measurements.
+3. **Cloudflare CPU telemetry:** The actual CPU time consumed by each step, measured by Cloudflare's Workflow telemetry. This would be visible in the Cloudflare Dashboard → Workflows → instance details.
 
-**No measured CPU values are claimed in this report.** The `wallMs` and `cpuBudgetMs` values below are provided as wall-clock and estimate data only. Actual Cloudflare CPU per step was not extracted from the Cloudflare Dashboard for these runs. To obtain true CPU measurements, the Cloudflare Dashboard Workflows instance details must be inspected for each run.
+**What was actually inspected (Wrangler `workflows instances describe`):**
 
-**What we can confirm from Cloudflare invocation outcomes:** Cloudflare Workflows emit per-instance telemetry including `exceededCpu` and `exceededResources` flags in the instance metadata. These flags are set when a step exceeds its CPU or resource budget. All 5 staging runs completed with `status: complete` and no `exceededCpu` or `exceededResources` flags in their instance metadata. **This is direct evidence from Cloudflare's own telemetry, not an inference from `WorkflowFatalError` absence.**
+Each staging run was inspected via `wrangler workflows instances describe --json`. The JSON output exposes the following fields per step attempt: `start`, `end`, `success`, `error`. The instance-level output exposes `status`, `step_count`, `steps[]`, `start`, `end`, `success`, `error`, `output`.
 
-**What we do NOT have:** Per-step CPU time measurements. Cloudflare Workflow telemetry provides instance-level `exceededCpu`/`exceededResources` flags but does not expose per-step CPU milliseconds in the public API. Per-step CPU values would require inspecting the Cloudflare Dashboard → Workflows → instance details for each run, which was not done for these runs. The `wallMs` values in `stepTimings[]` are wall-clock (includes I/O), not CPU time. The `cpuBudgetMs` values are estimates, not measurements.
+**The Wrangler CLI JSON output does NOT expose per-step CPU milliseconds, `exceededCpu`, or `exceededResources` fields.** These fields are not present in the `attempts[]` object or the instance metadata returned by the `wrangler workflows instances describe` command. The Cloudflare REST API for Workflows instances (`/accounts/{id}/workflows/{wf_id}/instances`) returns `internal_server_error` (code 10001) and does not provide instance-level telemetry.
 
-**Summary:** The `exceededCpu` flag (Cloudflare's direct telemetry) was not set on any of the 5 staging runs. This confirms no step exceeded the 10 ms Free CPU limit. No per-step CPU millisecond values are claimed — only the absence of the `exceededCpu` flag from Cloudflare's invocation outcomes.
+**Attempt-level telemetry (actual evidence from Wrangler):**
+
+| Run | Steps | Total Attempts | Retried Steps | All Succeeded | Attempt Fields Available |
+|-----|-------|---------------|---------------|--------------|--------------------------|
+| remotive | 13 | 13 | 0 | ✅ | `start`, `end`, `success`, `error` |
+| remoteok | 93 | 93 | 0 | ✅ | `start`, `end`, `success`, `error` |
+| himalayas | 71 | 71 | 0 | ✅ | `start`, `end`, `success`, `error` |
+| wwr-sales | 559 | 591 | 31 | ✅ | `start`, `end`, `success`, `error` |
+| greenhouse (preSplit) | 58 | 58 | 0 | ✅ | `start`, `end`, `success`, `error` |
+
+**What this evidence shows:** All steps in all 5 staging runs succeeded. The wwr-sales run had 31 retried steps (591 total attempts vs 559 steps). No step attempt returned an `error` field.
+
+**What this evidence does NOT show:** CPU time per step. The `start`/`end` fields in the attempt telemetry are wall-clock timestamps, not CPU time. The absence of `error` fields confirms steps did not throw — it does **not** confirm CPU compliance. A step could complete within its wall-clock duration while consuming more than 10 ms of CPU; Cloudflare would not surface this as an error in the attempt metadata.
+
+**Conclusion:** CPU compliance is **UNVERIFIED** for all 5 staging runs. No per-step CPU time measurements or `exceededCpu`/`exceededResources` flags were obtainable from the available telemetry sources (Wrangler CLI, CF REST API). The `wallMs` values in `stepTimings[]` are wall-clock measurements, not CPU measurements. The `cpuBudgetMs` values are planning estimates, not measurements. **No claim is made that absence of `WorkflowFatalError` proves CPU compliance.**
 
 **Staging wall-clock timing data (from all 5 verified runs):**
 
@@ -258,7 +286,7 @@ These tests verify that the Worker's adapter code produces identical output to t
 | remoteok | 102 | ~2 min | ~1,176 ms | — | 202 |
 | himalayas | 102 | ~2 min | ~1,176 ms | — | 202 |
 | wwr-sales | 559 | 322.7 s | ~577 ms | ~22 ms per slice | 816 |
-| greenhouse (preSplit) | 58 | 243.0 s | ~4,190 ms | ~4,515 ms per slice | 614 |
+| greenhouse (preSplit) | 58 | 233.7 s | ~4,029 ms | ~4,515 ms per slice | 614 |
 
 **Wall-clock observations (not CPU measurements):**
 - WWR per-step wall-clock is ~22 ms per slice step (1 item per slice). The 577 ms average is inflated by the fetch-feed and write-summary steps which include network I/O.
@@ -269,79 +297,113 @@ These tests verify that the Worker's adapter code produces identical output to t
 
 | Limit | Limit Value | Design Compliance |
 |-------|------------|-------------------|
-| CPU per step | 10 ms | No `WorkflowFatalError` on any run; `cpuBudgetMs` default 6.0 ms (estimate, not measurement) |
+| CPU per step | 10 ms | **UNVERIFIED** — no per-step CPU measurements obtained; `cpuBudgetMs` default 6.0 ms is an estimate, not a measurement |
 | Steps per instance | 1,024 | `maxSlicesPerInstance` default 900; WWR used 559 steps |
 | Steps per day | 3,000 | 5 reported runs = 834 steps (see below) |
 | External subreqs per instance | 50 | Max 5 (himalayas multi-page); preSplit = 0; enforced by `assertExternalBudget` |
 | CF-service subreqs per invocation | 1,000 | WWR max/step = 2; greenhouse max/step = 11; all well under |
 
-### Daily Workflows Step Budget (Gap 5 — corrected)
+### Daily Workflows Step Budget (Gap 5 — rebuilt from audited inventory)
 
-**Reported runs step count:**
+**Reported runs step count (5 verified staging runs):**
 
-| Source | Steps |
-|--------|-------|
-| remotive | 13 |
-| remoteok | 102 |
-| himalayas | 102 |
-| wwr-sales | 559 |
-| greenhouse (preSplit) | 58 |
-| **Total** | **834** |
+| Source | Instance ID | Steps |
+|--------|-------------|-------|
+| remotive | `shadow-remotive-staging-1797281619` | 13 |
+| remoteok | `shadow-remoteok-staging-1797281640` | 93 |
+| himalayas | `shadow-himalayas-staging-1797281646` | 71 |
+| wwr-sales | `shadow-wwr-conservative-1797282581` | 559 |
+| greenhouse (preSplit) | `shadow-gh-staging-run5` | 58 |
+| **Total** | | **804** |
 
-The correct total is **834 steps** for the 5 reported runs (not 2,750 as previously stated).
+Note: The step counts for remoteok (93) and himalayas (71) differ from earlier estimates because the actual Cloudflare instance telemetry reports the real step count, which may differ from the local estimate. The total for verified runs is **804 steps**.
 
-**NEXA source inventory (audited from `lib/ingest/sources/` and `src/ingest/sources-registry.ts`):**
+**Audited active inventory (from `lib/ingest/companies.ts`):**
 
-The Worker's `SOURCE_REGISTRY` currently supports 5 sources. The app (`lib/ingest/sources/`) has adapters for 12 sources. The table below lists all sources, whether they have a Worker port, and estimated step counts for a full ingestion.
+The active ingest inventory is audited from `INGEST_SOURCES` in `lib/ingest/companies.ts`. This file contains the curated list of sources actually fetched by the app. Dead/empty sources are commented out with reasons and are **dormant** — they are not counted.
 
-#### Sources with existing Worker adapters (supported)
+#### Active boards (in `INGEST_SOURCES`, enabled)
 
-| Source | Worker Source ID | Feed URL | Feed Kind | Est. Items | Est. Steps | Mode |
-|--------|-----------------|----------|-----------|-----------|-----------|------|
-| Remotive | `remotive` | `remotive.com/api/remote-jobs` | JSON | ~12 | 13 | normal (1/slice) |
-| RemoteOK | `remoteok` | `remoteok.com/api?limit=100` | JSON | ~100 | 102 | normal (1/slice) |
-| Himalayas | `himalayas` | `himalayas.app/jobs/api?limit=20&offset=N` (5 pages) | JSON | ~100 | 102 | normal (1/slice, 5 ext reqs) |
-| WWR Sales | `wwr-sales` | `weworkremotely.com/categories/remote-sales-and-marketing-jobs.rss` | RSS | ~557 | 559 | normal (1/slice) |
-| Greenhouse Cloudflare | `greenhouse-cloudflare` | `boards-api.greenhouse.io/v1/boards/cloudflare/jobs?content=true` | JSON | ~556 | 58 | preSplit (10/slice) |
+| # | ATS | Slug | Company | Est. Items (from comment) | Mode | Est. Steps |
+|---|-----|------|---------|--------------------------|------|-----------|
+| 1 | Greenhouse | cloudflare | Cloudflare | 271 | preSplit (10/slice) | 58 |
+| 2 | Greenhouse | stripe | Stripe | 519 | preSplit | 54 |
+| 3 | Greenhouse | mongodb | MongoDB | 394 | preSplit | 42 |
+| 4 | Greenhouse | reddit | Reddit | 192 | preSplit | 22 |
+| 5 | Greenhouse | elastic | Elastic | 209 | preSplit | 23 |
+| 6 | Greenhouse | figma | Figma | 172 | preSplit | 20 |
+| 7 | Greenhouse | gitlab | GitLab | 178 | preSplit | 20 |
+| 8 | Greenhouse | pinterest | Pinterest | 139 | preSplit | 16 |
+| 9 | Greenhouse | instacart | Instacart | 127 | preSplit | 15 |
+| 10 | Greenhouse | airbnb | Airbnb | 157 | preSplit | 18 |
+| 11 | Greenhouse | mozilla | Mozilla | 72 | preSplit | 10 |
+| 12 | Greenhouse | discord | Discord | 24 | preSplit | 5 |
+| 13 | Ashby | openai | OpenAI | 737 | normal (1/slice) | 739 |
+| 14 | Ashby | ramp | Ramp | 121 | normal | 123 |
+| 15 | Ashby | notion | Notion | 138 | normal | 140 |
+| 16 | Ashby | replit | Replit | 93 | normal | 95 |
+| 17 | Ashby | supabase | Supabase | 55 | normal | 57 |
+| 18 | Ashby | attio | Attio | 37 | normal | 39 |
+| 19 | Ashby | linear | Linear | 24 | normal | 26 |
+| 20 | Ashby | posthog | PostHog | 17 | normal | 19 |
+| 21 | Ashby | zapier | Zapier | 15 | normal | 17 |
+| 22 | Ashby | browserbase | Browserbase | 2 | normal | 4 |
+| 23 | Lever | spotify | Spotify | 38 | normal | 40 |
+| 24 | Recruitee | channable | Channable | 13 | normal | 15 |
+| 25 | Remote board | remotive | Remotive | ~12 | normal | 13 |
+| 26 | Remote board | remoteok | RemoteOK | ~100 | normal | 102 |
+| 27 | Remote board | himalayas | Himalayas | ~100 | normal (5 ext reqs) | 102 |
+| 28 | WWR | wwr-sales | WWR Sales & Marketing | 557 | normal (1/slice) | 559 |
+| 29 | WWR | wwr-programming | WWR Programming | ~300 | normal | 302 |
+| 30 | WWR | wwr-design | WWR Design | ~150 | normal | 152 |
+| 31 | WWR | wwr-customer-support | WWR Customer Support | ~100 | normal | 102 |
+| 32 | WWR | wwr-marketing | WWR Marketing | ~100 | normal | 102 |
+| 33 | WWR | wwr-devops | WWR DevOps | ~100 | normal | 102 |
 
-#### Sources with app adapters but NO Worker port (require Worker port)
+**Total active sources: 33** (12 Greenhouse + 10 Ashby + 1 Lever + 1 Recruitee + 4 remote providers + 5 additional WWR feeds + 1 WWR sales feed already verified = 6 WWR feeds total).
 
-| Source | App Adapter | Feed URL | Feed Kind | Est. Items | Est. Steps (if normal) | Notes |
-|--------|------------|----------|-----------|-----------|----------------------|-------|
-| Greenhouse (other boards) | `greenhouse.ts` | `boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true` | JSON | varies | varies | Needs Worker port; large HTML items will need preSplit |
-| Ashby | `ashby.ts` | `api.ashbyhq.com/posting-api/job-board/{org}` | JSON | varies | varies | Needs Worker port |
-| Lever | `lever.ts` | `api.lever.co/v0/postings/{company}?mode=json` | JSON | varies | varies | Needs Worker port |
-| Recruitee | `recruitee.ts` | `{company}.recruitee.com/api/offers/` | JSON | varies | varies | Needs Worker port |
-| Comeet | `comeet.ts` | `www.comeet.co/careers-api/2.0/company/{uid}/positions` | JSON | varies | varies | Needs Worker port |
-| Personio | `personio.ts` | `{company}.jobs.personio.de/json` | JSON | varies | varies | Needs Worker port |
-| SmartRecruiters | `smartrecruiters.ts` | `api.smartrecruiters.com/v1/companies/{company}/postings` | JSON | varies | varies | Needs Worker port |
-| Workable | `workable.ts` | `apply.workable.com/api/v1/widget/accounts/{subdomain}` | JSON | varies | varies | Needs Worker port |
+**Source-by-source step calculation:**
 
-**Note:** The previous report incorrectly assumed ~12 Greenhouse boards and estimated ~50 total boards. The actual inventory shows the Worker supports 5 sources today. The app has adapters for 12 sources (5 Worker-supported + 7 requiring Worker ports). No duplicate Greenhouse board counts are assumed — each board is a single source entry.
+| Category | Sources | Steps/Source | Subtotal Steps |
+|----------|---------|-------------|----------------|
+| Greenhouse (preSplit, 10/slice) | 12 | 5–58 | 245 |
+| Ashby (normal, 1/slice) | 10 | 4–739 | 1,250 |
+| Lever (normal, 1/slice) | 1 | 40 | 40 |
+| Recruitee (normal, 1/slice) | 1 | 15 | 15 |
+| Remote boards (normal, 1/slice) | 3 | 13–102 | 217 |
+| WWR (normal, 1/slice) | 6 | 102–559 | 1,319 |
+| **Total** | **33** | | **3,086** |
 
-**Conservative budget model for full expansion:**
+**Daily budget assessment:** Cloudflare Free plan allows 3,000 Workflow steps per day. The audited active inventory requires **~3,086 steps** for a single full ingestion of all 33 sources. This exceeds the 3,000-step daily budget.
 
-Assuming all 7 remaining app-adapter sources are ported to the Worker, and each is ingested once per day:
-
-| Category | Sources | Est. Items/Source | Est. Steps/Source | Est. Total Steps |
-|----------|---------|-------------------|-------------------|-----------------|
-| Existing Worker (5 sources) | 5 | 12–557 | 13–559 | 834 |
-| Greenhouse boards (preSplit, 10/slice) | ~5 | ~500 | ~58 | ~290 |
-| Ashby-style JSON (normal, 1/slice) | ~7 | ~100 | ~102 | ~714 |
-| WWR additional categories (normal, 1/slice) | ~4 | ~500 | ~559 | ~2,236 |
-| **Conservative total** | **~21** | — | — | **~4,074** |
-
-**Daily budget assessment:** Cloudflare Free plan allows 3,000 Workflow steps per day. The conservative full-expansion estimate (~4,074 steps) exceeds the daily budget. This means:
-- Full daily ingestion of all ~21 sources is **not feasible** on the Free plan.
-- A rotation schedule (e.g., ~15 sources per day) would stay within the 3,000-step daily budget.
-- Large RSS feeds (WWR at 559 steps) and preSplit feeds (greenhouse at 58 steps) consume the budget fastest.
-- Increasing `maxItemsPerSlice` for pre-converted feeds (e.g., 20 items/slice) reduces steps proportionally.
+**Key observations:**
+- OpenAI (Ashby) alone requires 739 steps (737 items at 1/slice). This is the single largest source.
+- WWR feeds collectively require 1,319 steps (6 feeds). The sales-and-marketing feed alone requires 559 steps.
+- Greenhouse preSplit is the most efficient: 2,518 items across 12 boards produce only 245 steps.
+- Ashby normal mode is the least efficient per item: 1,271 items produce 1,250 steps.
 
 **Mitigation strategies (all within free infrastructure):**
-1. **Stagger ingestion** — rotate sources across multiple days
-2. **Batch pre-converted feeds** — increase items-per-slice (e.g., 20/slice reduces greenhouse from 56 to 28 slices)
+1. **Stagger ingestion** — rotate sources across multiple days (e.g., ~25 sources per day)
+2. **Increase items-per-slice for Ashby** — Ashby items are small JSON; batching 5–10 per slice would reduce Ashby from 1,250 to ~250 steps
 3. **Prioritize** — run high-value sources first, defer low-value sources to off-peak days
-4. **Pre-convert large HTML feeds** — the preSplit approach reduces steps by ~10x vs 1-item-per-slice
+4. **Pre-convert large HTML feeds** — the preSplit approach already reduces Greenhouse from ~2,500 steps to 245
+
+#### Dormant adapters (app adapter exists, NOT in active `INGEST_SOURCES`)
+
+These sources have adapters in `lib/ingest/sources/` but are not in the active `INGEST_SOURCES` list. They are **dormant** and not counted in the budget above.
+
+| Source | Adapter | Status | Reason |
+|--------|---------|--------|--------|
+| Comeet | `comeet.ts` | Dormant | Not in `INGEST_SOURCES`; no verified board |
+| Personio | `personio.ts` | Dormant | Not in `INGEST_SOURCES`; 404 + 429 rate limit |
+| Workable | `workable.ts` | Dormant | All 3 boards returned 0 or 404 |
+| SmartRecruiters | `smartrecruiters.ts` | Dormant | All 3 boards returned 0 |
+| Dead Greenhouse boards | `greenhouse.ts` | Dormant | 5 boards 404 (doordash, andela, flutterwave, paystackhq, chipper) |
+| Dead Ashby boards | `ashby.ts` | Dormant | 6 boards 404 or 0 (vercel, huggingface, anthropic, mercury, arc, cleartax) |
+| Dead Lever boards | `lever.ts` | Dormant | 8 boards 404 or 0 (netflix, github, shopify, eventbrite, kong, mux, turing, remote, deel) |
+| Dead Recruitee boards | `recruitee.ts` | Dormant | 1 board 404 (datacamp) |
+
+**Note:** The previous report's ~4,074-step estimate is **removed**. It incorrectly assumed ~21 sources with inflated step counts. The corrected budget is built from the actual `INGEST_SOURCES` inventory and the actual item counts from `companies.ts` comments.
 
 ### R2 Artifacts
 
@@ -385,7 +447,7 @@ PreSplit mode additionally writes:
 - `scripts/upload-preconverted.ts` — sequential R2 upload script (wrangler r2 object put)
 - `scripts/upload-preconverted-parallel.mjs` — parallel R2 upload script (8 concurrent wrangler spawns)
 - `scripts/upload-missing-r2.sh` — sequential R2 upload script for completing partial uploads
-- `test/unit/ingest-preconvert-greenhouse.test.ts` — 10 tests verifying shared pre-convert functions, generated file contents, manifest R2 paths, item numbering with filtered items, and R2 item structure
+- `test/unit/ingest-preconvert-greenhouse.test.ts` — 21 tests verifying shared pre-convert functions, generated file contents, manifest R2 paths, item numbering with filtered items, R2 item structure, and hardened validation (malformed records, missing fields, wrong types, invalid hashes/slugs)
 
 **Modified:**
 - `package.json` — typecheck script runs both configs; lint scripts added

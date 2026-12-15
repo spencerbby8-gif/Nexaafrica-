@@ -327,6 +327,8 @@ PreSplit mode additionally writes:
 - `.github/workflows/nexa-background-engine.yml` (modified) — added lint step (Gap 3)
 - `scripts/pre-split-local.ts` — local feed splitting script (preSplit mode)
 - `scripts/pre-split-greenhouse.ts` — R2 upload script (preSplit mode)
+- `scripts/pre-convert-greenhouse.ts` — **reproducible** pre-conversion script (mapGreenhouseJob → computeContentHash → buildJobSlug), produces exact R2 item format [{ job, content_hash, slug }], supports live fetch and fixture mode
+- `test/unit/ingest-preconvert-greenhouse.test.ts` — 6 parity tests verifying pre-convert output against app fetchGreenhouse on all 3 Greenhouse board fixtures
 
 **Modified:**
 - `package.json` — typecheck script runs both configs; lint scripts added

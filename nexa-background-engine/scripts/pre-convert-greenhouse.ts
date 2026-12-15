@@ -21,7 +21,7 @@
 //   npx tsx scripts/pre-convert-greenhouse.ts <outputDir> --fixture <path>
 
 import { writeFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
+import { resolve } from 'node:path';
 import {
   mapGreenhouseJob,
   type GreenhouseJob,

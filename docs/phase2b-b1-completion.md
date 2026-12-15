@@ -1,10 +1,10 @@
 # Phase 2B — B1 Shadow Ingest Workflow Completion Report
 
 **Date:** 2026-12-15
-**PR HEAD:** `45f9bb55a98c128b131d515aea98e5c1cf0c04ae` (documentation commit)
+**PR HEAD:** `a5f2fb2ff23e1113dc224cb2eb7bac8304c6865c` (documentation commit)
 **Validator code commit:** `f3a01604ba5447616edc78327aa1931110f3a518` (code: validator typing, preSplit format enforcement)
 **Branch:** `feat/phase2b-b0-b1-ingest-shadow`
-**Status:** B1 verification gaps fixed — Round 3 code corrections + Round 3.1 documentation corrections complete. **Note: latest validator changes have CI and local E2E verification but have NOT been redeployed to Cloudflare staging.**
+**Status:** B1 verification — 7 of 8 gaps resolved, Gap 5 (CPU measurement) UNVERIFIED. Round 3 code corrections + Round 3.1/3.2 documentation corrections complete. **Note: latest validator changes have CI and local E2E verification but have NOT been redeployed to Cloudflare staging.**
 
 ## Scope
 
@@ -15,8 +15,9 @@ Results stored in staging R2 only. Zero Supabase writes. No production deploy.
 
 ## Verification Gap Fixes (PR #69 review)
 
-PR #69 was returned as NOT ready to merge with 8 verification gaps. All 8 have
-been addressed:
+PR #69 was returned as NOT ready to merge with 8 verification gaps. Seven of
+the 8 have been addressed; Gap 5 (CPU measurement) remains UNVERIFIED because
+Cloudflare telemetry does not expose per-step CPU fields:
 
 | Gap | Description | Status |
 |-----|-------------|--------|
@@ -88,10 +89,10 @@ Both workflows pass:
 
 | Workflow | Steps | Result | Link |
 |----------|-------|--------|------|
-| CI (root `.github/workflows/ci.yml`) | typecheck · lint · tests · build · audits | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49539983186 |
-| Background engine (`nexa-background-engine.yml`) | typecheck · lint · tests · 3 builds · E2E | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49539983111 |
+| CI (root `.github/workflows/ci.yml`) | typecheck · lint · tests · build · audits | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49542058559 |
+| Background engine (`nexa-background-engine.yml`) | typecheck · lint · tests · 3 builds · E2E | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49542058579 |
 
-> **Deployment note:** The Round 3 validator changes (employment_type union validation, preSplit exact-array format enforcement via `extractPreSplitItem`, and the updated validator tests) are verified by CI (root `49539983186`, Worker `49539983111`) and the 88-test unit suite on code commit `f3a0160`. They have **NOT been redeployed to the Cloudflare staging Worker**. The staging run5 results referenced throughout this report used the Round 2 Worker build (`7547ad23`). The validator code changes are production-module and workflow-level — they will be deployed when the Worker is next deployed, but no deployment has been performed as part of this verification round.
+> **Deployment note:** The Round 3 validator changes (employment_type union validation, preSplit exact-array format enforcement via `extractPreSplitItem`, and the updated validator tests) are verified by CI (root `49542058559`, Worker `49542058579`) and the 88-test unit suite on code commit `f3a0160`. They have **NOT been redeployed to the Cloudflare staging Worker**. The staging run5 results referenced throughout this report used the Round 2 Worker build (`7547ad23`). The validator code changes are production-module and workflow-level — they will be deployed when the Worker is next deployed, but no deployment has been performed as part of this verification round.
 
 ### ESLint (Gap 2)
 
@@ -303,7 +304,7 @@ Each staging run was inspected via `wrangler workflows instances describe --json
 |-------|------------|-------------------|
 | CPU per step | 10 ms | **UNVERIFIED** — no per-step CPU measurements obtained; `cpuBudgetMs` default 6.0 ms is an estimate, not a measurement |
 | Steps per instance | 1,024 | `maxSlicesPerInstance` default 900; WWR used 559 steps |
-| Steps per day | 3,000 | 5 reported runs = 834 steps (see below) |
+| Steps per day | 3,000 | 5 reported runs = 804 steps (see below) |
 | External subreqs per instance | 50 | Max 5 (himalayas multi-page); preSplit = 0; enforced by `assertExternalBudget` |
 | CF-service subreqs per invocation | 1,000 | WWR max/step = 2; greenhouse max/step = 11; all well under |
 

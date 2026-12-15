@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fetchGreenhouse } from '../../../lib/ingest/sources/greenhouse'
 import { mapGreenhouseJob, type GreenhouseJob } from '../../src/ingest/adapters'

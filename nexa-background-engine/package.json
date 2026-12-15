@@ -7,7 +7,9 @@
   "scripts": {
     "dev": "wrangler dev --env dev",
     "deploy:staging": "wrangler deploy --env staging",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
     "test": "vitest run",
     "test:watch": "vitest",
     "build": "wrangler deploy --dry-run --env staging",
@@ -21,8 +23,18 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "4.20260702.1",
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
     "typescript": "5.7.3",
+    "typescript-eslint": "^8.76.0",
     "vitest": "2.1.9",
     "wrangler": "4.173.1"
+  },
+  "dependencies": {
+    "he": "1.2.0",
+    "node-html-parser": "9.0.0"
+  },
+  "overrides": {
+    "entities": "8.0.0"
   }
 }

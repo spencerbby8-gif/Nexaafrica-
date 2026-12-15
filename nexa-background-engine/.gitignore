@@ -8,3 +8,5 @@ node_modules/
 .wrangler/
 dist/
 *.log
+.tmp-preconvert-test/
+shadow/

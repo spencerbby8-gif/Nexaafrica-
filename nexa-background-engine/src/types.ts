@@ -1,4 +1,4 @@
-// Shared parameter / result types for the NEXA test object lifecycle workflow.
+// Shared parameter / result types for the NEXA background engine.
 
 export interface TestObjectParams {
   /** Prefix for the test object key (sanitized; defaults to "test"). */
@@ -19,4 +19,111 @@ export interface TestObjectResult {
   size: number;
   durationMs: number;
   steps: number;
+}
+
+// ──────────────────────────────────────────────────────────────────
+// Shadow Ingest (B1) — types
+// ──────────────────────────────────────────────────────────────────
+
+/** Supported shadow source identifiers (B1). */
+export type ShadowSource =
+  | "remotive"
+  | "remoteok"
+  | "himalayas"
+  | "wwr-sales"
+  | "greenhouse-cloudflare";
+
+export interface ShadowIngestParams {
+  /** Source identifier — selects the default feed URL and mapper. */
+  source: ShadowSource;
+  /** Greenhouse board slug (optional, greenhouse sources only). */
+  boardSlug?: string;
+  /** Greenhouse company name (optional, greenhouse sources only). */
+  companyName?: string;
+  /** WWR category slug (optional, weworkremotely sources only). */
+  wwrCategory?: string;
+  /** Override execution budget (ms). */
+  executionBudgetMs?: number;
+  /** Override max steps. */
+  maxSteps?: number;
+  /** Override slice limits (optional). */
+  sliceLimits?: Record<string, number>;
+  /**
+   * When true, the raw payload is assumed to already be split into individual
+   * item JSON files in R2 (uploaded by an offline pre-processing script).
+   * The fetch step reads a manifest instead of fetching the feed, and each
+   * slice step reads one item file directly — eliminating the byte-scan
+   * overhead. Used for feeds whose individual items exceed the 10 ms CPU
+   * per-step limit when combined with the adapter mapping.
+   */
+  preSplit?: boolean;
+  /**
+   * R2 key prefix for preSplit items. Defaults to the workflow instance ID.
+   * Use this to reuse pre-uploaded items across workflow instances.
+   */
+  preSplitInstanceId?: string;
+}
+
+/** A single shadow-mapped job with all computed fields for parity checking. */
+export interface ShadowJobResult {
+  /** The normalized job (all fields from the adapter mapper). */
+  job: import("./ingest/normalize").NormalizedJob;
+  /** content_hash = sha256(title|description_md|location|country|salary_range|is_remote).slice(0,32) */
+  content_hash: string;
+  /** buildJobSlug(title, company, country) */
+  slug: string;
+}
+
+export interface ShadowSliceResult {
+  /** Absolute byte offset to resume scanning from. */
+  nextCursor: number;
+  /** True when the entire payload has been scanned. */
+  done: boolean;
+  /** Payload bytes scanned in this step. */
+  scannedBytes: number;
+  /** Number of items mapped in this slice. */
+  itemCount: number;
+  /** Total bytes of mapped items (for sizing). */
+  itemBytes: number;
+  /** Cloudflare-service subrequests performed in this slice step (deterministic, counted after step success). */
+  cfSubrequests: number;
+}
+
+export interface ShadowIngestResult {
+  source: ShadowSource;
+  feedUrl: string;
+  feedKind: "json" | "rss";
+  instanceId: string;
+  /** Total NormalizedJobs produced across all slices. */
+  totalItems: number;
+  /** Total raw payload bytes scanned. */
+  totalScannedBytes: number;
+  /** Number of scan slice steps executed. */
+  sliceCount: number;
+  /** Total workflow steps executed (fetch + slices + summary). */
+  totalSteps: number;
+  /** External (non-Cloudflare) subrequests used. */
+  externalSubrequests: number;
+  /** Cloudflare-service subrequests (R2 put/get) from successful step attempts — deterministic, no local JS work counted. */
+  cfSubrequests: number;
+  /** Total physical R2 operations including those from failed step attempts that were retried. May exceed cfSubrequests if retries occurred. */
+  cfSubrequestsPhysical: number;
+  /** Maximum Cloudflare-service subrequests in any single step (per-step peak, reported separately from cumulative total). */
+  maxCfSubrequestsPerStep: number;
+  /** Per-step wall-clock timings (ms) for CPU compliance evidence. */
+  stepTimings: StepTiming[];
+  /** R2 key for the raw payload. */
+  rawR2Key: string;
+  /** R2 key for the summary. */
+  summaryR2Key: string;
+  /** Wall-clock duration of the workflow run (ms, best-effort). */
+  durationMs: number;
+}
+
+/** Per-step timing record for Cloudflare CPU compliance evidence. */
+export interface StepTiming {
+  /** Step name (e.g. "fetch-feed", "scan-slice-1", "write-summary"). */
+  name: string;
+  /** Wall-clock time in ms (best-effort; actual CPU is measured by Cloudflare telemetry). */
+  wallMs: number;
 }

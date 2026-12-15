@@ -25,6 +25,11 @@ name = "nexa-test-object-lifecycle"
 binding = "NEXA_TEST_WORKFLOW"
 class_name = "TestObjectLifecycleWorkflow"
 
+[[env.dev.workflows]]
+name = "nexa-shadow-ingest"
+binding = "NEXA_SHADOW_WORKFLOW"
+class_name = "ShadowIngestWorkflow"
+
 # =====================================================================
 # STAGING environment -- separate from production.
 #
@@ -52,6 +57,11 @@ bucket_name = "nexa-dev-objects"
 name = "nexa-test-object-lifecycle"
 binding = "NEXA_TEST_WORKFLOW"
 class_name = "TestObjectLifecycleWorkflow"
+
+[[env.staging.workflows]]
+name = "nexa-shadow-ingest"
+binding = "NEXA_SHADOW_WORKFLOW"
+class_name = "ShadowIngestWorkflow"
 
 # =====================================================================
 # PRODUCTION -- intentionally minimal and NOT reachable.

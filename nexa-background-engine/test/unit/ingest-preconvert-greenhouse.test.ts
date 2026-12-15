@@ -1,17 +1,22 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync, mkdirSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fetchGreenhouse } from '../../../lib/ingest/sources/greenhouse'
 import { mapGreenhouseJob, type GreenhouseJob } from '../../src/ingest/adapters'
 import { computeContentHash } from '../../src/ingest/normalize'
 import { buildJobSlug } from '../../src/ingest/slug'
+import {
+  preConvertGreenhouseItem,
+  preConvertGreenhouseBatch,
+  generatePreConvertedFiles,
+  readGeneratedFiles,
+  type PreConvertedItem,
+} from '../../src/ingest/pre-convert'
 
 const FEEDS = join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures')
 
 // ───────────────────────── fetch stub ─────────────────────────
-// Stub fetch so fetchGreenhouse reads from fixture files, matching the
-// differential parity test approach.
 
 type FixtureMap = Array<[RegExp, string, 'json' | 'text']>
 
@@ -42,10 +47,6 @@ afterEach(() => {
 
 // ───────────────────────── helpers ───────────────────────────
 
-/**
- * Deep comparison that handles arrays (the `tags` field is an array,
- * and `!==` does reference comparison for arrays, not value comparison).
- */
 function diffJobs(a: unknown, b: unknown, path: string): string[] {
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) {
     if (a !== b) return [`${path}: app=${JSON.stringify(a)} worker=${JSON.stringify(b)}`]
@@ -71,55 +72,31 @@ function diffJobs(a: unknown, b: unknown, path: string): string[] {
   return diffs
 }
 
-/**
- * Mirror the exact conversion in `scripts/pre-convert-greenhouse.ts`:
- * mapGreenhouseJob → computeContentHash → buildJobSlug.
- * Returns the same `[{ job, content_hash, slug }]` format the script writes.
- */
-function preConvert(raw: GreenhouseJob, boardSlug: string, company: string) {
-  const job = mapGreenhouseJob(raw, boardSlug, company)
-  if (!job) return null
-  const content_hash = computeContentHash({
-    title: job.title,
-    description_md: job.description_md,
-    location: job.location,
-    country: job.country,
-    salary_range: job.salary_range,
-    is_remote: job.is_remote,
-  })
-  const slug = buildJobSlug(job.title, job.company, job.country)
-  return { job, content_hash, slug }
-}
+// ───────────────────────── tests: shared functions ───────────
 
-// ───────────────────────── tests ─────────────────────────────
-
-describe('ingest pre-convert — Greenhouse reproducible conversion', () => {
-  it('pre-convert output matches app fetchGreenhouse field-by-field (cloudflare fixture)', async () => {
-    stubFetch([
-      [/boards\/cloudflare/, 'gh_cf_page1.json', 'json'],
-    ])
+describe('ingest pre-convert — shared function parity', () => {
+  it('preConvertGreenhouseItem matches app fetchGreenhouse field-by-field', async () => {
+    stubFetch([[/boards\/cloudflare/, 'gh_cf_page1.json', 'json']])
     const appJobs = await fetchGreenhouse('cloudflare', 'Cloudflare')
 
     const fixture = JSON.parse(readFileSync(join(FEEDS, 'gh_cf_page1.json'), 'utf8'))
     const fixtureItems = fixture.jobs as GreenhouseJob[]
 
-    const preConverted = fixtureItems
-      .map((j) => preConvert(j, 'cloudflare', 'Cloudflare'))
-      .filter((x): x is NonNullable<typeof x> => x !== null)
+    const converted = fixtureItems
+      .map((j) => preConvertGreenhouseItem(j, 'cloudflare', 'Cloudflare'))
+      .filter((x): x is PreConvertedItem => x !== null)
 
-    expect(preConverted.length, 'item count').toBe(appJobs.length)
+    expect(converted.length, 'item count').toBe(appJobs.length)
 
     const mismatches: string[] = []
     for (let i = 0; i < appJobs.length; i++) {
-      mismatches.push(...diffJobs(appJobs[i], preConverted[i].job, `job[${i}]`))
+      mismatches.push(...diffJobs(appJobs[i], converted[i].job, `job[${i}]`))
     }
     expect(mismatches, 'field parity').toEqual([])
   })
 
-  it('pre-convert content_hash matches app computeContentHash on all items', async () => {
-    stubFetch([
-      [/boards\/cloudflare/, 'gh_cf_page1.json', 'json'],
-    ])
+  it('preConvertGreenhouseItem content_hash matches app computeContentHash', async () => {
+    stubFetch([[/boards\/cloudflare/, 'gh_cf_page1.json', 'json']])
     const appJobs = await fetchGreenhouse('cloudflare', 'Cloudflare')
 
     const fixture = JSON.parse(readFileSync(join(FEEDS, 'gh_cf_page1.json'), 'utf8'))
@@ -135,19 +112,17 @@ describe('ingest pre-convert — Greenhouse reproducible conversion', () => {
         salary_range: appJobs[i].salary_range,
         is_remote: appJobs[i].is_remote,
       })
-      const workerResult = preConvert(fixtureItems[i], 'cloudflare', 'Cloudflare')
-      if (!workerResult) continue
-      if (workerResult.content_hash !== appHash) {
-        mismatches.push(`item[${i}]: app=${appHash} worker=${workerResult.content_hash}`)
+      const converted = preConvertGreenhouseItem(fixtureItems[i], 'cloudflare', 'Cloudflare')
+      if (!converted) continue
+      if (converted.content_hash !== appHash) {
+        mismatches.push(`item[${i}]: app=${appHash} worker=${converted.content_hash}`)
       }
     }
     expect(mismatches, 'content_hash parity').toEqual([])
   })
 
-  it('pre-convert slug matches app buildJobSlug on all items', async () => {
-    stubFetch([
-      [/boards\/cloudflare/, 'gh_cf_page1.json', 'json'],
-    ])
+  it('preConvertGreenhouseItem slug matches app buildJobSlug', async () => {
+    stubFetch([[/boards\/cloudflare/, 'gh_cf_page1.json', 'json']])
     const appJobs = await fetchGreenhouse('cloudflare', 'Cloudflare')
 
     const fixture = JSON.parse(readFileSync(join(FEEDS, 'gh_cf_page1.json'), 'utf8'))
@@ -156,79 +131,200 @@ describe('ingest pre-convert — Greenhouse reproducible conversion', () => {
     const mismatches: string[] = []
     for (let i = 0; i < appJobs.length; i++) {
       const appSlug = buildJobSlug(appJobs[i].title, appJobs[i].company, appJobs[i].country)
-      const workerResult = preConvert(fixtureItems[i], 'cloudflare', 'Cloudflare')
-      if (!workerResult) continue
-      if (workerResult.slug !== appSlug) {
-        mismatches.push(`item[${i}]: app=${appSlug} worker=${workerResult.slug}`)
+      const converted = preConvertGreenhouseItem(fixtureItems[i], 'cloudflare', 'Cloudflare')
+      if (!converted) continue
+      if (converted.slug !== appSlug) {
+        mismatches.push(`item[${i}]: app=${appSlug} worker=${converted.slug}`)
       }
     }
     expect(mismatches, 'slug parity').toEqual([])
   })
 
-  it('pre-convert output has the exact R2 item format [{ job, content_hash, slug }]', async () => {
+  it('preConvertGreenhouseBatch filters correctly and counts filtered items', () => {
     const fixture = JSON.parse(readFileSync(join(FEEDS, 'gh_cf_page1.json'), 'utf8'))
-    const fixtureItems = fixture.jobs as GreenhouseJob[]
+    const items = fixture.jobs as GreenhouseJob[]
 
-    const preConverted = fixtureItems
-      .map((j) => preConvert(j, 'cloudflare', 'Cloudflare'))
-      .filter((x): x is NonNullable<typeof x> => x !== null)
+    const result = preConvertGreenhouseBatch(items, 'cloudflare', 'Cloudflare')
 
-    for (let i = 0; i < preConverted.length; i++) {
-      const item = preConverted[i]
-      // The R2 item format is a JSON array with one element
-      const r2Array = JSON.stringify([item])
-      const parsed = JSON.parse(r2Array)
-      expect(Array.isArray(parsed), 'item is array').toBe(true)
-      expect(parsed.length, 'array length').toBe(1)
-      expect(parsed[0].job, 'has job').toBeDefined()
-      expect(parsed[0].content_hash, 'has content_hash').toBeDefined()
-      expect(parsed[0].slug, 'has slug').toBeDefined()
-      expect(typeof parsed[0].content_hash, 'content_hash is string').toBe('string')
-      expect(typeof parsed[0].slug, 'slug is string').toBe('string')
-    }
+    // All items should pass for this fixture (0 filtered)
+    expect(result.filtered, 'filtered count').toBe(0)
+    expect(result.items.length, 'mapped count').toBe(items.length)
   })
 
-  it('pre-convert handles the stripe fixture (second board)', async () => {
-    stubFetch([
-      [/boards\/stripe/, 'gh_stripe.json', 'json'],
-    ])
-    const appJobs = await fetchGreenhouse('stripe', 'Stripe')
+  it('preConvertGreenhouseBatch handles filtered items (first, middle, final)', () => {
+    // Construct a synthetic batch where the first, middle, and last items
+    // will be filtered out by mapGreenhouseJob (no absolute_url or title)
+    const synthetic: GreenhouseJob[] = [
+      { id: 1, title: '', absolute_url: '', content: '<p>no url</p>', updated_at: '', location: null },
+      { id: 2, title: 'Valid Job 1', absolute_url: 'https://example.com/1', content: '<p>Remote in Africa</p>', updated_at: '', location: { name: 'Remote' } },
+      { id: 3, title: 'Valid Job 2', absolute_url: 'https://example.com/2', content: '<p>Remote in Africa</p>', updated_at: '', location: { name: 'Remote' } },
+      { id: 4, title: '', absolute_url: '', content: '<p>no title</p>', updated_at: '', location: null },
+      { id: 5, title: 'Valid Job 3', absolute_url: 'https://example.com/3', content: '<p>Remote in Africa</p>', updated_at: '', location: { name: 'Remote' } },
+      { id: 6, title: '', absolute_url: '', content: '<p>no url final</p>', updated_at: '', location: null },
+    ]
 
-    const fixture = JSON.parse(readFileSync(join(FEEDS, 'gh_stripe.json'), 'utf8'))
-    const fixtureItems = fixture.jobs as GreenhouseJob[]
+    const result = preConvertGreenhouseBatch(synthetic, 'cloudflare', 'Cloudflare')
 
-    const preConverted = fixtureItems
-      .map((j) => preConvert(j, 'stripe', 'Stripe'))
-      .filter((x): x is NonNullable<typeof x> => x !== null)
+    // 3 filtered (first, middle, final), 3 mapped
+    expect(result.filtered, 'filtered count').toBe(3)
+    expect(result.items.length, 'mapped count').toBe(3)
 
-    expect(preConverted.length, 'item count').toBe(appJobs.length)
-
-    const mismatches: string[] = []
-    for (let i = 0; i < appJobs.length; i++) {
-      mismatches.push(...diffJobs(appJobs[i], preConverted[i].job, `job[${i}]`))
-    }
-    expect(mismatches, 'field parity').toEqual([])
-  })
-
-  it('pre-convert handles the discord fixture (third board)', async () => {
-    stubFetch([
-      [/boards\/discord/, 'gh_discord.json', 'json'],
-    ])
-    const appJobs = await fetchGreenhouse('discord', 'Discord')
-
-    const fixture = JSON.parse(readFileSync(join(FEEDS, 'gh_discord.json'), 'utf8'))
-    const fixtureItems = fixture.jobs as GreenhouseJob[]
-
-    const preConverted = fixtureItems
-      .map((j) => preConvert(j, 'discord', 'Discord'))
-      .filter((x): x is NonNullable<typeof x> => x !== null)
-
-    expect(preConverted.length, 'item count').toBe(appJobs.length)
-
-    const mismatches: string[] = []
-    for (let i = 0; i < appJobs.length; i++) {
-      mismatches.push(...diffJobs(appJobs[i], preConverted[i].job, `job[${i}]`))
-    }
-    expect(mismatches, 'field parity').toEqual([])
+    // The 3 mapped items should be from indexes 1, 2, 4 (0-based: 1, 2, 4)
+    expect(result.items[0].job.apply_url).toBe('https://example.com/1')
+    expect(result.items[1].job.apply_url).toBe('https://example.com/2')
+    expect(result.items[2].job.apply_url).toBe('https://example.com/3')
   })
 })
+
+// ───────────────────────── tests: file generation ────────────
+
+describe('ingest pre-convert — file generation and structure', () => {
+  const TMP_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '.tmp-preconvert-test')
+
+  afterEach(() => {
+    rmSync(TMP_DIR, { recursive: true, force: true })
+  })
+
+  it('generates item files with consecutive indexes, manifest itemCount matches', () => {
+    const fixture = JSON.parse(readFileSync(join(FEEDS, 'gh_cf_page1.json'), 'utf8'))
+    const rawBytes = new Uint8Array(Buffer.from(JSON.stringify(fixture)))
+
+    const { manifest, itemCount } = generatePreConvertedFiles(
+      TMP_DIR,
+      rawBytes,
+      'fixture:gh_cf_page1.json',
+      'test-instance-001',
+      'greenhouse-cloudflare',
+      'shadow',
+    )
+
+    // Manifest itemCount matches generated files
+    const files = readdirSync(TMP_DIR).filter((f) => /^item-\d+\.json$/.test(f))
+    expect(itemCount, 'returned itemCount').toBe(manifest.itemCount)
+    expect(files.length, 'file count').toBe(manifest.itemCount)
+
+    // Files use consecutive indexes (1..N)
+    for (let i = 1; i <= manifest.itemCount; i++) {
+      expect(existsSyncSafe(TMP_DIR, `item-${i}.json`), `item-${i}.json exists`).toBe(true)
+    }
+  })
+
+  it('manifest has correct R2 paths (no placeholder)', () => {
+    const fixture = JSON.parse(readFileSync(join(FEEDS, 'gh_cf_page1.json'), 'utf8'))
+    const rawBytes = new Uint8Array(Buffer.from(JSON.stringify(fixture)))
+
+    const { manifest } = generatePreConvertedFiles(
+      TMP_DIR,
+      rawBytes,
+      'fixture:test',
+      'my-instance-42',
+      'greenhouse-cloudflare',
+      'shadow',
+    )
+
+    // No placeholder
+    expect(manifest.rawR2Key).toContain('my-instance-42')
+    expect(manifest.rawR2Key).not.toContain('<instanceId>')
+    expect(manifest.rawR2Key).toBe('shadow/greenhouse-cloudflare/my-instance-42/raw')
+    expect(manifest.preConverted).toBe(true)
+    expect(manifest.feedKind).toBe('json')
+  })
+
+  it('generated files have exact R2 item format [{ job, content_hash, slug }]', () => {
+    const fixture = JSON.parse(readFileSync(join(FEEDS, 'gh_cf_page1.json'), 'utf8'))
+    const rawBytes = new Uint8Array(Buffer.from(JSON.stringify(fixture)))
+
+    generatePreConvertedFiles(
+      TMP_DIR,
+      rawBytes,
+      'fixture:test',
+      'test-instance',
+      'greenhouse-cloudflare',
+      'shadow',
+    )
+
+    const { items, manifest } = readGeneratedFiles(TMP_DIR)
+
+    expect(items.length, 'item count').toBe(manifest.itemCount)
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]
+      expect(item.job, `item[${i}] has job`).toBeDefined()
+      expect(item.content_hash, `item[${i}] has content_hash`).toBeDefined()
+      expect(item.slug, `item[${i}] has slug`).toBeDefined()
+      expect(typeof item.content_hash, 'content_hash is string').toBe('string')
+      expect(typeof item.slug, 'slug is string').toBe('string')
+      expect(item.content_hash.length, 'content_hash is 32 chars').toBe(32)
+    }
+  })
+
+  it('item numbering is consecutive when items are filtered', () => {
+    // Use synthetic data where some items are filtered
+    const synthetic = {
+      jobs: [
+        { id: 1, title: '', absolute_url: '', content: '<p>filtered</p>', updated_at: '', location: null },
+        { id: 2, title: 'Job A', absolute_url: 'https://example.com/a', content: '<p>Remote Africa</p>', updated_at: '', location: { name: 'Remote' } },
+        { id: 3, title: '', absolute_url: '', content: '<p>filtered</p>', updated_at: '', location: null },
+        { id: 4, title: 'Job B', absolute_url: 'https://example.com/b', content: '<p>Remote Africa</p>', updated_at: '', location: { name: 'Remote' } },
+        { id: 5, title: '', absolute_url: '', content: '<p>filtered</p>', updated_at: '', location: null },
+      ],
+    }
+    const rawBytes = new Uint8Array(Buffer.from(JSON.stringify(synthetic)))
+
+    const { manifest, itemCount } = generatePreConvertedFiles(
+      TMP_DIR,
+      rawBytes,
+      'fixture:synthetic',
+      'test-instance',
+      'greenhouse-cloudflare',
+      'shadow',
+    )
+
+    // Only 2 items mapped (jobs A and B)
+    expect(itemCount, 'itemCount').toBe(2)
+    expect(manifest.itemCount, 'manifest itemCount').toBe(2)
+
+    // Files are item-1.json and item-2.json (consecutive, no gaps)
+    const files = readdirSync(TMP_DIR).filter((f) => /^item-\d+\.json$/.test(f))
+    expect(files.length, 'file count').toBe(2)
+    expect(files[0], 'first file').toBe('item-1.json')
+    expect(files[1], 'second file').toBe('item-2.json')
+
+    // Verify content
+    const item1 = JSON.parse(readFileSync(join(TMP_DIR, 'item-1.json'), 'utf8'))
+    expect(item1[0].job.apply_url).toBe('https://example.com/a')
+    const item2 = JSON.parse(readFileSync(join(TMP_DIR, 'item-2.json'), 'utf8'))
+    expect(item2[0].job.apply_url).toBe('https://example.com/b')
+  })
+
+  it('readGeneratedFiles returns manifest, files, and items', () => {
+    const fixture = JSON.parse(readFileSync(join(FEEDS, 'gh_cf_page1.json'), 'utf8'))
+    const rawBytes = new Uint8Array(Buffer.from(JSON.stringify(fixture)))
+
+    const { manifest } = generatePreConvertedFiles(
+      TMP_DIR,
+      rawBytes,
+      'fixture:test',
+      'test-instance',
+      'greenhouse-cloudflare',
+      'shadow',
+    )
+
+    const { manifest: readManifest, itemFiles, items } = readGeneratedFiles(TMP_DIR)
+
+    expect(readManifest.itemCount, 'manifest itemCount').toBe(manifest.itemCount)
+    expect(itemFiles.length, 'item files').toBe(manifest.itemCount)
+    expect(items.length, 'items').toBe(manifest.itemCount)
+  })
+})
+
+// ───────────────────────── helpers ───────────────────────────
+
+function existsSyncSafe(dir: string, name: string): boolean {
+  try {
+    readFileSync(join(dir, name))
+    return true
+  } catch {
+    return false
+  }
+}

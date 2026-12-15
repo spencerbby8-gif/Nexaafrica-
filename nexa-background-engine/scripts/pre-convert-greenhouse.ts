@@ -1,48 +1,35 @@
-// Reproducible Greenhouse pre-split pre-conversion script.
+// Reproducible Greenhouse pre-split pre-conversion CLI script.
 //
-// Performs the exact conversion reported in the B1 staging verification:
-//   1. Fetch the Greenhouse feed (or load from a fixture file).
-//   2. Map each item through the Worker's own `mapGreenhouseJob` adapter
-//      (the same code path verified by the differential parity tests).
-//   3. Compute `content_hash` via `computeContentHash` (the same function
-//      the Worker uses in `computeJobHashes`).
-//   4. Compute `slug` via `buildJobSlug` (the same function the Worker uses).
-//   5. Write each result as a JSON array `[{ job, content_hash, slug }]`
-//      to the output directory, matching the exact R2 item format the
-//      shadow-ingest workflow reads in preSplit mode.
+// Uses the shared conversion logic in `src/ingest/pre-convert.ts` (the same
+// functions the test suite exercises). Generates:
+//   <outputDir>/raw                   — raw feed payload
+//   <outputDir>/item-{n}.json         — each pre-converted record as [item]
+//   <outputDir>/manifest.json         — metadata with correct R2 paths
 //
-// This script uses the Worker's adapter code — not a reimplementation —
-// so the output is guaranteed to match the Worker's mapping. The parity
-// test in `test/unit/ingest-preconvert-greenhouse.test.ts` verifies the
-// output against the differential fixtures.
+// Item files use consecutive mapped-item indexes (no gaps from filtered items).
+// The manifest's itemCount always equals the number of generated item files.
 //
 // Usage:
-//   npx tsx scripts/pre-convert-greenhouse.ts <outputDir> [feedUrl]
-//   npx tsx scripts/pre-convert-greenhouse.ts <outputDir> --fixture <path>
+//   npx tsx scripts/pre-convert-greenhouse.ts <outputDir> [instanceId] [feedUrl]
+//   npx tsx scripts/pre-convert-greenhouse.ts <outputDir> [instanceId] --fixture <path>
 
-import { writeFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
 import {
-  mapGreenhouseJob,
-  type GreenhouseJob,
-} from '../src/ingest/adapters';
-import { computeContentHash } from '../src/ingest/normalize';
-import { buildJobSlug } from '../src/ingest/slug';
+  generatePreConvertedFiles,
+} from '../src/ingest/pre-convert';
 
 const OUTPUT_DIR = process.argv[2];
-if (!OUTPUT_DIR) {
-  console.error('Usage: npx tsx scripts/pre-convert-greenhouse.ts <outputDir> [feedUrl|--fixture <path>]');
-  process.exit(1);
-}
-
+const INSTANCE_ID = process.argv[3] ?? `shadow-gh-preconvert-${Date.now()}`;
 const FIXTURE_FLAG = '--fixture';
 const fixtureIdx = process.argv.indexOf(FIXTURE_FLAG);
 
+if (!OUTPUT_DIR) {
+  console.error('Usage: npx tsx scripts/pre-convert-greenhouse.ts <outputDir> [instanceId] [feedUrl|--fixture <path>]');
+  process.exit(1);
+}
+
 const SOURCE = 'greenhouse-cloudflare';
 const SHADOW_PREFIX = 'shadow';
-const KEY_BASE = `${SHADOW_PREFIX}/${SOURCE}`;
-
-mkdirSync(OUTPUT_DIR, { recursive: true });
 
 // ── Load or fetch the feed ────────────────────────────────────
 let rawBytes: Uint8Array;
@@ -59,7 +46,7 @@ if (fixtureIdx !== -1) {
   console.log(`Loaded ${rawBytes.length} bytes from fixture ${fixturePath}`);
 } else {
   feedUrl =
-    process.argv[3] ??
+    process.argv[4] ??
     'https://boards-api.greenhouse.io/v1/boards/cloudflare/jobs?content=true';
   const res = await fetch(feedUrl, {
     headers: {
@@ -75,54 +62,23 @@ if (fixtureIdx !== -1) {
   console.log(`Fetched ${rawBytes.length} bytes from ${feedUrl}`);
 }
 
-// Save raw payload
-writeFileSync(resolve(OUTPUT_DIR, 'raw'), rawBytes);
-
-// Parse items
-const rawText = new TextDecoder().decode(rawBytes);
-const parsed = JSON.parse(rawText);
-const items = (Array.isArray(parsed) ? parsed : parsed.jobs) as GreenhouseJob[];
-if (!Array.isArray(items)) {
-  console.error('Feed did not contain a JSON array or { jobs: [...] }');
-  process.exit(1);
-}
-console.log(`Feed has ${items.length} items`);
-
-// ── Map each item to NormalizedJob + content_hash + slug ─────
-let mapped = 0;
-let filtered = 0;
-
-for (let i = 0; i < items.length; i++) {
-  const job = mapGreenhouseJob(items[i], 'cloudflare', 'Cloudflare');
-  if (job) {
-    const content_hash = computeContentHash({
-      title: job.title,
-      description_md: job.description_md,
-      location: job.location,
-      country: job.country,
-      salary_range: job.salary_range,
-      is_remote: job.is_remote,
-    });
-    const slug = buildJobSlug(job.title, job.company, job.country);
-    const result = { job, content_hash, slug };
-    writeFileSync(resolve(OUTPUT_DIR, `item-${i + 1}.json`), JSON.stringify([result]));
-    mapped++;
-  } else {
-    filtered++;
-  }
-}
-
-// Write manifest
-const manifest = {
-  rawR2Key: `${KEY_BASE}/<instanceId>/raw`,
-  itemCount: mapped,
-  feedKind: 'json' as const,
+// ── Generate pre-converted files ─────────────────────────────
+const { manifest, itemCount, filtered } = generatePreConvertedFiles(
+  OUTPUT_DIR,
+  rawBytes,
   feedUrl,
-  preConverted: true as const,
-};
-writeFileSync(resolve(OUTPUT_DIR, 'manifest.json'), JSON.stringify(manifest));
+  INSTANCE_ID,
+  SOURCE,
+  SHADOW_PREFIX,
+);
 
 console.log(`\nPre-convert complete`);
 console.log(`Output dir: ${OUTPUT_DIR}`);
-console.log(`Mapped items: ${mapped}, filtered: ${filtered}`);
-console.log(`Manifest: itemCount=${mapped}, preConverted=true`);
+console.log(`Instance ID: ${INSTANCE_ID}`);
+console.log(`Mapped items: ${itemCount}, filtered: ${filtered}`);
+console.log(`Manifest itemCount: ${manifest.itemCount}`);
+console.log(`Raw R2 key: ${manifest.rawR2Key}`);
+console.log(`\nTo upload to staging R2:`);
+console.log(`  npx wrangler r2 object put "nexa-dev-objects/${manifest.rawR2Key}" --env staging --remote -f ${OUTPUT_DIR}/raw`);
+console.log(`  npx wrangler r2 object put "nexa-dev-objects/${manifest.rawR2Key%/raw}/manifest.json" --env staging --remote -f ${OUTPUT_DIR}/manifest.json`);
+console.log(`  # Then upload each item-N.json to "nexa-dev-objects/${manifest.rawR2Key%/raw}/item-N.json"`);

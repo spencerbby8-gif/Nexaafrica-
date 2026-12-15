@@ -87,6 +87,41 @@ function computeJobHashes(job: NormalizedJob): { content_hash: string; slug: str
   return { content_hash, slug };
 }
 
+/**
+ * Validate a pre-converted record before accepting it into a slice.
+ * Checks that the expected fields exist and that content_hash and slug
+ * match the values recomputed from the supplied NormalizedJob.
+ * Returns null if the record is valid, or an error message if not.
+ */
+function validatePreConvertedRecord(
+  record: unknown,
+): { job: NormalizedJob; content_hash: string; slug: string } | { error: string } {
+  if (record === null || typeof record !== 'object') {
+    return { error: 'pre-converted record is not an object' };
+  }
+  const r = record as Record<string, unknown>;
+  if (!('job' in r) || r.job === null || typeof r.job !== 'object') {
+    return { error: 'pre-converted record missing job field' };
+  }
+  if (!('content_hash' in r) || typeof r.content_hash !== 'string') {
+    return { error: 'pre-converted record missing content_hash field' };
+  }
+  if (!('slug' in r) || typeof r.slug !== 'string') {
+    return { error: 'pre-converted record missing slug field' };
+  }
+
+  const job = r.job as NormalizedJob;
+  const hashes = computeJobHashes(job);
+  if (r.content_hash !== hashes.content_hash) {
+    return { error: `content_hash mismatch: stored=${r.content_hash} recomputed=${hashes.content_hash}` };
+  }
+  if (r.slug !== hashes.slug) {
+    return { error: `slug mismatch: stored=${r.slug} recomputed=${hashes.slug}` };
+  }
+
+  return { job, content_hash: r.content_hash, slug: r.slug };
+}
+
 export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestParams> {
   async run(event: WorkflowEvent<ShadowIngestParams>, step: WorkflowStep): Promise<ShadowIngestResult> {
     const startMs = Date.now();
@@ -311,10 +346,24 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
               const rawItem = Array.isArray(parsed) ? parsed[0] : parsed;
 
               // Pre-converted mode: the item already contains a NormalizedJob with
-              // content_hash and slug computed locally. Skip the adapter mapping
-              // (htmlToMarkdown is too expensive for 62KB items within 10ms CPU).
+              // content_hash and slug computed locally. Validate the record
+              // (fields exist, hash and slug match) before accepting it.
+              // Skip the adapter mapping (htmlToMarkdown is too expensive
+              // for 62KB items within 10ms CPU).
               if (rawItem && typeof rawItem === 'object' && 'job' in rawItem && 'content_hash' in rawItem) {
-                items.push(rawItem as ShadowJobResult);
+                const validation = validatePreConvertedRecord(rawItem);
+                if ('error' in validation) {
+                  logger.warn('pre-converted record rejected', {
+                    itemKey,
+                    error: validation.error,
+                  });
+                } else {
+                  items.push({
+                    job: validation.job,
+                    content_hash: validation.content_hash,
+                    slug: validation.slug,
+                  });
+                }
               } else {
                 const job = mapRawItem(entry.source, rawItem, mapperCtx);
                 if (job) {

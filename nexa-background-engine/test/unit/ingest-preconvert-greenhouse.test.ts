@@ -345,7 +345,7 @@ describe('ingest pre-convert — hardened validation', () => {
       salary_range: null,
       is_remote: true,
       is_open_to_africa: true,
-      eligibility: { can_work_in_africa: true, africa_open: true },
+      eligibility: 'explicit',
       posted_at: '2026-12-01T00:00:00Z',
       source: 'greenhouse-cloudflare',
       source_id: 'greenhouse:1',
@@ -379,7 +379,7 @@ describe('ingest pre-convert — hardened validation', () => {
     expect(typeof job['is_remote'], 'is_remote is boolean').toBe('boolean')
     expect(typeof job['is_open_to_africa'], 'is_open_to_africa is boolean').toBe('boolean')
     expect(Array.isArray(job['tags']), 'tags is array').toBe(true)
-    expect(job['eligibility'] && typeof job['eligibility'] === 'object', 'eligibility is object').toBe(true)
+    expect(['explicit','likely','restricted','unknown'].includes(String(job['eligibility'])), 'eligibility is valid string union').toBe(true)
   })
 
   it('rejects malformed record (not an object)', () => {
@@ -459,13 +459,13 @@ describe('ingest pre-convert — hardened validation', () => {
     delete job.eligibility
     expect(() => {
       const fieldErrors: string[] = []
-      if (!job.eligibility || typeof job.eligibility !== 'object') {
-        fieldErrors.push('job.eligibility must be object')
+      if (typeof job.eligibility !== 'string' || !['explicit','likely','restricted','unknown'].includes(job.eligibility)) {
+        fieldErrors.push("job.eligibility must be one of 'explicit'|'likely'|'restricted'|'unknown'")
       }
       if (fieldErrors.length > 0) {
         throw new Error('pre-converted job field validation failed: ' + fieldErrors.join('; '))
       }
-    }).toThrow(/job.eligibility must be object/)
+    }).toThrow(/job.eligibility must be one of/)
   })
 
   it('rejects invalid content_hash (mismatch with recomputed)', () => {

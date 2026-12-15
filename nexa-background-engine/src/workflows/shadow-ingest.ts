@@ -147,8 +147,9 @@ function validatePreConvertedRecord(
   requireString('source_id', job.source_id);
   requireStringOrNull('expires_at', job.expires_at);
   if (!Array.isArray(job.tags)) fieldErrors.push('job.tags must be array');
-  if (!job.eligibility || typeof job.eligibility !== 'object') {
-    fieldErrors.push('job.eligibility must be object');
+  // Eligibility is a string union: 'explicit' | 'likely' | 'restricted' | 'unknown'
+  if (typeof job.eligibility !== 'string' || !['explicit', 'likely', 'restricted', 'unknown'].includes(job.eligibility)) {
+    fieldErrors.push(`job.eligibility must be one of 'explicit'|'likely'|'restricted'|'unknown', got ${JSON.stringify(job.eligibility)}`);
   }
 
   if (fieldErrors.length > 0) {

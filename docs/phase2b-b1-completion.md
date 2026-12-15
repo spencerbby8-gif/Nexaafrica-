@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-14
 **Branch:** `feat/phase2b-b0-b1-ingest-shadow`
-**Status:** B1 verification gaps fixed — staging verification in progress
+**Status:** B1 verification gaps fixed — all 9 corrections complete, staging verified
 
 ## Scope
 
@@ -86,15 +86,15 @@ Both workflows pass:
 
 | Workflow | Steps | Result | Link |
 |----------|-------|--------|------|
-| CI (root `.github/workflows/ci.yml`) | typecheck · lint · tests · build · audits | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49389274238 |
-| Background engine (`nexa-background-engine.yml`) | typecheck · lint · tests · 3 builds · E2E | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49389274340 |
+| CI (root `.github/workflows/ci.yml`) | typecheck · lint · tests · build · audits | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49460080970 |
+| Background engine (`nexa-background-engine.yml`) | typecheck · lint · tests · 3 builds · E2E | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49460081039 |
 
 ### ESLint (Gap 2)
 
 - `eslint.config.js` — flat config with dual typed projects:
   - `src/**` → `tsconfig.json` (production typecheck, no node types)
   - `test/**` → `tsconfig.test.json` (test typecheck, node types + `@` alias)
-- 0 errors, 14 warnings (all in `src/` production code, tests clean)
+- 0 errors, 16 warnings (all in `src/` production code, tests clean)
 
 ### Fixture Handling (Gap 1)
 
@@ -104,7 +104,7 @@ Both workflows pass:
 
 ### Unit Tests
 
-- `npx vitest run` → **41/41 pass** (10 test files)
+- `npx vitest run` → **57/57 pass** (11 test files)
 - `npm run typecheck` → both tsconfigs exit 0
 
 ### Build
@@ -155,7 +155,7 @@ curl "https://nexa-background-engine-staging.coldtruthstechnologies.workers.dev/
 
 **Tests:** `test/unit/ingest-preconvert-greenhouse.test.ts` (10 tests) exercises the shared functions, generates actual files, verifies manifest contents (R2 paths, itemCount), checks R2 item structure, and tests item numbering with filtered first/middle/final items.
 
-**What the staging run verified:** The Greenhouse Workflow run (`shadow-gh-preconvert-run8-1797299014`) verified that the Worker can:
+**What the staging run verified:** The Greenhouse Workflow run (`shadow-gh-staging-run2`) verified that the Worker can:
 - Read a manifest from R2 and determine the item count
 - Read 556 pre-converted item files from R2 in 56 batches of 10
 - Process each batch through JSON.parse, hash verification, and R2 slice writes
@@ -179,7 +179,7 @@ The recommended approach for future automated ingestion is **option 2 (Vercel Fu
 
 | Source | Instance ID | Items | Slices | Steps | Ext Subreqs | CF Subreqs | Max CF/Step | Duration |
 |--------|-------------|-------|--------|-------|-------------|------------|-------------|----------|
-| greenhouse-cloudflare | `shadow-gh-staging-run1` | 556 | 56 | 58 | 0 | 614 | 11 | TBD |
+| greenhouse-cloudflare | `shadow-gh-staging-run2` | 556 | 56 | 58 | 0 | 614 | 11 | 243.0 s |
 
 56 slices × 10 items per slice = 556 items. Each slice performs 10 R2 reads + 1 R2 write = 11 CF subrequests. Total CF subrequests = manifest read (1) + item reads (556) + slice writes (56) + summary write (1) = **614**. (The previous report listed 613 from the prior run, which did not include the summary write. The prior report then incorrectly stated 617 by double-counting the manifest and summary. The correct count is 614.)
 
@@ -258,7 +258,7 @@ These tests verify that the Worker's adapter code produces identical output to t
 | remoteok | 102 | ~2 min | ~1,176 ms | — | 202 |
 | himalayas | 102 | ~2 min | ~1,176 ms | — | 202 |
 | wwr-sales | 559 | 322.7 s | ~577 ms | ~22 ms per slice | 816 |
-| greenhouse (preSplit) | 58 | 165.1 s | ~2,846 ms | ~2,895 ms per slice | 614 |
+| greenhouse (preSplit) | 58 | 243.0 s | ~4,190 ms | ~4,515 ms per slice | 614 |
 
 **Wall-clock observations (not CPU measurements):**
 - WWR per-step wall-clock is ~22 ms per slice step (1 item per slice). The 577 ms average is inflated by the fetch-feed and write-summary steps which include network I/O.
@@ -382,7 +382,10 @@ PreSplit mode additionally writes:
 - `scripts/pre-split-local.ts` — local feed splitting script (preSplit mode)
 - `scripts/pre-split-greenhouse.ts` — R2 upload script (preSplit mode)
 - `scripts/pre-convert-greenhouse.ts` — **reproducible** pre-conversion script (mapGreenhouseJob → computeContentHash → buildJobSlug), produces exact R2 item format [{ job, content_hash, slug }], supports live fetch and fixture mode
-- `test/unit/ingest-preconvert-greenhouse.test.ts` — 6 parity tests verifying pre-convert output against app fetchGreenhouse on all 3 Greenhouse board fixtures
+- `scripts/upload-preconverted.ts` — sequential R2 upload script (wrangler r2 object put)
+- `scripts/upload-preconverted-parallel.mjs` — parallel R2 upload script (8 concurrent wrangler spawns)
+- `scripts/upload-missing-r2.sh` — sequential R2 upload script for completing partial uploads
+- `test/unit/ingest-preconvert-greenhouse.test.ts` — 10 tests verifying shared pre-convert functions, generated file contents, manifest R2 paths, item numbering with filtered items, and R2 item structure
 
 **Modified:**
 - `package.json` — typecheck script runs both configs; lint scripts added

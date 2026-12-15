@@ -1,9 +1,10 @@
 # Phase 2B — B1 Shadow Ingest Workflow Completion Report
 
 **Date:** 2026-12-15
-**PR HEAD:** `c61c7ac0139b2a5c84fbc7fa4bdf90073d5c28c4` (documentation commit)
-**Validator code commit:** `f3a01604ba5447616edc78327aa1931110f3a518` (code: validator typing, preSplit format enforcement)
+**Validator implementation commit (stable reference):** `f3a01604ba5447616edc78327aa1931110f3a518` — `employment_type` union validation, `extractPreSplitItem` exact-array enforcement, rebuilt step budget, validator test suite. Every code conclusion in this report refers to this commit, and this reference does not move.
 **Branch:** `feat/phase2b-b0-b1-ingest-shadow`
+**Live HEAD and current CI status:** read these from the pull request page — https://github.com/spencerbby8-gif/Nexaafrica-/pull/69 . This report deliberately does **not** record a PR HEAD SHA.
+**Why no HEAD SHA is recorded in this file:** a commit cannot contain its own SHA, so any "PR HEAD: `<sha>`" line inside a committed file is false the moment it is written. Rounds 3.1–3.5 each "corrected" that line and each was stale on arrival. Every commit after `f3a01604` changes only this file, so the code under verification is byte-identical at all of them.
 **Status:** B1 verification — 7 of 8 gaps resolved, Gap 5 (CPU measurement) UNVERIFIED. Round 3 code corrections + Round 3.1/3.2 documentation corrections complete. **Note: latest validator changes have CI and local E2E verification but have NOT been redeployed to Cloudflare staging.**
 
 ## Scope
@@ -85,16 +86,20 @@ Extended with `ShadowSource` union, `ShadowIngestParams` (with `preSplit?`), `Sh
 
 ### GitHub Actions CI (Gap 3)
 
-Latest successful runs on the final PR revision (`c61c7ac`):
+**Historical verification — not a live status.** The workflow runs recorded below were the
+successful executions attached to the revision this report was written against. A CI run is
+pinned to the commit that triggered it, which is not necessarily the current PR HEAD, so these
+IDs must not be read as the status of the branch tip. For the current HEAD and its attached
+runs, see https://github.com/spencerbby8-gif/Nexaafrica-/pull/69 .
 
-Both workflows pass:
+Both workflows passed on the revision recorded at the time of writing:
 
-| Workflow | Steps | Result | Link |
+| Workflow | Steps | Result (historical) | Link |
 |----------|-------|--------|------|
-| CI (root `.github/workflows/ci.yml`) | typecheck · lint · tests · build · audits | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49547521858 |
-| Background engine (`nexa-background-engine.yml`) | typecheck · lint · tests · 3 builds · E2E | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49547521748 |
+| CI (root `.github/workflows/ci.yml`) | typecheck · lint · tests · build · audits | ✅ PASS at the time of writing | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49547521858 |
+| Background engine (`nexa-background-engine.yml`) | typecheck · lint · tests · 3 builds · E2E | ✅ PASS at the time of writing | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49547521748 |
 
-> **Deployment note:** The Round 3 validator changes (employment_type union validation, preSplit exact-array format enforcement via `extractPreSplitItem`, and the updated validator tests) are verified by CI (root `49547521858`, Worker `49547521748`) and the 88-test unit suite on code commit `f3a0160`. They have **NOT been redeployed to the Cloudflare staging Worker**. The staging run5 results referenced throughout this report used the Round 2 Worker build (`7547ad23`). The validator code changes are production-module and workflow-level — they will be deployed when the Worker is next deployed, but no deployment has been performed as part of this verification round.
+> **Deployment note:** The Round 3 validator changes (employment_type union validation, preSplit exact-array format enforcement via `extractPreSplitItem`, and the updated validator tests) are verified by CI (root `49547521858`, Worker `49547521748` — historical run IDs for the revision being edited when recorded; use the PR page for the runs attached to live HEAD) and the 88-test unit suite on code commit `f3a0160`. They have **NOT been redeployed to the Cloudflare staging Worker**. The staging run5 results referenced throughout this report used the Round 2 Worker build (`7547ad23`). The validator code changes are production-module and workflow-level — they will be deployed when the Worker is next deployed, but no deployment has been performed as part of this verification round.
 
 ### ESLint (Gap 2)
 
@@ -306,7 +311,7 @@ Each staging run was inspected via `wrangler workflows instances describe --json
 |-------|------------|-------------------|
 | CPU per step | 10 ms | **UNVERIFIED** — no per-step CPU measurements obtained; `cpuBudgetMs` default 6.0 ms is an estimate, not a measurement |
 | Steps per instance | 1,024 | `maxSlicesPerInstance` default 900; WWR used 559 steps |
-| Steps per day | 3,000 | 5 reported runs = 804 steps (see below) |
+| Steps per day | 3,000 | 5 reported runs = 794 steps (see below; previously stated as 804 — see correction note) |
 | External subreqs per instance | 50 | Max 5 (himalayas multi-page); preSplit = 0; enforced by `assertExternalBudget` |
 | CF-service subreqs per invocation | 1,000 | WWR max/step = 2; greenhouse max/step = 11; all well under |
 
@@ -321,7 +326,16 @@ Each staging run was inspected via `wrangler workflows instances describe --json
 | himalayas | `shadow-himalayas-staging-1797281646` | 71 |
 | wwr-sales | `shadow-wwr-conservative-1797282581` | 559 |
 | greenhouse (preSplit) | `shadow-gh-staging-run5` | 58 |
-| **Total** | | **804** |
+| **Total** | | **794** |
+
+> **Correction note (this total).** Earlier revisions of this report stated **804**. The input
+> figures are unchanged and remain as verified — the error was purely in the derived sum. Round 3.1
+> reconciled the remoteok row `102 → 93` and the himalayas row `102 → 71`, a reduction of **40**
+> steps from the then-correct total of 834, so the true total became 794. The round 3.3 commit,
+> titled "fix staging total", moved the "Steps per day" line `834 → 804` — a subtraction of 30
+> instead of 40. `13 + 93 + 71 + 559 + 58 = 794`. All budget conclusions are unaffected: 794 and
+> 804 are both far below the 3,000 steps/day Free-plan limit, and neither figure is used in the
+> 3,113 / 2,591 / 1,831 projections.
 
 **Audited active inventory (from `lib/ingest/companies.ts`):**
 

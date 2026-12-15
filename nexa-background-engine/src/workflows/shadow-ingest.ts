@@ -37,7 +37,7 @@ import type {
   StepTiming,
 } from "../types";
 import type { NormalizedJob } from "../ingest/normalize";
-import { resolveSliceLimits, estimateItemCpuMs, estimateScanCpuMs, assertExternalBudget, assertSliceBudget, type InstanceBudgetState, type SliceLimits } from "../ingest/limits";
+import { resolveSliceLimits, estimateItemCpuMs, estimateScanCpuMs, assertExternalBudget, assertSliceBudget, truncateToRecordCap, envRecordCap, type InstanceBudgetState, type SliceLimits } from "../ingest/limits";
 import { locateJsonArrayStart, scanJsonItems, scanRssItems } from "../ingest/feed-scan";
 import { mapRemotiveJob, mapRemoteOkJob, mapHimalayasJob, parseWwrItem, mapGreenhouseJob } from "../ingest/adapters";
 import { computeContentHash } from "../ingest/normalize";
@@ -96,9 +96,12 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     const env = this.env;
     const logger = makeLogger(env, (env.LOG_LEVEL ?? "info") as "info" | "warn" | "error");
 
-    const limits: SliceLimits = resolveSliceLimits(
-      params.sliceLimits as Partial<SliceLimits> | undefined,
-    );
+    // Precedence for the record ceiling: explicit run params >
+    // INGEST_MAX_RECORDS_PER_SOURCE (staging/prod parity with the app) > default 400.
+    const limits: SliceLimits = resolveSliceLimits({
+      maxRecordsPerSource: envRecordCap(env.INGEST_MAX_RECORDS_PER_SOURCE),
+      ...(params.sliceLimits as Partial<SliceLimits> | undefined),
+    });
     const budget: InstanceBudgetState = {
       externalSubrequests: 0,
       cfSubrequests: 0,
@@ -287,6 +290,9 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     let totalItems = 0;
     let totalScannedBytes = 0;
     let sliceCount = 0;
+    // Records accepted so far, used to enforce maxRecordsPerSource across slices.
+    let acceptedRecords = 0;
+    let truncatedByRecordCap = false;
     const preSplit = fetchResult.preSplit === true;
 
     while (true) {
@@ -353,26 +359,37 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
               }
             }
 
+            // Enforce maxRecordsPerSource BEFORE the write: an over-cap batch is
+            // truncated rather than partially persisted, so the cap is exact.
+            const capped = truncateToRecordCap(items, limits.maxRecordsPerSource, acceptedRecords);
+            const writeItems = capped.kept;
+            const writtenBytes = writeItems.reduce(
+              (sum, it) => sum + it.job.description_md.length,
+              0,
+            );
+
             // Write slice results to R2.
             let sliceWrites = 0;
-            if (items.length > 0) {
+            if (writeItems.length > 0) {
               const sliceKey = `${SHADOW_PREFIX}/${entry.source}/${preSplitId}/slice-${sliceCount}.json`;
               cfSubrequestsPhysical++;
-              await env.NEXA_OBJECTS!.put(sliceKey, JSON.stringify(items), {
+              await env.NEXA_OBJECTS!.put(sliceKey, JSON.stringify(writeItems), {
                 httpMetadata: { contentType: "application/json" },
               });
               sliceWrites = 1;
             }
 
-            const done = sliceCount * batchSize >= fetchResult.preSplitItemCount;
+            const done =
+              capped.reachedCap || sliceCount * batchSize >= fetchResult.preSplitItemCount;
             // CF subrequests = item reads + slice write (counted after step success).
             return {
               nextCursor: sliceCount + 1,
               done,
               scannedBytes,
-              itemCount: items.length,
-              itemBytes,
+              itemCount: writeItems.length,
+              itemBytes: writtenBytes,
               cfSubrequests: (endItem - startItem + 1) + sliceWrites,
+              capReached: capped.truncated,
             };
           }
 
@@ -463,12 +480,22 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
             done = false;
           }
 
+          // Enforce maxRecordsPerSource BEFORE the write. Reaching the cap ends
+          // the run; the remaining feed items are deliberately not ingested.
+          const capped = truncateToRecordCap(items, limits.maxRecordsPerSource, acceptedRecords);
+          const writeItems = capped.kept;
+          const writtenBytes = writeItems.reduce(
+            (sum, it) => sum + it.job.description_md.length,
+            0,
+          );
+          const capDone = capped.reachedCap;
+
           // Write slice results to R2.
           let sliceWrites = 0;
-          if (items.length > 0) {
+          if (writeItems.length > 0) {
             const sliceKey = `${SHADOW_PREFIX}/${entry.source}/${instanceId}/slice-${sliceCount}.json`;
             cfSubrequestsPhysical++;
-            await env.NEXA_OBJECTS!.put(sliceKey, JSON.stringify(items), {
+            await env.NEXA_OBJECTS!.put(sliceKey, JSON.stringify(writeItems), {
               httpMetadata: { contentType: "application/json" },
             });
             sliceWrites = 1;
@@ -477,11 +504,12 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
           // CF subrequests = 1 raw window read + slice write (counted after step success).
           return {
             nextCursor,
-            done,
+            done: done || capDone,
             scannedBytes: scanResult.scannedBytes,
-            itemCount: items.length,
-            itemBytes,
+            itemCount: writeItems.length,
+            itemBytes: writtenBytes,
             cfSubrequests: 1 + sliceWrites,
+            capReached: capped.truncated,
           };
         },
       );
@@ -490,6 +518,8 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       stepTimings.push({ name: sliceStepName, wallMs: Date.now() - sliceStepStart });
 
       totalItems += sliceResult.itemCount;
+      acceptedRecords += sliceResult.itemCount;
+      if (sliceResult.capReached) truncatedByRecordCap = true;
       totalScannedBytes += sliceResult.scannedBytes;
       cursor = sliceResult.nextCursor;
 
@@ -515,6 +545,8 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       feedKind: entry.feedKind,
       instanceId,
       totalItems,
+      recordsCap: limits.maxRecordsPerSource,
+      truncatedByRecordCap,
       totalScannedBytes,
       sliceCount,
       totalSteps: sliceCount + 2, // fetch + slices + summary

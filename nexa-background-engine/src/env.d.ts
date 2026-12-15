@@ -45,6 +45,8 @@ declare global {
     MAX_CONCURRENCY?: string;
     MAX_STEP_RETRIES?: string;
     EXECUTION_BUDGET_MS?: string;
+    /** Per-source record ceiling for one ingestion run (default 400). */
+    INGEST_MAX_RECORDS_PER_SOURCE?: string;
 
     // --- Secret (set via `wrangler secret put` / `.dev.vars`) ---
     // Shared secret used to authorize internal trigger calls.

@@ -87,6 +87,8 @@ export interface ShadowSliceResult {
   itemBytes: number;
   /** Cloudflare-service subrequests performed in this slice step (deterministic, counted after step success). */
   cfSubrequests: number;
+  /** True when this slice dropped items because `maxRecordsPerSource` was reached. */
+  capReached: boolean;
 }
 
 export interface ShadowIngestResult {
@@ -96,6 +98,10 @@ export interface ShadowIngestResult {
   instanceId: string;
   /** Total NormalizedJobs produced across all slices. */
   totalItems: number;
+  /** The `maxRecordsPerSource` ceiling that applied to this run. */
+  recordsCap?: number;
+  /** True when records were dropped because the run hit `recordsCap`. */
+  truncatedByRecordCap?: boolean;
   /** Total raw payload bytes scanned. */
   totalScannedBytes: number;
   /** Number of scan slice steps executed. */

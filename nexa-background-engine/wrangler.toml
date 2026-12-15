@@ -16,7 +16,7 @@ enabled = true
 # Run with:  wrangler dev --env dev
 # =====================================================================
 [env.dev]
-vars = { ENVIRONMENT = "development", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000" }
+vars = { ENVIRONMENT = "development", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000", INGEST_MAX_RECORDS_PER_SOURCE = "400" }
 [[env.dev.r2_buckets]]
 binding = "NEXA_OBJECTS"
 bucket_name = "nexa-dev-objects"
@@ -49,7 +49,7 @@ class_name = "ShadowIngestWorkflow"
 # =====================================================================
 [env.staging]
 workers_dev = true
-vars = { ENVIRONMENT = "staging", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000" }
+vars = { ENVIRONMENT = "staging", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000", INGEST_MAX_RECORDS_PER_SOURCE = "400" }
 [[env.staging.r2_buckets]]
 binding = "NEXA_OBJECTS"
 bucket_name = "nexa-dev-objects"

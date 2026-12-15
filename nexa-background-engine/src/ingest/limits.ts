@@ -52,6 +52,14 @@ export interface SliceLimits {
   maxExternalSubrequestsPerInstance: number;
   /** Safety guard: stop slicing after this many slice steps in one instance. */
   maxSlicesPerInstance: number;
+  /**
+   * Hard ceiling on the number of normalised records accepted for ONE source in
+   * ONE run. Mirrors the app's `INGEST_MAX_RECORDS_PER_SOURCE` so the Worker and
+   * the Vercel pipeline enforce the same semantics. Previously the Worker applied
+   * no such cap (a full WWR feed ingested ~557 items), which is why the daily
+   * step projections were uncapped. Enforced by `truncateToRecordCap`.
+   */
+  maxRecordsPerSource: number;
 }
 
 export const DEFAULT_SLICE_LIMITS: SliceLimits = {
@@ -64,6 +72,7 @@ export const DEFAULT_SLICE_LIMITS: SliceLimits = {
   maxWindowReadsPerStep: 4,
   maxExternalSubrequestsPerInstance: 50,
   maxSlicesPerInstance: 900,
+  maxRecordsPerSource: 400,
 };
 
 export class InvalidLimitsError extends Error {
@@ -113,8 +122,55 @@ export function resolveSliceLimits(overrides?: Partial<SliceLimits> | null): Sli
   if (ext !== undefined) merged.maxExternalSubrequestsPerInstance = Math.floor(ext);
   const slices = clampNumber(o.maxSlicesPerInstance, 1, 1000, "maxSlicesPerInstance");
   if (slices !== undefined) merged.maxSlicesPerInstance = Math.floor(slices);
+  const records = clampNumber(o.maxRecordsPerSource, 1, 5000, "maxRecordsPerSource");
+  if (records !== undefined) merged.maxRecordsPerSource = Math.floor(records);
 
   return merged;
+}
+
+/**
+ * Parse `INGEST_MAX_RECORDS_PER_SOURCE` from the environment. Returns
+ * undefined for anything unusable (unset, non-numeric, non-positive) so a
+ * malformed var falls back to the default rather than failing every run.
+ */
+export function envRecordCap(value: string | undefined): number | undefined {
+  if (value === undefined || value === "") return undefined;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  return Math.floor(n);
+}
+
+export interface RecordCapResult<T> {
+  /** The subset of `batch` that may still be accepted. */
+  kept: T[];
+  /** True when items were dropped because the cap was hit. */
+  truncated: boolean;
+  /** True once the cap is fully consumed (no further slices are needed). */
+  reachedCap: boolean;
+  /** Records still allowed before the cap. */
+  remaining: number;
+}
+
+/**
+ * Enforce `maxRecordsPerSource` against a batch of freshly mapped records.
+ *
+ * Pure and side-effect free so the truncation rule can be unit-tested without
+ * a Workflow runtime. Callers must run this immediately before the R2 write, so
+ * a capped batch is never partially persisted.
+ */
+export function truncateToRecordCap<T>(
+  batch: readonly T[],
+  cap: number,
+  acceptedSoFar: number,
+): RecordCapResult<T> {
+  const remaining = Math.max(0, cap - acceptedSoFar);
+  const kept = batch.slice(0, remaining);
+  return {
+    kept,
+    truncated: kept.length < batch.length,
+    reachedCap: acceptedSoFar + kept.length >= cap,
+    remaining,
+  };
 }
 
 /** Estimated CPU (ms) to decode+map+digest one item of `itemBytes` raw text. */

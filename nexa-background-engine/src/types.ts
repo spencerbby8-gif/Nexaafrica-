@@ -57,6 +57,11 @@ export interface ShadowIngestParams {
    * per-step limit when combined with the adapter mapping.
    */
   preSplit?: boolean;
+  /**
+   * R2 key prefix for preSplit items. Defaults to the workflow instance ID.
+   * Use this to reuse pre-uploaded items across workflow instances.
+   */
+  preSplitInstanceId?: string;
 }
 
 /** A single shadow-mapped job with all computed fields for parity checking. */

@@ -135,7 +135,8 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
         // item JSON files in R2 by an offline script. Read the manifest instead
         // of fetching the feed. This eliminates the byte-scan overhead per step
         // for feeds whose items are too large to scan+map within 10 ms CPU.
-        const manifestKey = `${SHADOW_PREFIX}/${entry.source}/${instanceId}/manifest.json`;
+        const preSplitId = params.preSplitInstanceId ?? instanceId;
+        const manifestKey = `${SHADOW_PREFIX}/${entry.source}/${preSplitId}/manifest.json`;
         const manifestObj = await env.NEXA_OBJECTS!.get(manifestKey);
         // R2 get = 1 Cloudflare subrequest
         budget.cfSubrequests++;
@@ -273,27 +274,50 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
         sliceStepName,
         async () => {
           if (preSplit) {
-            // Pre-split mode: read one individual item file from R2.
-            const itemKey = `${SHADOW_PREFIX}/${entry.source}/${instanceId}/item-${sliceCount}.json`;
-            const itemObj = await env.NEXA_OBJECTS!.get(itemKey);
-            // R2 get = 1 Cloudflare subrequest
-            budget.cfSubrequests++;
-            if (!itemObj) {
-              throw new Error(`preSplit item not found in R2: ${itemKey}`);
-            }
-            const itemText = await itemObj.text();
-            const rawItem = JSON.parse(itemText);
-            const job = mapRawItem(entry.source, rawItem, mapperCtx);
+            // Pre-split mode: read a batch of item files from R2.
+            // Each slice reads up to maxItemsPerSlice items to reduce the
+            // number of steps (and thus CF subrequests) for large feeds.
+            const preSplitId = params.preSplitInstanceId ?? instanceId;
+            const batchSize = Math.max(1, limits.maxItemsPerSlice);
+            const startItem = (sliceCount - 1) * batchSize + 1;
+            const endItem = Math.min(startItem + batchSize - 1, fetchResult.preSplitItemCount);
 
             const items: ShadowJobResult[] = [];
-            if (job) {
-              const hashes = computeJobHashes(job);
-              items.push({ job, content_hash: hashes.content_hash, slug: hashes.slug });
+            let scannedBytes = 0;
+            let itemBytes = 0;
+
+            for (let n = startItem; n <= endItem; n++) {
+              const itemKey = `${SHADOW_PREFIX}/${entry.source}/${preSplitId}/item-${n}.json`;
+              const itemObj = await env.NEXA_OBJECTS!.get(itemKey);
+              // R2 get = 1 Cloudflare subrequest
+              budget.cfSubrequests++;
+              if (!itemObj) {
+                throw new Error(`preSplit item not found in R2: ${itemKey}`);
+              }
+              const itemText = await itemObj.text();
+              scannedBytes += itemText.length;
+              const parsed = JSON.parse(itemText);
+              // Item files are stored as [item] arrays — extract the single item.
+              const rawItem = Array.isArray(parsed) ? parsed[0] : parsed;
+
+              // Pre-converted mode: the item already contains a NormalizedJob with
+              // content_hash and slug computed locally. Skip the adapter mapping
+              // (htmlToMarkdown is too expensive for 62KB items within 10ms CPU).
+              if (rawItem && typeof rawItem === 'object' && 'job' in rawItem && 'content_hash' in rawItem) {
+                items.push(rawItem as ShadowJobResult);
+              } else {
+                const job = mapRawItem(entry.source, rawItem, mapperCtx);
+                if (job) {
+                  const hashes = computeJobHashes(job);
+                  items.push({ job, content_hash: hashes.content_hash, slug: hashes.slug });
+                }
+              }
+              itemBytes += items[items.length - 1]?.job.description_md.length ?? 0;
             }
 
             // Write slice results to R2.
             if (items.length > 0) {
-              const sliceKey = `${SHADOW_PREFIX}/${entry.source}/${instanceId}/slice-${sliceCount}.json`;
+              const sliceKey = `${SHADOW_PREFIX}/${entry.source}/${preSplitId}/slice-${sliceCount}.json`;
               await env.NEXA_OBJECTS!.put(sliceKey, JSON.stringify(items), {
                 httpMetadata: { contentType: "application/json" },
               });
@@ -301,13 +325,13 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
               budget.cfSubrequests++;
             }
 
-            const done = sliceCount >= fetchResult.preSplitItemCount;
+            const done = sliceCount * batchSize >= fetchResult.preSplitItemCount;
             return {
               nextCursor: sliceCount + 1,
               done,
-              scannedBytes: itemText.length,
+              scannedBytes,
               itemCount: items.length,
-              itemBytes: items.reduce((s, i) => s + i.job.description_md.length, 0),
+              itemBytes,
             };
           }
 

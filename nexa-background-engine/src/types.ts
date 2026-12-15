@@ -85,6 +85,8 @@ export interface ShadowSliceResult {
   itemCount: number;
   /** Total bytes of mapped items (for sizing). */
   itemBytes: number;
+  /** Cloudflare-service subrequests performed in this slice step (deterministic, counted after step success). */
+  cfSubrequests: number;
 }
 
 export interface ShadowIngestResult {
@@ -104,6 +106,8 @@ export interface ShadowIngestResult {
   externalSubrequests: number;
   /** Cloudflare-service subrequests (R2 put/get) used — deterministic, no local JS work counted. */
   cfSubrequests: number;
+  /** Maximum Cloudflare-service subrequests in any single step (per-step peak, reported separately from cumulative total). */
+  maxCfSubrequestsPerStep: number;
   /** Per-step wall-clock timings (ms) for CPU compliance evidence. */
   stepTimings: StepTiming[];
   /** R2 key for the raw payload. */

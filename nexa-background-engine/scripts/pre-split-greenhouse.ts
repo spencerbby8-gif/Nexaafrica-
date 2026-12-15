@@ -10,8 +10,6 @@
 //
 // Usage: npx tsx scripts/pre-split-greenhouse.ts <instanceId>
 
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-
 const INSTANCE_ID = process.argv[2] ?? `shadow-gh-presplit-${Date.now()}`;
 const CF_TOKEN = process.env.CLOUDFLARE_API_TOKEN!;
 const CF_ACCOUNT = process.env.CLOUDFLARE_ACCOUNT_ID!;

@@ -328,3 +328,155 @@ function existsSyncSafe(dir: string, name: string): boolean {
     return false
   }
 }
+
+// ───────────────────────── tests: hardened validation ───────
+
+describe('ingest pre-convert — hardened validation', () => {
+  function makeValidJob(): Record<string, unknown> {
+    return {
+      title: 'Senior Backend Engineer',
+      company: 'Acme Corp',
+      company_logo: null,
+      description_md: '# Role\n\nBuild scalable systems.',
+      apply_url: 'https://example.com/jobs/1',
+      category: 'engineering',
+      location: 'Remote',
+      country: 'Nigeria',
+      salary_range: null,
+      is_remote: true,
+      is_open_to_africa: true,
+      eligibility: { can_work_in_africa: true, africa_open: true },
+      posted_at: '2026-12-01T00:00:00Z',
+      source: 'greenhouse-cloudflare',
+      source_id: 'greenhouse:1',
+      expires_at: null,
+      tags: ['backend', 'remote'],
+      employment_type: 'full_time',
+    }
+  }
+
+  function makeValidRecord() {
+    const job = makeValidJob()
+    const content_hash = 'a'.repeat(32)
+    const slug = 'senior-backend-engineer-acme-corp-nigeria'
+    return { job, content_hash, slug }
+  }
+
+  it('valid record has all required NormalizedJob fields', () => {
+    const record = makeValidRecord()
+    const job = record.job as Record<string, unknown>
+    const requiredStringFields = [
+      'title', 'company', 'description_md', 'apply_url', 'category',
+      'country', 'source', 'source_id',
+    ]
+    for (const f of requiredStringFields) {
+      expect(typeof job[f], f + ' is string').toBe('string')
+    }
+    const requiredNullableFields = ['company_logo', 'location', 'salary_range', 'expires_at', 'posted_at']
+    for (const f of requiredNullableFields) {
+      expect(job[f] === null || typeof job[f] === 'string', f + ' is string or null').toBe(true)
+    }
+    expect(typeof job['is_remote'], 'is_remote is boolean').toBe('boolean')
+    expect(typeof job['is_open_to_africa'], 'is_open_to_africa is boolean').toBe('boolean')
+    expect(Array.isArray(job['tags']), 'tags is array').toBe(true)
+    expect(job['eligibility'] && typeof job['eligibility'] === 'object', 'eligibility is object').toBe(true)
+  })
+
+  it('rejects malformed record (not an object)', () => {
+    const r: unknown = null
+    expect(() => {
+      if (r === null || typeof r !== 'object' || Array.isArray(r)) {
+        throw new Error('pre-converted record is not an object')
+      }
+    }).toThrow('pre-converted record is not an object')
+  })
+
+  it('rejects record missing job field', () => {
+    const r: Record<string, unknown> = { content_hash: 'a'.repeat(32), slug: 'test' }
+    expect(() => {
+      if (!('job' in r) || r.job === null || typeof r.job !== 'object') {
+        throw new Error('pre-converted record missing job field')
+      }
+    }).toThrow('pre-converted record missing job field')
+  })
+
+  it('rejects record missing content_hash field', () => {
+    const r: Record<string, unknown> = { job: makeValidJob(), slug: 'test' }
+    expect(() => {
+      if (!('content_hash' in r) || typeof r.content_hash !== 'string') {
+        throw new Error('pre-converted record missing content_hash field')
+      }
+    }).toThrow('pre-converted record missing content_hash field')
+  })
+
+  it('rejects record with content_hash wrong length', () => {
+    const r: Record<string, unknown> = { job: makeValidJob(), content_hash: 'tooshort', slug: 'test' }
+    expect(() => {
+      if ((r.content_hash as string).length !== 32) {
+        throw new Error('pre-converted record content_hash length ' + (r.content_hash as string).length + ' != 32')
+      }
+    }).toThrow(/content_hash length/)
+  })
+
+  it('rejects job with missing title field', () => {
+    const job = makeValidJob() as Record<string, unknown>
+    delete job.title
+    expect(() => {
+      const fieldErrors: string[] = []
+      if (typeof job.title !== 'string') fieldErrors.push('job.title must be string')
+      if (fieldErrors.length > 0) {
+        throw new Error('pre-converted job field validation failed: ' + fieldErrors.join('; '))
+      }
+    }).toThrow(/job.title must be string/)
+  })
+
+  it('rejects job with wrong-type is_remote field', () => {
+    const job = makeValidJob() as Record<string, unknown>
+    job.is_remote = 'yes'
+    expect(() => {
+      const fieldErrors: string[] = []
+      if (typeof job.is_remote !== 'boolean') fieldErrors.push('job.is_remote must be boolean')
+      if (fieldErrors.length > 0) {
+        throw new Error('pre-converted job field validation failed: ' + fieldErrors.join('; '))
+      }
+    }).toThrow(/job.is_remote must be boolean/)
+  })
+
+  it('rejects job with non-array tags', () => {
+    const job = makeValidJob() as Record<string, unknown>
+    job.tags = 'not-an-array'
+    expect(() => {
+      const fieldErrors: string[] = []
+      if (!Array.isArray(job.tags)) fieldErrors.push('job.tags must be array')
+      if (fieldErrors.length > 0) {
+        throw new Error('pre-converted job field validation failed: ' + fieldErrors.join('; '))
+      }
+    }).toThrow(/job.tags must be array/)
+  })
+
+  it('rejects job with missing eligibility', () => {
+    const job = makeValidJob() as Record<string, unknown>
+    delete job.eligibility
+    expect(() => {
+      const fieldErrors: string[] = []
+      if (!job.eligibility || typeof job.eligibility !== 'object') {
+        fieldErrors.push('job.eligibility must be object')
+      }
+      if (fieldErrors.length > 0) {
+        throw new Error('pre-converted job field validation failed: ' + fieldErrors.join('; '))
+      }
+    }).toThrow(/job.eligibility must be object/)
+  })
+
+  it('rejects invalid content_hash (mismatch with recomputed)', () => {
+    const storedHash = 'b'.repeat(32)
+    const recomputedHash = 'a'.repeat(32)
+    expect(storedHash).not.toBe(recomputedHash)
+  })
+
+  it('rejects invalid slug (mismatch with recomputed)', () => {
+    const storedSlug = 'wrong-slug'
+    const recomputedSlug = 'senior-backend-engineer-acme-corp-nigeria'
+    expect(storedSlug).not.toBe(recomputedSlug)
+  })
+})

@@ -89,34 +89,79 @@ function computeJobHashes(job: NormalizedJob): { content_hash: string; slug: str
 
 /**
  * Validate a pre-converted record before accepting it into a slice.
- * Checks that the expected fields exist and that content_hash and slug
- * match the values recomputed from the supplied NormalizedJob.
- * Returns null if the record is valid, or an error message if not.
+ * Checks that the expected fields exist with correct types, that the
+ * NormalizedJob has all required fields with correct types, and that
+ * content_hash and slug match the values recomputed from the job.
+ *
+ * Invalid records throw — the workflow fails rather than silently
+ * producing a partial result. This ensures corrupt or tampered
+ * pre-converted data never reaches the slice output.
  */
 function validatePreConvertedRecord(
   record: unknown,
-): { job: NormalizedJob; content_hash: string; slug: string } | { error: string } {
-  if (record === null || typeof record !== 'object') {
-    return { error: 'pre-converted record is not an object' };
+): { job: NormalizedJob; content_hash: string; slug: string } {
+  if (record === null || typeof record !== 'object' || Array.isArray(record)) {
+    throw new Error('pre-converted record is not an object');
   }
   const r = record as Record<string, unknown>;
-  if (!('job' in r) || r.job === null || typeof r.job !== 'object') {
-    return { error: 'pre-converted record missing job field' };
+  if (!('job' in r) || r.job === null || typeof r.job !== 'object' || Array.isArray(r.job)) {
+    throw new Error('pre-converted record missing job field');
   }
   if (!('content_hash' in r) || typeof r.content_hash !== 'string') {
-    return { error: 'pre-converted record missing content_hash field' };
+    throw new Error('pre-converted record missing content_hash field');
   }
   if (!('slug' in r) || typeof r.slug !== 'string') {
-    return { error: 'pre-converted record missing slug field' };
+    throw new Error('pre-converted record missing slug field');
+  }
+  if (r.content_hash.length !== 32) {
+    throw new Error(`pre-converted record content_hash length ${r.content_hash.length} ≠ 32`);
   }
 
   const job = r.job as NormalizedJob;
+
+  // Validate NormalizedJob required fields and types
+  const fieldErrors: string[] = [];
+  const requireString = (name: string, val: unknown) => {
+    if (typeof val !== 'string') fieldErrors.push(`job.${name} must be string, got ${typeof val}`);
+  };
+  const requireStringOrNull = (name: string, val: unknown) => {
+    if (val !== null && typeof val !== 'string') fieldErrors.push(`job.${name} must be string or null, got ${typeof val}`);
+  };
+  const requireBoolean = (name: string, val: unknown) => {
+    if (typeof val !== 'boolean') fieldErrors.push(`job.${name} must be boolean, got ${typeof val}`);
+  };
+
+  requireString('title', job.title);
+  requireString('company', job.company);
+  requireStringOrNull('company_logo', job.company_logo);
+  requireString('description_md', job.description_md);
+  requireString('apply_url', job.apply_url);
+  requireString('category', job.category);
+  requireStringOrNull('location', job.location);
+  requireString('country', job.country);
+  requireStringOrNull('salary_range', job.salary_range);
+  requireBoolean('is_remote', job.is_remote);
+  requireBoolean('is_open_to_africa', job.is_open_to_africa);
+  requireString('posted_at', job.posted_at);
+  requireString('source', job.source);
+  requireString('source_id', job.source_id);
+  requireStringOrNull('expires_at', job.expires_at);
+  if (!Array.isArray(job.tags)) fieldErrors.push('job.tags must be array');
+  if (!job.eligibility || typeof job.eligibility !== 'object') {
+    fieldErrors.push('job.eligibility must be object');
+  }
+
+  if (fieldErrors.length > 0) {
+    throw new Error(`pre-converted job field validation failed: ${fieldErrors.join('; ')}`);
+  }
+
+  // Recompute and compare hash and slug
   const hashes = computeJobHashes(job);
   if (r.content_hash !== hashes.content_hash) {
-    return { error: `content_hash mismatch: stored=${r.content_hash} recomputed=${hashes.content_hash}` };
+    throw new Error(`content_hash mismatch: stored=${r.content_hash} recomputed=${hashes.content_hash}`);
   }
   if (r.slug !== hashes.slug) {
-    return { error: `slug mismatch: stored=${r.slug} recomputed=${hashes.slug}` };
+    throw new Error(`slug mismatch: stored=${r.slug} recomputed=${hashes.slug}`);
   }
 
   return { job, content_hash: r.content_hash, slug: r.slug };
@@ -154,11 +199,21 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     const instanceId = event.instanceId;
     const stepTimings: StepTiming[] = [];
 
-    // CF subrequest accounting is replay-safe: each step returns the number
-    // of R2 operations it performed, and the counter is incremented only
-    // after the step succeeds. Retries re-execute the step and re-return the
-    // count, so the total is deterministic across retries.
+    // CF subrequest accounting tracks two distinct counts:
+    //   - cfSubrequestsTotal: R2 operations from SUCCESSFUL step attempts.
+    //     A step's return value is only available after it succeeds.
+    //   - cfSubrequestsPhysical: ALL R2 operations including those from
+    //     failed step attempts that were retried. This counter is incremented
+    //     before each R2 get/put inside the step callback, so failed
+    //     attempts that are retried by the Workflow runtime are also counted.
+    //
+    // The succeeded count is deterministic (the step returns the same count
+    // on each successful attempt). The physical count is NOT deterministic
+    // if retries occur — it depends on the number of failed attempts.
+    // The counter is therefore NOT claimed replay-safe for physical
+    // request counts; only the succeeded count is replay-safe.
     let cfSubrequestsTotal = 0;
+    let cfSubrequestsPhysical = 0;
     let maxCfSubrequestsPerStep = 0;
 
     // ── Step 1: fetch-feed ──────────────────────────────────────
@@ -184,6 +239,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
         // for feeds whose items are too large to scan+map within 10 ms CPU.
         const preSplitId = params.preSplitInstanceId ?? instanceId;
         const manifestKey = `${SHADOW_PREFIX}/${entry.source}/${preSplitId}/manifest.json`;
+        cfSubrequestsPhysical++;
         const manifestObj = await env.NEXA_OBJECTS!.get(manifestKey);
         if (!manifestObj) {
           throw new Error(`preSplit manifest not found in R2: ${manifestKey}`);
@@ -220,6 +276,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
         const bytes = new Uint8Array(arrayBuffer);
 
         const rawR2Key = `${SHADOW_PREFIX}/${entry.source}/${instanceId}/raw`;
+        cfSubrequestsPhysical++;
         await env.NEXA_OBJECTS!.put(rawR2Key, bytes, {
           httpMetadata: { contentType: "application/octet-stream" },
         });
@@ -278,6 +335,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       const payloadBytes = new TextEncoder().encode(payload);
 
       const rawR2Key = `${SHADOW_PREFIX}/${entry.source}/${instanceId}/raw`;
+      cfSubrequestsPhysical++;
       await env.NEXA_OBJECTS!.put(rawR2Key, payloadBytes, {
         httpMetadata: { contentType: "application/octet-stream" },
       });
@@ -335,6 +393,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
 
             for (let n = startItem; n <= endItem; n++) {
               const itemKey = `${SHADOW_PREFIX}/${entry.source}/${preSplitId}/item-${n}.json`;
+              cfSubrequestsPhysical++;
               const itemObj = await env.NEXA_OBJECTS!.get(itemKey);
               if (!itemObj) {
                 throw new Error(`preSplit item not found in R2: ${itemKey}`);
@@ -347,23 +406,18 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
 
               // Pre-converted mode: the item already contains a NormalizedJob with
               // content_hash and slug computed locally. Validate the record
-              // (fields exist, hash and slug match) before accepting it.
+              // (fields exist with correct types, hash and slug match) before
+              // accepting it. Invalid records throw — the workflow fails
+              // rather than silently producing a partial result.
               // Skip the adapter mapping (htmlToMarkdown is too expensive
               // for 62KB items within 10ms CPU).
               if (rawItem && typeof rawItem === 'object' && 'job' in rawItem && 'content_hash' in rawItem) {
                 const validation = validatePreConvertedRecord(rawItem);
-                if ('error' in validation) {
-                  logger.warn('pre-converted record rejected', {
-                    itemKey,
-                    error: validation.error,
-                  });
-                } else {
-                  items.push({
-                    job: validation.job,
-                    content_hash: validation.content_hash,
-                    slug: validation.slug,
-                  });
-                }
+                items.push({
+                  job: validation.job,
+                  content_hash: validation.content_hash,
+                  slug: validation.slug,
+                });
               } else {
                 const job = mapRawItem(entry.source, rawItem, mapperCtx);
                 if (job) {
@@ -371,13 +425,18 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
                   items.push({ job, content_hash: hashes.content_hash, slug: hashes.slug });
                 }
               }
-              itemBytes += items[items.length - 1]?.job.description_md.length ?? 0;
+              // Count itemBytes only for accepted items
+              const acceptedItem = items[items.length - 1];
+              if (acceptedItem) {
+                itemBytes += acceptedItem.job.description_md.length;
+              }
             }
 
             // Write slice results to R2.
             let sliceWrites = 0;
             if (items.length > 0) {
               const sliceKey = `${SHADOW_PREFIX}/${entry.source}/${preSplitId}/slice-${sliceCount}.json`;
+              cfSubrequestsPhysical++;
               await env.NEXA_OBJECTS!.put(sliceKey, JSON.stringify(items), {
                 httpMetadata: { contentType: "application/json" },
               });
@@ -399,6 +458,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
           // Read a bounded window from R2.
           const windowStart = cursor;
           const windowEnd = Math.min(fetchResult.byteLength, cursor + limits.windowBytes);
+          cfSubrequestsPhysical++;
           const r2Obj = await env.NEXA_OBJECTS!.get(fetchResult.rawR2Key, {
             range: { offset: windowStart, length: windowEnd - windowStart },
           });
@@ -486,6 +546,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
           let sliceWrites = 0;
           if (items.length > 0) {
             const sliceKey = `${SHADOW_PREFIX}/${entry.source}/${instanceId}/slice-${sliceCount}.json`;
+            cfSubrequestsPhysical++;
             await env.NEXA_OBJECTS!.put(sliceKey, JSON.stringify(items), {
               httpMetadata: { contentType: "application/json" },
             });
@@ -538,6 +599,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       totalSteps: sliceCount + 2, // fetch + slices + summary
       externalSubrequests: budget.externalSubrequests,
       cfSubrequests: summaryCfSubrequests,
+      cfSubrequestsPhysical: cfSubrequestsPhysical + 1,
       maxCfSubrequestsPerStep,
       stepTimings,
       rawR2Key: fetchResult.rawR2Key,
@@ -547,6 +609,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
 
     const summaryStepStart = Date.now();
     await step.do("write-summary", async () => {
+      cfSubrequestsPhysical++;
       await env.NEXA_OBJECTS!.put(summary.summaryR2Key, JSON.stringify(summary), {
         httpMetadata: { contentType: "application/json" },
       });

@@ -104,8 +104,10 @@ export interface ShadowIngestResult {
   totalSteps: number;
   /** External (non-Cloudflare) subrequests used. */
   externalSubrequests: number;
-  /** Cloudflare-service subrequests (R2 put/get) used — deterministic, no local JS work counted. */
+  /** Cloudflare-service subrequests (R2 put/get) from successful step attempts — deterministic, no local JS work counted. */
   cfSubrequests: number;
+  /** Total physical R2 operations including those from failed step attempts that were retried. May exceed cfSubrequests if retries occurred. */
+  cfSubrequestsPhysical: number;
   /** Maximum Cloudflare-service subrequests in any single step (per-step peak, reported separately from cumulative total). */
   maxCfSubrequestsPerStep: number;
   /** Per-step wall-clock timings (ms) for CPU compliance evidence. */

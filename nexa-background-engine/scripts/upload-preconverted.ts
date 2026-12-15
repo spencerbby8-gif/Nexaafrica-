@@ -14,7 +14,7 @@
 // The instanceId in the manifest's R2 paths must match the instanceId passed
 // to the trigger. If not provided, the script reads it from the manifest.
 
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 

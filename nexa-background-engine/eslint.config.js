@@ -13,7 +13,7 @@ import tseslint from 'typescript-eslint';
 export default tseslint.config(
   // ── Base ignores ────────────────────────────────────────────
   {
-    ignores: ['dist/**', 'node_modules/**', '.wrangler/**', 'wrangler.toml'],
+    ignores: ['dist/**', 'node_modules/**', '.wrangler/**', 'wrangler.toml', 'scripts/**/*.mjs'],
   },
 
   // ── JS recommended (base) ──────────────────────────────────

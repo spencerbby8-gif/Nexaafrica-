@@ -1,7 +1,7 @@
 # Phase 2B — B1 Shadow Ingest Workflow Completion Report
 
 **Date:** 2026-12-15
-**HEAD:** `ca508d7`
+**HEAD:** `f3a0160`
 **Branch:** `feat/phase2b-b0-b1-ingest-shadow`
 **Status:** B1 verification gaps fixed — Round 3 corrections complete (validator typing, preSplit format enforcement, budget rebuild). **Note: latest validator changes have CI/unit-test verification but have NOT been redeployed to staging.**
 
@@ -87,10 +87,10 @@ Both workflows pass:
 
 | Workflow | Steps | Result | Link |
 |----------|-------|--------|------|
-| CI (root `.github/workflows/ci.yml`) | typecheck · lint · tests · build · audits | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49526191908 |
-| Background engine (`nexa-background-engine.yml`) | typecheck · lint · tests · 3 builds · E2E | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49526191873 |
+| CI (root `.github/workflows/ci.yml`) | typecheck · lint · tests · build · audits | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49529628112 |
+| Background engine (`nexa-background-engine.yml`) | typecheck · lint · tests · 3 builds · E2E | ✅ PASS | https://github.com/spencerbby8-gif/Nexaafrica-/actions/runs/49529628122 |
 
-> **Deployment note:** The Round 3 validator changes (employment_type union validation, preSplit exact-array format enforcement via `extractPreSplitItem`, and the updated validator tests) are verified by CI and the 88-test unit suite on `ca508d7`. They have **NOT been redeployed to the Cloudflare staging Worker**. The staging run5 results referenced throughout this report used the Round 2 Worker build (`7547ad23`). The validator code changes are production-module and workflow-level — they will be deployed when the Worker is next deployed, but no deployment has been performed as part of this verification round.
+> **Deployment note:** The Round 3 validator changes (employment_type union validation, preSplit exact-array format enforcement via `extractPreSplitItem`, and the updated validator tests) are verified by CI and the 88-test unit suite on `f3a0160`. They have **NOT been redeployed to the Cloudflare staging Worker**. The staging run5 results referenced throughout this report used the Round 2 Worker build (`7547ad23`). The validator code changes are production-module and workflow-level — they will be deployed when the Worker is next deployed, but no deployment has been performed as part of this verification round.
 
 ### ESLint (Gap 2)
 
@@ -125,8 +125,8 @@ Run on the Cloudflare staging Worker (`nexa-background-engine-staging.coldtruths
 | Source | Instance ID | Items | Steps | Ext Subreqs | CF Subreqs | Duration | Parity |
 |--------|-------------|-------|-------|-------------|------------|----------|--------|
 | remotive | `shadow-remotive-staging-1797281619` | 12 | 13 | 1 | 26 | 10.2 s | ✅ 12/12 |
-| remoteok | `shadow-remoteok-staging-1797281640` | 100 | 102 | 1 | 202 | ~2 min | ✅ 100/100 |
-| himalayas | `shadow-himalayas-staging-1797281646` | 100 | 102 | 5 | 202 | ~2 min | ✅ 100/100 |
+| remoteok | `shadow-remoteok-staging-1797281640` | 100 | 93 | 1 | 202 | ~2 min | ✅ 100/100 |
+| himalayas | `shadow-himalayas-staging-1797281646` | 100 | 71 | 5 | 202 | ~2 min | ✅ 100/100 |
 | wwr-sales | `shadow-wwr-conservative-1797282581` | 557 | 559 | 1 | 816 | 322.7 s | ✅ 557/559 (2 filtered by adapter) |
 
 **WWR details:** 557 NormalizedJobs produced from 559 raw RSS items (2 filtered by `parseWwrItem` adapter — description < 60 chars). 559 total steps (fetch + 557 slices + summary). Each slice step processed 1 item. Per-step wall-clock ~22 ms (includes R2 I/O latency; actual Cloudflare CPU measured by Workflow telemetry).
@@ -286,8 +286,8 @@ Each staging run was inspected via `wrangler workflows instances describe --json
 | Source | Steps | Total Duration | Avg Step wallMs | Max Step wallMs | CF Subreqs |
 |--------|-------|---------------|-----------------|-----------------|------------|
 | remotive | 13 | 10.2 s | ~785 ms | — | 26 |
-| remoteok | 102 | ~2 min | ~1,176 ms | — | 202 |
-| himalayas | 102 | ~2 min | ~1,176 ms | — | 202 |
+| remoteok | 93 | ~2 min | ~1,290 ms | — | 202 |
+| himalayas | 71 | ~2 min | ~1,690 ms | — | 202 |
 | wwr-sales | 559 | 322.7 s | ~577 ms | ~22 ms per slice | 816 |
 | greenhouse (preSplit) | 58 | 233.7 s | ~4,029 ms | ~4,515 ms per slice | 614 |
 
@@ -402,62 +402,64 @@ This is the Worker's **actual current behavior** — no 400-cap is applied.
 | Recruitee (normal, 1/slice, uncapped) | 1 | 15 | 15 |
 | Remote boards (normal, verified actual) | 3 | 13–93 | 177 |
 | WWR (6 feeds, normal, uncapped) | 6 | 102–559 | 1,319 |
-| **Total (Worker, uncapped)** | **33** | | **3,114** |
+| **Total (Worker, uncapped)** | **33** | | **3,113** |
 
-**The Worker's uncapped total is 3,114 steps, which exceeds the Cloudflare Free plan's 3,000 Workflow steps per day limit.** The Worker does not currently apply `INGEST_MAX_RECORDS_PER_SOURCE`, so this is the actual daily step risk.
+**The Worker's uncapped total is 3,113 steps, which exceeds the Cloudflare Free plan's 3,000 Workflow steps per day limit.** The Worker does not currently apply `INGEST_MAX_RECORDS_PER_SOURCE`, so this is the actual daily step risk.
 
 #### Source-by-source step calculation (Worker, 400-cap hypothetical)
 
-This is what the Worker **would** cost if the 400-record cap were implemented. Uses the actual 58-step cloudflare count (since preSplit cloudflare was measured at 556 items) and capped estimates for all other sources.
+This is what the Worker **would** cost if the 400-record cap were implemented uniformly to all sources, including Cloudflare Greenhouse (42 capped steps instead of the measured uncapped 58). All estimates are hypothetical calculations, not measured Cloudflare Workflow consumption.
 
 | Category | Sources | Steps Range | Subtotal |
 |----------|---------|-------------|----------|
-| Greenhouse (preSplit, 10/slice, 400 cap; cloudflare actual 58) | 12 | 5–58 | 291 |
+| Greenhouse (preSplit, 10/slice, 400 cap; cloudflare capped 42) | 12 | 5–42 | 275 |
 | Ashby (normal, 1/slice, 400 cap) | 10 | 4–402 | 922 |
 | Lever (normal, 1/slice, 400 cap) | 1 | 40 | 40 |
 | Recruitee (normal, 1/slice, 400 cap) | 1 | 15 | 15 |
 | Remote boards (normal, verified actual) | 3 | 13–93 | 177 |
 | WWR (6 feeds, normal, 400 cap each) | 6 | 102–402 | 1,162 |
-| **Total (Worker, 400-cap hypothetical)** | **33** | | **2,607** |
+| **Total (Worker, 400-cap hypothetical)** | **33** | | **2,591** |
 
 #### Current app behavior (400-cap applied, WWR aggregated)
 
 The current app applies `INGEST_MAX_RECORDS_PER_SOURCE=400` to every source and aggregates all 6 WWR category feeds under a **single source** (`weworkremotely:rss`). `fetchWeWorkRemotelyAll()` fetches all 6 categories, deduplicates by `apply_url`, and the app caps the total at 400 records.
 
+**This is a modelled inventory calculation, not measured Cloudflare Workflow consumption.** The current app runs on Vercel Functions, not Cloudflare Workflows. The step counts below are an estimate of what the equivalent Cloudflare Workflows ingestion would cost if the app's 400-cap behavior were modelled as Worker steps.
+
 | Category | Sources | Steps Range | Subtotal |
 |----------|---------|-------------|----------|
-| Greenhouse (preSplit, 10/slice, 400 cap; cloudflare actual 58) | 12 | 5–58 | 291 |
+| Greenhouse (preSplit, 10/slice, 400 cap; cloudflare capped 42) | 12 | 5–42 | 275 |
 | Ashby (normal, 1/slice, 400 cap) | 10 | 4–402 | 922 |
 | Lever (normal, 1/slice, 400 cap) | 1 | 40 | 40 |
 | Recruitee (normal, 1/slice, 400 cap) | 1 | 15 | 15 |
 | Remote boards (normal, verified actual) | 3 | 13–93 | 177 |
 | WWR (1 aggregated source, normal, 400 cap) | 1 | 402 | 402 |
-| **Total (current app)** | **31** | | **1,847** |
+| **Total (current app inventory model)** | **28** | | **1,831** |
 
 #### Scenario comparison
 
 | Scenario | Sources | Steps | Under 3,000 Free daily budget? |
 |----------|---------|-------|-------------------------------|
-| **Current app** (400-cap, WWR aggregated) | 31 | 1,847 | ✅ Yes (1,153 headroom) |
-| **Worker, 400-cap hypothetical** (6 WWR feeds) | 33 | 2,607 | ✅ Would be, if cap is implemented (393 headroom) |
-| **Worker, uncapped** (current behavior) | 33 | 3,114 | ❌ No (114 over budget) |
+| **Current app inventory model** (400-cap, WWR aggregated) | 28 | 1,831 | ✅ Yes (1,169 headroom) |
+| **Worker, 400-cap hypothetical** (6 WWR feeds) | 33 | 2,591 | ✅ Would be, if cap is implemented (409 headroom) |
+| **Worker, uncapped** (current behavior) | 33 | 3,113 | ❌ No (113 over budget) |
 
 **Key findings:**
-- The current app (1,847 steps) fits comfortably under the 3,000-step daily budget.
-- The Worker **does not** apply the 400-record cap. Its uncapped total (3,114 steps) **exceeds** the Free daily budget by 114 steps.
-- If the 400-record cap were implemented in the Worker, the total would be 2,607 steps — under budget with 393 steps of headroom.
+- The current app inventory model (1,831 steps) fits comfortably under the 3,000-step daily budget. **This is a modelled estimate, not measured Cloudflare Workflow consumption.**
+- The Worker **does not** apply the 400-record cap. Its uncapped total (3,113 steps) **exceeds** the Free daily budget by 113 steps.
+- If the 400-record cap were implemented uniformly in the Worker, the total would be 2,591 steps — under budget with 409 steps of headroom.
 - OpenAI (Ashby) is the largest single source at 739 uncapped steps (402 capped).
 - WWR split into 6 feeds adds 760 steps over the aggregated app behavior (1,162 vs 402).
-- Greenhouse preSplit is the most efficient: 3,442 items across 12 boards produce only 303 uncapped steps.
+- Greenhouse preSplit is the most efficient: 2,739 items across 12 boards produce only 303 uncapped steps (275 capped).
 
-**The Worker should not be claimed to fit the Free daily budget until the 400-record cap is implemented or the uncapped estimate (3,114 steps) is accepted as the actual daily step consumption.**
+**The Worker should not be claimed to fit the Free daily budget until the 400-record cap is implemented or the uncapped estimate (3,113 steps) is accepted as the actual daily step consumption.**
 
 **Mitigation strategies (all within free infrastructure):**
-1. **Implement the 400-record cap in the Worker** — the single highest-impact change; reduces from 3,114 to 2,607 steps (507-step reduction)
+1. **Implement the 400-record cap in the Worker** — the single highest-impact change; reduces from 3,113 to 2,591 steps (522-step reduction)
 2. **Stagger ingestion** — rotate sources across multiple days if adding more sources
-3. **Increase items-per-slice for Ashby** — Ashby items are small JSON; batching 5–10 per slice would reduce Ashby from 1,259 to ~250 uncapped steps
+3. **Increase items-per-slice for Ashby** — Ashby items are small JSON; batching 5–10 per slice would reduce Ashby from 1,259 to ~250 uncapped steps (922 capped to ~200)
 4. **Prioritize** — run high-value sources first, defer low-value sources to off-peak days
-5. **Pre-convert large HTML feeds** — the preSplit approach already reduces Greenhouse from ~3,442 to 303 uncapped steps
+5. **Pre-convert large HTML feeds** — the preSplit approach already reduces Greenhouse from ~2,739 to 303 uncapped steps (275 capped)
 
 #### Dormant adapters (app adapter exists, NOT in active `INGEST_SOURCES`)
 
@@ -518,7 +520,8 @@ PreSplit mode additionally writes:
 - `scripts/upload-preconverted.ts` — sequential R2 upload script (wrangler r2 object put)
 - `scripts/upload-preconverted-parallel.mjs` — parallel R2 upload script (8 concurrent wrangler spawns)
 - `scripts/upload-missing-r2.sh` — sequential R2 upload script for completing partial uploads
-- `test/unit/ingest-preconvert-greenhouse.test.ts` — 21 tests verifying shared pre-convert functions, generated file contents, manifest R2 paths, item numbering with filtered items, R2 item structure, and hardened validation (malformed records, missing fields, wrong types, invalid hashes/slugs)
+- `test/unit/ingest-preconvert-greenhouse.test.ts` — 10 tests verifying shared pre-convert functions, generated file contents, manifest R2 paths, item numbering with filtered items, and R2 item structure
+- `test/unit/pre-split-validate.test.ts` — 37 tests for the production validator `validatePreConvertedRecord` and `extractPreSplitItem`, covering wrapper validation, job field validation (employment_type union, nullable posted_at, tags, eligibility, booleans), hash/slug verification, and exact array-format enforcement (7 extractPreSplitItem tests)
 
 **Modified:**
 - `package.json` — typecheck script runs both configs; lint scripts added

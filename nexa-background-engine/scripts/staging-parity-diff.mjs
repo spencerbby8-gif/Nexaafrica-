@@ -41,7 +41,51 @@ select (select string_agg(indexname, chr(9) order by indexname) from pg_indexes
          where n.nspname='public'
            and proname in ('claim_ai_queue_items','reset_stuck_ai_queue','requeue_stale_ai','requeue_orphan_ai','archive_ai_verification')) as funcs,
        (select string_agg(tablename||'#'||policyname||'#'||coalesce(cmd,'')||'#'||coalesce(qual,''), chr(9) order by 1) from pg_policies
-         where schemaname='public' and tablename in ('jobs','ai_processing_queue','ingest_runs')) as policies`;
+         where schemaname='public' and tablename in ('jobs','ai_processing_queue','ingest_runs')) as policies,
+       -- privileges: the aspect that found the real drift. anon has NO access to the two
+       -- internal tables in production while the local default-privileges rule granted it
+       -- SELECT; a bootstrap that gets this wrong cannot reproduce either an app-side write
+       -- failure or an app-side over-exposure.
+       (select string_agg(rec, chr(9) order by rec) from (
+            select r.rolname||'#'||c.relname||'#'||
+              case when has_table_privilege(r.rolname,c.oid,'SELECT')     then 'R' else '' end||
+              case when has_table_privilege(r.rolname,c.oid,'INSERT')     then 'I' else '' end||
+              case when has_table_privilege(r.rolname,c.oid,'UPDATE')     then 'U' else '' end||
+              case when has_table_privilege(r.rolname,c.oid,'DELETE')     then 'D' else '' end||
+              case when has_table_privilege(r.rolname,c.oid,'REFERENCES') then 'F' else '' end as rec
+            from pg_roles r, pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname='public'
+              and c.relname in ('jobs','ai_processing_queue','ingest_runs')
+              and r.rolname in ('anon','authenticated','service_role')) g) as privs,
+       -- role attributes: Supabase's API roles are NOLOGIN (reached only via a PostgREST
+       -- JWT); auth/storage admins must be able to log in.
+       (select string_agg(rolname||'#'||rolcanlogin::text||'#'||rolbypassrls::text||'#'||rolinherit::text,
+            chr(9) order by 1)
+          from pg_roles
+         where rolname in ('anon','authenticated','service_role','supabase_auth_admin','supabase_storage_admin')) as roles,
+       -- triggers: the FULL definition text, not a bit mask. pg_trigger.tgtype is type
+       -- "char" (a single raw byte), and casting it through text re-encodes it in UTF-8, so
+       -- ascii(tgtype) reported 50/55 for a trigger whose real value is 23 — the numbers
+       -- were meaningless and comparing them was worse than useless. pg_get_triggerdef() is
+       -- stable across encodings and is what a reviewer can actually read. NOTE: no
+       -- regexp_replace here. Whitespace is collapsed by norm() in JS; an SQL-side
+       -- '\\s+' inside this template literal reaches Postgres as \s+, which
+       -- standard_conforming_strings turns into the literal pattern s+ — it deleted every
+       -- letter "s" from the trigger text instead of normalising it.
+       (select string_agg(c.relname||'#'||t.tgname||'#'||t.tgenabled::text||'#'||
+            pg_get_triggerdef(t.oid), chr(9) order by 1)
+          from pg_trigger t join pg_class c on c.oid = t.tgrelid
+          join pg_namespace n on n.oid = c.relnamespace
+         where n.nspname='public' and not t.tgisinternal
+           and c.relname in ('jobs','ai_processing_queue','ingest_runs')) as triggers,
+       -- columns: name/type/nullability/default of the Worker-visible surface
+       (select string_agg(table_name||'#'||column_name||'#'||data_type||'#'||is_nullable||'#'||
+            case when column_default is null then '-'
+                 when column_default like 'nextval%' then 'seq'
+                 when column_default like 'now()%' then 'now'
+                 else translate(column_default, ' ', '') end, chr(9) order by 1)
+          from information_schema.columns
+         where table_schema='public' and table_name in ('jobs','ai_processing_queue','ingest_runs')) as columns`;
 
 // Captured 2026-12-15 from project ydjnobnddcevbwytdvyw, read-only. NOT NULL rows
 // were absent there because production runs PostgreSQL 17.6.
@@ -77,6 +121,47 @@ const PROD_FACTS = {
   // does not restrict SELECT for the anon role. Any rebuild that "improves" this would
   // make staging stricter than production and hide app-side visibility bugs.
   policies: ["jobs#jobs are public#SELECT#true"],
+  // ── the 4 aspects added on 2026-12-16 when the parity check was expanded ──────────
+  // privileges, role attributes, triggers, columns — same read-only capture of
+  // ydjnobnddcevbwytdvyw. privs are "role#table#flags" with flags drawn from
+  // has_table_privilege in R/I/U/D/F order (empty string = NO grant at all).
+  privs: "anon#ai_processing_queue#\tanon#ingest_runs#\tanon#jobs#RIUDF\t"
+    + "authenticated#ai_processing_queue#RIUDF\tauthenticated#ingest_runs#RIUDF\t"
+    + "authenticated#jobs#RIUDF\tservice_role#ai_processing_queue#RIUDF\t"
+    + "service_role#ingest_runs#RIUDF\tservice_role#jobs#RIUDF",
+  // "role#canLogin#bypassRls#inherit"
+  roles: "anon#false#false#true\tauthenticated#false#false#true\t"
+    + "service_role#false#true#true\tsupabase_auth_admin#true#false#false\t"
+    + "supabase_storage_admin#true#false#false",
+  // "table#trigger#enabled#full definition". Production's trigger is
+  // BEFORE INSERT ONLY; the app's migration chain creates it as BEFORE INSERT OR UPDATE.
+  // That was hidden while this aspect compared a bit mask, and the mask was being read
+  // through a lossy "char" cast anyway. Production is the authority, so the bootstrap
+  // recreates the production form and this line is the evidence.
+  triggers: "jobs#trg_set_posted_at_default#O#CREATE TRIGGER trg_set_posted_at_default BEFORE INSERT ON public.jobs FOR EACH ROW EXECUTE FUNCTION set_posted_at_default()",  columns: "ai_processing_queue#id#uuid#NO#gen_random_uuid()\tai_processing_queue#job_id#uuid#NO#-\t"
+    + "ai_processing_queue#status#text#NO#'pending'::text\tai_processing_queue#attempts#integer#NO#0\t"
+    + "ai_processing_queue#max_attempts#integer#NO#3\tai_processing_queue#error#text#YES#-\t"
+    + "ai_processing_queue#priority#integer#NO#0\tai_processing_queue#created_at#timestamp with time zone#NO#now\t"
+    + "ai_processing_queue#started_at#timestamp with time zone#YES#-\tai_processing_queue#completed_at#timestamp with time zone#YES#-\t"
+    + "ai_processing_queue#next_retry_at#timestamp with time zone#YES#-\tai_processing_queue#outcome#text#YES#-\t"
+    + "ai_processing_queue#last_attempt_at#timestamp with time zone#YES#-\t"
+    + "ingest_runs#id#uuid#NO#gen_random_uuid()\tingest_runs#source#text#NO#-\tingest_runs#ok#boolean#NO#-\t"
+    + "ingest_runs#fetched#integer#NO#0\tingest_runs#inserted#integer#NO#0\tingest_runs#skipped#integer#NO#0\t"
+    + "ingest_runs#rejected#integer#NO#0\tingest_runs#error#text#YES#-\tingest_runs#ran_at#timestamp with time zone#NO#now\t"
+    + "ingest_runs#created_at#timestamp with time zone#YES#now\tjobs#id#uuid#NO#gen_random_uuid()\tjobs#slug#text#NO#-\t"
+    + "jobs#title#text#NO#-\tjobs#company#text#NO#-\tjobs#company_logo#text#YES#-\tjobs#description_md#text#NO#-\t"
+    + "jobs#apply_url#text#NO#-\tjobs#category#text#NO#-\tjobs#location#text#YES#-\tjobs#country#text#NO#-\t"
+    + "jobs#salary_range#text#YES#-\tjobs#employment_type#text#NO#-\tjobs#tags#ARRAY#NO#'{}'::text[]\t"
+    + "jobs#is_remote#boolean#NO#true\tjobs#is_open_to_africa#boolean#NO#true\tjobs#source#text#YES#-\t"
+    + "jobs#source_id#text#YES#-\tjobs#created_at#timestamp with time zone#NO#now\tjobs#expires_at#timestamp with time zone#YES#-\t"
+    + "jobs#is_active#boolean#NO#true\tjobs#posted_at#timestamp with time zone#YES#now\tjobs#eligibility#text#YES#'unknown'::text\t"
+    + "jobs#salary_min#numeric#YES#-\tjobs#salary_max#numeric#YES#-\tjobs#salary_currency#text#YES#-\t"
+    + "jobs#salary_period#text#YES#-\tjobs#intelligence#jsonb#NO#'{}'::jsonb\tjobs#trust_score#integer#YES#-\t"
+    + "jobs#trust_confidence#text#YES#'unknown'::text\tjobs#trust_signals#jsonb#NO#'[]'::jsonb\tjobs#trust_version#integer#NO#1\t"
+    + "jobs#is_flagged#boolean#NO#false\tjobs#flagged_reason#text#YES#-\tjobs#duplicate_of#uuid#YES#-\t"
+    + "jobs#first_seen_at#timestamp with time zone#YES#-\tjobs#last_seen_at#timestamp with time zone#YES#now\t"
+    + "jobs#refresh_count#integer#NO#0\tjobs#last_refreshed_at#timestamp with time zone#YES#-\t"
+    + "jobs#evidence_state#text#YES#-\tjobs#content_hash#text#YES#-\tjobs#materially_changed_at#timestamp with time zone#YES#-",
 };
 
 import { norm, canon } from "./parity-normalise.mjs";
@@ -96,7 +181,7 @@ const local = (await c.query(SQL)).rows[0];
 let drift = 0;
 const lines = [];
 let orderNormalised = 0;
-for (const key of ["idx", "cons", "funcs", "policies"]) {
+for (const key of ["idx", "cons", "funcs", "policies", "privs", "roles", "triggers", "columns"]) {
   const toList = (v) => (Array.isArray(v) ? v : String(v ?? "").split("\t"));
   const rawP = toList(PROD_FACTS[key]).map(norm).filter(Boolean);
   const rawL = toList(local[key]).map(norm).filter(Boolean);

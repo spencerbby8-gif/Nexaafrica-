@@ -80,6 +80,8 @@ const MIGRATIONS_DIRS = [
   join(repoRoot, "supabase", "migrations"),
   join(engineRoot, "migrations", "staging"),
 ];
+// migrations/staging is applied separately, after the blanket grant pass — see up().
+const STAGING_DIR = join(engineRoot, "migrations", "staging");
 const STATE = { pgPidFile: join(PGDATA, "postmaster.pid"), rgrstPid: "/tmp/nexa-postgrest.pid" };
 const PROXY_PID = "/tmp/nexa-pgrst-proxy.pid";
 
@@ -323,8 +325,14 @@ async function up() {
   await client.query(ROLE_GRANTS);
   console.log("roles created (cold-cluster safe) + Supabase shims + default privileges applied");
 
+  // The blanket "grant select on everything to anon" pass below exists because default
+  // privileges only cover objects created AFTER they were set. It must therefore run
+  // BEFORE migrations/staging, which is the directory that deliberately narrows anon back
+  // down to production's shape (20261216b_bootstrap_grant_parity.sql revokes anon's access
+  // to ai_processing_queue and ingest_runs). Run after, it would silently re-open exactly
+  // the exposure that file exists to close.
   const perDir = [];
-  for (const dir of MIGRATIONS_DIRS) {
+  for (const dir of MIGRATIONS_DIRS.filter((d) => d !== STAGING_DIR)) {
     if (!existsSync(dir)) { perDir.push({ dir, missing: true }); continue; }
     const files = readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
     const results = [];
@@ -348,6 +356,21 @@ async function up() {
     grant execute on all functions in schema public to service_role;
   `);
   console.log("Supabase-equivalent table/sequence/function grants applied");
+
+  // migrations/staging LAST: it is the only directory that knows production's grant shape.
+  for (const dir of MIGRATIONS_DIRS.filter((d) => d === STAGING_DIR)) {
+    if (!existsSync(dir)) { perDir.push({ dir, missing: true }); continue; }
+    const files = readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
+    const results = [];
+    for (const f of files) {
+      const err = await applyFile(client, join(dir, f));
+      results.push({ file: f, ok: !err, error: err });
+      if (err) console.log(`  FAIL ${f} :: ${err}`);
+    }
+    perDir.push({ dir, files: results });
+    const failed = results.filter((r) => !r.ok);
+    console.log(`${dir}: ${results.length - failed.length}/${results.length} applied`);
+  }
 
   // ── PostgREST over the rebuilt schema ────────────────────────────────────
   writeFileSync("/tmp/nexa-pgrst.conf", [

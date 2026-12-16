@@ -21,6 +21,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { describe, expect, it, beforeAll } from "vitest";
 import { jwt } from "../../scripts/staging-stack.mjs";
 import { createPersistenceSink } from "../../src/persistence/sink";
@@ -72,7 +73,15 @@ async function resetQueueRows(c: ReturnType<typeof client>, n: number) {
       "ai_processing_queue",
       [{
         job_id: j.id, status: "pending", attempts: 0, next_retry_at: null,
-        started_at: null, completed_at: null, error: null, priority: 100,
+        started_at: null, completed_at: null, error: null,
+        // 1e6, not the Worker's 100: both claim functions sort
+        // `order by priority desc, created_at asc` and clamp to 50 rows, so with the 949
+        // real pending rows a staging run leaves behind, fixtures at priority 100 are NOT
+        // in the returned window and these tests fail for a reason that has nothing to do
+        // with the code under test. Sorting our rows to the front makes the assertion
+        // deterministic WITHOUT mutating the real rows the way a "set everything else to
+        // skipped" reset would. Same reasoning as assert_claim_function_v2().
+        priority: 1000000,
       }],
       { onConflict: "job_id" },
     );
@@ -238,23 +247,34 @@ describe.skipIf(!stackUp)("isolated staging: live feed → PostgREST → Postgre
       expect(row.status).toBe("processing");
       expect(row.attempts).toBeGreaterThanOrEqual(1);
     }
-    // The handoff claim: every row the untouched app function handed out belongs
-    // to a job this Worker wrote.
-    const ours = await c.select<{ id: string }>("jobs", { select: "id", filters: { source: `eq.${FAMILY}` } });
-    const ids = new Set(ours.map((o) => o.id));
-    for (const row of claimed) expect(ids.has(row.job_id)).toBe(true);
+    // The handoff claim: every row the untouched app function handed out belongs to a
+    // job that EXISTS — i.e. the queue row's FK to jobs(id) is satisfied for real, which
+    // is what makes the app consumer able to load the job it was handed.
+    const back = await c.select<{ id: string; source: string }>("jobs", {
+      select: "id,source",
+      in: { column: "id", values: claimed.map((r) => r.job_id) },
+    });
+    expect(back.length).toBe(claimed.length);
+    // ...and at least one of them is from this source family, so the claim is about the
+    // rows THIS pipeline writes rather than an incidental join. Note the assertion is
+    // deliberately order-independent: a staging run leaves hundreds of pending rows
+    // behind, and both claim functions clamp to 50 by priority/created_at.
+    expect(back.some((b) => b.source === FAMILY)).toBe(true);
   });
 
   it("v2 honours next_retry_at while the app's function ignores it", async () => {
     const c = client();
-    await resetQueueRows(c, 4);
-    const pending = await c.select<{ job_id: string }>("ai_processing_queue", {
-      select: "job_id", filters: { status: "eq.pending" }, limit: 1,
-    });
-    expect(pending.length).toBe(1);
+    const seeded = await resetQueueRows(c, 4);
+    expect(seeded.length).toBe(4);
+    // Park one of OUR fixtures, not an arbitrary pending row. The old version picked
+    // `status=eq.pending limit 1`, which after a real staging run returns some other
+    // job's row at priority 100 — outside the 50-row claim window the fixtures occupy —
+    // so the assertion failed for a reason unrelated to next_retry_at.
+    const pending = [{ job_id: seeded[0] }];
     await c.upsert(
       "ai_processing_queue",
-      [{ job_id: pending[0].job_id, status: "pending", next_retry_at: new Date(Date.now() + 3_600_000).toISOString() }],
+      [{ job_id: pending[0].job_id, status: "pending", priority: 1000000,
+         next_retry_at: new Date(Date.now() + 3_600_000).toISOString() }],
       { onConflict: "job_id" },
     );
 
@@ -381,5 +401,86 @@ describe.skipIf(!stackUp)("isolated staging: live feed → PostgREST → Postgre
     // distinct row shape). Constant in feed size, which is the whole point.
     expect(used, `slice cost ${used} requests`).toBeGreaterThan(0);
     expect(used).toBeLessThanOrEqual(8);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The bootstrap's own guarantees. These exist because scripts/staging-stack.mjs applies a
+// blanket `grant select on all tables to anon` pass: run AFTER migrations/staging it would
+// silently undo 20261216b_bootstrap_grant_parity.sql and re-open ai_processing_queue +
+// ingest_runs to the public role. The parity file's comment promises a test catches that;
+// this is that test. Same for the numeric salary types and the no-default `ok` column, which
+// are the two places where a staging-only type difference would have produced a silently
+// ROUNDED value rather than an error.
+// ─────────────────────────────────────────────────────────────────────────────
+describe("bootstrap grant / role / column parity", () => {
+  // Catalogue reads need a real SQL session; the RestClient under test speaks PostgREST
+  // HTTP, and PostgREST deliberately cannot see pg_roles / pg_trigger / has_table_privilege.
+  // /usr/bin/psql is the system client (the embedded distribution ships no psql), and it is
+  // run with -t -A below so output is bare rows with no banner or column headings.
+  const PGPORT = process.env.NEXA_PGPORT || "54331";
+  const PSQL = (sql: string) => execFileSync("/usr/bin/psql", ["-t", "-A", "-X", "-v", "ON_ERROR_STOP=1"], {
+    input: sql,
+    env: { ...process.env, PGHOST: "127.0.0.1", PGPORT, PGUSER: "nexa", PGDATABASE: "nexa_staging" },
+    encoding: "utf8",
+  });
+
+  it("anon cannot reach the internal tables, but has full DML on jobs", () => {
+    const out = PSQL(`select r.rolname||'#'||c.relname||'#'||
+        case when has_table_privilege(r.rolname,c.oid,'SELECT') then 'R' else '' end||
+        case when has_table_privilege(r.rolname,c.oid,'INSERT') then 'I' else '' end||
+        case when has_table_privilege(r.rolname,c.oid,'UPDATE') then 'U' else '' end||
+        case when has_table_privilege(r.rolname,c.oid,'DELETE') then 'D' else '' end
+      from pg_roles r, pg_class c join pg_namespace n on n.oid=c.relnamespace
+      where n.nspname='public' and c.relname in ('jobs','ai_processing_queue','ingest_runs')
+        and r.rolname in ('anon','authenticated') order by 1;`);
+    const rows = out.split("\n").filter((l) => l.includes("#"));
+    const get = (role: string, table: string) =>
+      rows.find((x) => x.startsWith(`${role}#${table}#`))?.split("#")[2] ?? "";
+    expect(get("anon", "jobs")).toBe("RIUD");
+    expect(get("anon", "ai_processing_queue"), "anon must NOT see the AI queue").toBe("");
+    expect(get("anon", "ingest_runs"), "anon must NOT see the audit table").toBe("");
+    expect(get("authenticated", "jobs")).toBe("RIUD");
+    expect(get("authenticated", "ai_processing_queue")).toBe("RIUD");
+  });
+
+  it("role attributes match Supabase: API roles NOLOGIN+INHERIT, admins LOGIN", () => {
+    const out = PSQL(`select rolname||'#'||rolcanlogin||'#'||rolbypassrls||'#'||rolinherit
+      from pg_roles where rolname in ('anon','authenticated','service_role',
+        'supabase_auth_admin','supabase_storage_admin') order by 1;`);
+    const rows = out.split("\n").filter((l) => l.includes("#"));
+    expect(rows).toContain("anon#false#false#true");
+    expect(rows).toContain("authenticated#false#false#true");
+    expect(rows).toContain("service_role#false#true#true");
+    expect(rows).toContain("supabase_auth_admin#true#false#false");
+    expect(rows).toContain("supabase_storage_admin#true#false#false");
+  });
+
+  it("salary columns are numeric, not integer, and ingest_runs.ok has no default", () => {
+    const out = PSQL(`select table_name||'#'||column_name||'#'||data_type||'#'||coalesce(column_default,'-')
+      from information_schema.columns
+      where table_schema='public' and ((table_name='jobs' and column_name in ('salary_min','salary_max'))
+        or (table_name='ingest_runs' and column_name in ('ok','created_at'))) order by 1;`);
+    const rows = out.split("\n").filter((l) => l.includes("#"));
+    expect(rows).toContain("ingest_runs#created_at#timestamp with time zone#now()");
+    // NO default: forgetting to set `ok` must fail loudly, as it does in production,
+    // rather than record a failed-looking-but-successful-looking audit row.
+    expect(rows).toContain("ingest_runs#ok#boolean#-");
+    for (const col of ["salary_min", "salary_max"]) {
+      const row = rows.find((x) => x.startsWith(`jobs#${col}#`)) ?? "";
+      expect(row.split("#")[2], `${col} must be numeric so a decimal salary is not rounded`).toBe("numeric");
+    }
+  });
+
+  it("the jobs trigger is production's BEFORE INSERT form with production's name", () => {
+    const out = PSQL(`select t.tgname||'#'||pg_get_triggerdef(t.oid) from pg_trigger t
+      join pg_class c on c.oid=t.tgrelid join pg_namespace n on n.oid=c.relnamespace
+      where n.nspname='public' and c.relname='jobs' and not t.tgisinternal;`).trim();
+    expect(out).toContain("trg_set_posted_at_default");
+    // The app's chain says "INSERT OR UPDATE"; production says INSERT only. A staging
+    // mirror that kept UPDATE would re-default a cleared posted_at on update and pass tests
+    // that production fails.
+    expect(out).toContain("BEFORE INSERT ON public.jobs");
+    expect(out.includes("INSERT OR UPDATE"), "must match production, not the chain").toBe(false);
   });
 });

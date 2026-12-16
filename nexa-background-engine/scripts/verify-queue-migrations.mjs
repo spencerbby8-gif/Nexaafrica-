@@ -66,6 +66,21 @@ check(
 // ── 1. The self-test shipped inside the migration must PASS ─────────────────
 // It runs as a function (atomic context), so it cleans up with DELETEs rather than
 // ROLLBACK — that choice was itself a bug found by execution.
+// Busy-queue guard. assert_claim_function_v2() inserts its OWN fixture rows and then calls
+// claim_ai_queue_items_v2(...), which clamps to batch_size and sorts by
+// `priority desc, created_at asc`. If the queue already holds hundreds of pending rows at
+// priority >= the fixtures', the self-test's own rows never appear in the returned window and
+// the function reports FAIL on a completely healthy schema. That is exactly what happened when
+// this script was run straight after the integration suite. Nothing here changes production
+// behaviour — it only explains the failure instead of leaving it mysterious, and the same
+// reasoning is why the parity tests sort their fixtures to priority 1000000.
+const busy = (await q(`select count(*)::int as n from public.ai_processing_queue
+                       where status = 'pending' and priority >= 100`))[0].n;
+if (busy >= 40) {
+  console.log(`NOTE  ${busy} pending rows at priority >= 100: the migration self-test's fixtures`);
+  console.log("      can be crowded out of the 50-row claim window. A FAIL below may reflect queue");
+  console.log("      traffic, not a broken claim function. Re-run on a quiet queue to confirm.");
+}
 const st = (await q("select public.assert_claim_function_v2() as r"))[0].r;
 check("assert_claim_function_v2() executes and reports PASS", st.startsWith("PASS"), st);
 

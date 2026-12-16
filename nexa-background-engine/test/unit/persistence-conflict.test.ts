@@ -203,11 +203,19 @@ describe("persistJobs conflict handling", () => {
 
   it("aborts when the budget is exhausted instead of degrading forever", async () => {
     const inputs = Array.from({ length: 8 }, (_, i) => input(i + 1));
-    const { client } = conflictClient({ poison: ["g-9"], maxRequests: 10 });
-    // g-9 is not among the inputs, so a clean run needs exactly 4 batches of 2.
+    // 11, not 10: since 2026-12-16 a clean run costs ONE more request than it used to, because
+    // writeJobPlans asks the database which of this batch's base slugs are already owned
+    // (src/persistence/supabase.ts step 2b) so a different job can no longer be rejected on
+    // jobs_slug_key. Breakdown for 8 inputs at batchSize 2: dedup select, slug-owner select,
+    // 4 upsert batches, finalizeQueue select, 1 queue upsert = 11. The budget under test is
+    // deliberately still "just enough", so an accidental extra round trip shows up here.
+    const { client } = conflictClient({ poison: ["g-9"], maxRequests: 11 });
+    // g-9 is not among the inputs, so a clean run needs exactly the 11 requests above.
     const r = await persistJobs(client, "greenhouse:cloudflare", inputs, { batchSize: 2 });
     expect(r.persisted).toBe(8);
     expect(r.rejected).toBe(0);
+    expect(r.slugsDisambiguated).toBe(0); // nothing in this batch collides, so nothing is renamed
+    expect(client.requests).toBe(11);
 
     const { client: c2 } = conflictClient({ poison: ["g-1", "g-2", "g-3", "g-4", "g-5", "g-6", "g-7", "g-8"], maxRequests: 3 });
     await expect(

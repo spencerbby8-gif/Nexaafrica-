@@ -30,6 +30,7 @@
 
 import { sha256HexBytes } from "../ingest/sha256";
 import { jobsSourceFor } from "./source-vocabulary";
+import { buildJobSlug, resolveSlugs, slugOwnershipKey } from "../ingest/slug";
 import type { NormalizedJob } from "../ingest/normalize";
 import type { JobIntelligence } from "../ingest/intelligence";
 
@@ -96,6 +97,13 @@ export function deterministicRunId(namespace: string, ...parts: string[]): strin
     variant + hex.slice(18, 20),
     hex.slice(20, 32),
   ].join("-");
+}
+
+/** Minimal projection of the rows that currently own a base slug. */
+export interface SlugOwnerRow {
+  slug: string;
+  source: string;
+  source_id: string;
 }
 
 export interface ExistingJobRow {
@@ -513,6 +521,13 @@ export interface PersistResult {
   dedupedInBatch: number;
   /** Rows lost to a unique-constraint conflict (jobs_slug_key / 21000), counted per row. */
   conflicts: number;
+  /**
+   * Jobs whose slug was rewritten with a deterministic disambiguating suffix because a
+   * DIFFERENT job in the same batch produced the same buildJobSlug output. Purely a
+   * diagnostic, not an ingest_runs column. Every increment here is a job that would otherwise
+   * have been rejected on jobs_slug_key — it counts recovered rows, not lost ones.
+   */
+  slugsDisambiguated: number;
   /** Text of the last conflict, for logging. NOT ingest_runs.error: see below. */
   conflictNote: string | null;
   requests: number;
@@ -550,6 +565,7 @@ export async function persistJobs(
     rejected: 0,
     enqueued: 0,
     dedupedInBatch: 0,
+    slugsDisambiguated: 0,
     conflicts: 0,
     conflictNote: null,
     requests: client.requests,
@@ -596,6 +612,56 @@ export async function persistJobs(
     }
     seenKey.add(key);
     uniquePlans.unshift(plans[i]);
+  }
+
+  // 2b. Give two DIFFERENT jobs in this batch different slugs.
+  //
+  //     `jobs.slug` is `text not null unique`, and buildJobSlug(title, company, country) is
+  //     not injective, so this batch can be internally inconsistent before it ever reaches
+  //     the database. Left to step 3, an internal collision costs a whole failed statement
+  //     and then a rejected row; here it costs nothing, because the two listings are visible
+  //     to each other. resolveSlugs keeps the plain readable slug for every job that does not
+  //     collide (so existing slugs and URLs are untouched) and appends a deterministic hash
+  //     of (title, company, country, apply_url) only where a different job claims the same
+  //     base — see src/ingest/slug.ts for why a hash and not a -2/-3 counter.
+  //
+  //     Cross-run collisions ARE handled: the `slugOwners` probe below asks the database which
+  //     of these base slugs are already taken and by which (source, source_id). That query is
+  //     what the first version of this fix was missing — the integration test caught it, landing
+  //     1 of 2 clones of an already-persisted job. Only the reject-and-continue path in step 3
+  //     remains for the case the probe cannot see: the SAME disambiguated slug claimed by a row
+  //     this batch cannot identify (a concurrent writer inserting between the probe and the
+  //     upsert), which is rare, self-healing on the next run, and still matches the app.
+  // The ownership probe: which of these base slugs are ALREADY taken, and by whom. One extra
+  // request per slice, against a set the caller already fetches (the dedup lookup is a request
+  // too). `prefer: return=minimal` is not used because PostgREST must return rows, not a count.
+  const bases = [...new Set(uniquePlans.map((c) => buildJobSlug(c.input.job.title, c.input.job.company, c.input.job.country)))];
+  const slugOwners = new Map<string, string>();
+  if (bases.length > 0) {
+    const taken = await client.select<SlugOwnerRow>("jobs", {
+      select: "slug,source,source_id",
+      in: { column: "slug", values: bases },
+    });
+    for (const r of taken) slugOwners.set(r.slug, slugOwnershipKey(r.source, r.source_id));
+  }
+
+  const resolved = resolveSlugs(
+    uniquePlans.map((c) => ({
+      title: c.input.job.title,
+      company: c.input.job.company,
+      country: c.input.job.country,
+      apply_url: c.input.job.apply_url,
+      source: String(c.plan.row.source ?? ""),
+      source_id: c.input.job.source_id,
+    })),
+    slugOwners,
+  );
+  for (let i = 0; i < uniquePlans.length; i++) {
+    const next = resolved.get(i);
+    if (next && next !== uniquePlans[i].plan.row.slug) {
+      uniquePlans[i].plan.row.slug = next;
+      out.slugsDisambiguated += 1;
+    }
   }
 
   // 3. Upsert against the real constraint UNIQUE NULLS NOT DISTINCT (source, source_id),

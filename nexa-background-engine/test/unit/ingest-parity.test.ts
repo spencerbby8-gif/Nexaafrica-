@@ -2,6 +2,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import * as appSlug from '../../../lib/slug'
+import * as engineSlug from '../../src/ingest/slug'
 import { fetchRemotive } from '../../../lib/ingest/sources/remotive'
 import { fetchRemoteOK } from '../../../lib/ingest/sources/remoteok'
 import { fetchHimalayas } from '../../../lib/ingest/sources/himalayas'
@@ -274,5 +276,74 @@ describe('ingest adapters — content_hash and source_id parity', () => {
       }
     }
     expect(mismatches, 'source_id parity').toEqual([])
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// buildJobSlug / resolveSlugs parity.
+//
+// The app (lib/slug.ts) and the Worker (src/ingest/slug.ts) write into the SAME `jobs` table,
+// whose `slug` is `text not null unique`. Two writers, one uniqueness constraint: if the slug
+// functions ever disagree, whichever writer is "wrong" starts losing rows to jobs_slug_key — or
+// worse, renames rows the other writer already published, breaking live URLs. This is the only
+// thing standing between a refactor on one side and silent data loss on the other, and it is
+// asserted by value rather than by reading source text, so it survives formatting changes.
+describe('slug parity: app lib/slug.ts vs Worker src/ingest/slug.ts', () => {
+  const corpus: Array<[string, string, string, string]> = [
+    ['Senior Platform Engineer', 'Acme Inc.', 'United States', 'https://acme.test/1'],
+    ['A B', 'C', 'D', 'https://x.test/a'],
+    ['A', 'B C', 'D', 'https://x.test/b'],
+    ['Ünicode  ÖÄ Job', 'Éditeur & Fils', 'Côte d’Ivoire', 'https://u.test/1'],
+    ['   spaced   out   ', '--dashes--', '__underscores__', 'https://d.test/1'],
+    ['', 'Cloudflare', 'Worldwide', 'https://e.test/1'],
+    ['', '', '', 'https://empty.test/1'],
+    ['x'.repeat(120) + ' first', 'C', 'US', 'https://long.test/1'],
+    ['x'.repeat(120) + ' second', 'C', 'US', 'https://long.test/2'],
+    ['Staff Engineer (AI, ML)', 'Cloudflare/Workers', 'Worldwide', 'https://g.test/1'],
+    ['100% Remote — DevOps', 'O\u2019Brien Co.', 'Nigeria', 'https://r.test/1'],
+    ['Résumé Writer', 'Naïve Solutions', 'Deutschland', 'https://n.test/1'],
+  ]
+
+  it('slugify agrees on every corpus entry', () => {
+    for (const [t] of corpus) expect(appSlug.slugify(t)).toBe(engineSlug.slugify(t))
+  })
+
+  it('buildJobSlug agrees on every corpus entry', () => {
+    for (const [t, c, n] of corpus) {
+      expect(appSlug.buildJobSlug(t, c, n)).toBe(engineSlug.buildJobSlug(t, c, n))
+    }
+  })
+
+  it('slugSuffix agrees (same hash, same base36 rendering)', () => {
+    for (const [t, c, n, u] of corpus) {
+      expect(appSlug.slugSuffix([t, c, n, u])).toBe(engineSlug.slugSuffix([t, c, n, u]))
+    }
+    // and the separator constant must match, or the hash inputs differ
+    expect(appSlug.SLUG_FIELD_SEP).toBe(engineSlug.SLUG_FIELD_SEP)
+    expect(appSlug.slugOwnershipKey('s', '1')).toBe(engineSlug.slugOwnershipKey('s', '1'))
+  })
+
+  it('buildUniqueJobSlug agrees on every corpus entry', () => {
+    for (const [t, c, n, u] of corpus) {
+      const j = { title: t, company: c, country: n, apply_url: u }
+      expect(appSlug.buildUniqueJobSlug(j)).toBe(engineSlug.buildUniqueJobSlug(j))
+    }
+  })
+
+  it('resolveSlugs agrees on a batch mixing collisions, refreshes and blanks', () => {
+    const mk = (t: string, c: string, n: string, u: string, id: string) => ({
+      title: t, company: c, country: n, apply_url: u, source: 'greenhouse:cloudflare', source_id: id,
+    })
+    const jobs = [
+      mk('Staff Engineer', 'Cloudflare', 'Worldwide', 'https://a/1', '1'),
+      mk('Staff Engineer', 'Cloudflare', 'Worldwide', 'https://a/2', '2'),
+      mk('Staff Engineer', 'Cloudflare', 'Worldwide', 'https://a/1', '1'),
+      mk('A B', 'C', 'D', 'https://b/3', '3'),
+      mk('', '', '', 'https://c/4', '4'),
+    ]
+    const owners = new Map([[engineSlug.buildJobSlug('A B', 'C', 'D'), engineSlug.slugOwnershipKey('other', '9')]])
+    const appOut = appSlug.resolveSlugs(jobs as never, owners)
+    const engineOut = engineSlug.resolveSlugs(jobs, owners)
+    expect([...appOut.entries()]).toEqual([...engineOut.entries()])
   })
 })

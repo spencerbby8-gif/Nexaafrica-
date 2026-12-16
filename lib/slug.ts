@@ -11,3 +11,119 @@ export function slugify(input: string): string {
 export function buildJobSlug(title: string, company: string, country: string): string {
   return [title, company, country].map(slugify).filter(Boolean).join('-')
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Mirrored from nexa-background-engine/src/ingest/slug.ts. test/unit/ingest-parity.test.ts
+// asserts the two implementations agree on every input, so a change on one side fails there
+// rather than producing slugs the other writer would reject.
+//
+// WHY THE ORIGINAL buildJobSlug ABOVE CANNOT SATISFY THE SCHEMA: `jobs.slug` is
+// `text not null unique` (supabase/migrations/20260526091530_001_init_schema.sql:31) and
+// buildJobSlug is not injective — two different listings with the same title/company/country
+// collapse to one slug, the '-' join blurs field boundaries (buildJobSlug('A B','C','D') ===
+// buildJobSlug('A','B C','D')), and the 80-char per-field cap collides long titles.
+//
+// WHAT THE APP STILL DOES: lib/ingest/run.ts:373-377 catches the resulting 23505 and counts the
+// job `rejected` — one row per request, so a collision costs only that job. That behaviour is
+// UNCHANGED here: these are new exports, deliberately not wired into run.ts, because changing
+// what slug the app writes is a data decision (slug is a public URL) needing sign-off.
+//
+// READ THIS BEFORE WIRING IT IN: the background Worker now disambiguates on write. If the app
+// later re-ingests one of those listings, it recomputes the UN-suffixed base slug and upserts it
+// onto the row the Worker renamed — colliding with whichever job holds the base, so the app
+// rejects a row that is already in the database, correctly keyed under a different slug. The
+// durable fix is to make lib/ingest/run.ts call resolveSlugs([job]) with an ownership probe, at
+// which point both writers agree.
+// ─────────────────────────────────────────────────────────────────────────────
+/** Control character that slugify can never emit, so field boundaries survive the hash. */
+export const SLUG_FIELD_SEP = '\u001f'
+
+/**
+ * FNV-1a over a delimiter-joined field list, in base36.
+ *
+ * Deliberately not crypto.subtle: the callers here are synchronous and this must produce the
+ * identical value in Node, workerd and the app, with no async plumbing through the ingest
+ * pipeline. It is an identity tag, not a security primitive. 6 base36 digits = ~2.2e9 space;
+ * the birthday bound is ~46k disambiguated slugs, against ~4.5k records in the largest feed.
+ */
+export function slugSuffix(fields: string[]): string {
+  let h = 0x811c9dc7
+  const joined = fields.join(SLUG_FIELD_SEP)
+  for (let i = 0; i < joined.length; i++) {
+    h ^= joined.charCodeAt(i)
+    h = Math.imul(h, 0x01000193)
+  }
+  return (h >>> 0).toString(36).padStart(6, '0').slice(-6)
+}
+
+export interface SlugIdentity {
+  title: string
+  company: string
+  country: string
+  apply_url: string
+}
+
+/** Collision-resolving slug. Deterministic for a given job identity. */
+export function buildUniqueJobSlug(job: SlugIdentity): string {
+  const base = buildJobSlug(job.title, job.company, job.country)
+  return `${base}-${slugSuffix([job.title, job.company, job.country, job.apply_url])}`
+}
+
+/** Identity of a job for slug-ownership purposes: what makes two rows "the same row". */
+export interface SlugOwnershipKey {
+  source: string
+  source_id: string
+}
+
+export function slugOwnershipKey(source: string, sourceId: string): string {
+  return `${source}${SLUG_FIELD_SEP}${sourceId}`
+}
+
+/**
+ * Resolve a batch of jobs so no two of them, and no one of them plus the database, share a slug.
+ *
+ * Returns a map from array index to the slug to write.
+ *
+ * Jobs that do not collide keep the plain, readable buildJobSlug output, so existing slugs and
+ * URLs are untouched. A job gets the hashed form only when its base slug belongs to a DIFFERENT
+ * row, detected two ways:
+ *
+ *   * intra-batch — two jobs in this batch produce the same base; the first claimant keeps it.
+ *   * cross-run — `owners` says the base is already in `jobs` under another (source, source_id).
+ *     Without this second input the writer still loses a job to jobs_slug_key, and that is the
+ *     common case in reality: the same title/company/country re-sighted on a later ingest, or a
+ *     listing that arrived under a different source. The DB-backed integration test
+ *     (test/integration/staging-pipeline.test.ts, "jobs.slug uniqueness") demonstrated it: a
+ *     batch of two clones of an already-persisted job landed 1 of 2.
+ *
+ * A base owned by the SAME (source, source_id) is left alone: that is a refresh of the row that
+ * already has that slug, and rewriting it would churn every URL on every re-sighting.
+ */
+export function resolveSlugs(
+  jobs: (SlugIdentity & SlugOwnershipKey)[],
+  owners: Map<string, string> = new Map(),
+): Map<number, string> {
+  const bases = jobs.map((j) => buildJobSlug(j.title, j.company, j.country))
+  const ownerOfBase = new Map<string, string>() // base -> ownership key of the first claimant
+  const out = new Map<number, string>()
+
+  for (let i = 0; i < jobs.length; i++) {
+    const mine = slugOwnershipKey(jobs[i].source, jobs[i].source_id)
+    const base = bases[i]
+    const first = ownerOfBase.get(base)
+    if (first === undefined) {
+      const dbOwner = owners.get(base)
+      if (dbOwner !== undefined && dbOwner !== mine) {
+        out.set(i, buildUniqueJobSlug(jobs[i])) // taken by another row: disambiguate
+        continue
+      }
+      ownerOfBase.set(base, mine)
+      out.set(i, base)
+    } else if (first === mine) {
+      out.set(i, base) // same row twice in one batch: dedupes upstream on (source, source_id)
+    } else {
+      out.set(i, buildUniqueJobSlug(jobs[i]))
+    }
+  }
+  return out
+}

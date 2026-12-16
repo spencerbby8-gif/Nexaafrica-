@@ -199,7 +199,16 @@ declare
   v_claimed_bool boolean;
   v_status       text;
   v_job          uuid;
+  v_foreign      integer;
+  v_proc_before  bigint;
 begin
+  -- Baseline for the ownership delta below. Taken BEFORE any fixture exists, so it cannot
+  -- include them.
+  select count(*) into v_proc_before
+  from public.ai_processing_queue q
+  where q.status = 'processing'
+    and q.job_id not in (select j.id from public.jobs j where j.source = '__nexa_assert');
+
   delete from public.jobs where source = '__nexa_assert';   -- idempotent start
 
   insert into public.jobs
@@ -210,19 +219,29 @@ begin
     ('__a-2','x','x','x','https://x.invalid/2','engineering','NG','full_time','__nexa_assert','past',   true),
     ('__a-3','x','x','x','https://x.invalid/3','engineering','NG','full_time','__nexa_assert','unset',  true);
 
-  -- Priority is deliberately absurd (1e6) rather than the Worker's normal 100.
-  -- claim_ai_queue_items_v2 orders by priority DESC, so this pins the three fixtures to
-  -- the front of the claim window. Without it the helper was WRONG IN TWO WAYS, both
-  -- found only by running it against a queue that already had rows:
+  -- Priority is the maximum representable integer, not 1e6. claim_ai_queue_items_v2 orders
+  -- by priority DESC, so this pins the three fixtures to the front of the claim window
+  -- regardless of how much real traffic the queue carries (Worker writes 100, the app
+  -- default is 0). 1e6 was itself unsafe: the integration suite's own fixtures used exactly
+  -- 1000000, so a tie was decided by created_at and the helper could claim rows that were
+  -- not its own.
+  --
+  -- Without top priority the helper was WRONG IN TWO WAYS, both found only by running it
+  -- against a queue that already had rows:
   --   * `v_claimed <> 2` counted every row the call returned, so any pre-existing pending
   --     row made a correct function report FAIL;
   --   * worse, the call marks whatever it returns as 'processing' — so on a busy queue a
   --     deploy-time verification would have STOLEN REAL WORK ITEMS from the application
   --     consumer and left them stuck until reset_stuck_ai_queue() recovered them 10
-  --     minutes later. Asking for exactly 2, with our own rows sorted first, means the
-  --     helper can only ever claim its own fixtures.
+  --     minutes later.
+  --
+  -- Priority ordering alone is still only a *probability* of being first, so the assertion
+  -- below no longer trusts it: it verifies the claimed rows are OURS and reports any foreign
+  -- row. scripts/verify-queue-migrations.mjs additionally runs this function inside an
+  -- explicit transaction that it ROLLBACKs, so even a pathological collision cannot leave a
+  -- real work item marked 'processing'.
   insert into public.ai_processing_queue (job_id, status, priority, next_retry_at)
-  select j.id, 'pending', 1000000,
+  select j.id, 'pending', 2147483647,
          case j.source_id
            when 'future' then now() + interval '1 hour'
            when 'past'   then now() - interval '1 hour'
@@ -238,6 +257,24 @@ begin
     return 'FAIL: claim_ai_queue_items_v2 claimed ' || v_claimed
         || ' rows, expected 2 (the future row must be skipped) — the '
         || 'next_retry_at predicate is not working';
+  end if;
+
+  -- (1b) Ownership: exactly the count is not enough, because a row claimed from another
+  -- owner is a row the application consumer lost. Count foreign claims explicitly; a
+  -- non-zero value here means the priority pinning above failed to hold, and that is a
+  -- result the caller must see as FAIL rather than as a passing count.
+  -- Measured as a DELTA against the processing count taken at the top of this function:
+  -- 'processing' rows that already existed belong to the application consumer or to an
+  -- earlier check, and counting them here reported a false FAIL ("27 non-fixture rows")
+  -- on a run that had claimed nothing foreign at all.
+  select count(*) - v_proc_before into v_foreign
+  from public.ai_processing_queue q
+  where q.status = 'processing'
+    and q.job_id not in (select j.id from public.jobs j where j.source = '__nexa_assert');
+  if v_foreign <> 0 then
+    delete from public.jobs where source = '__nexa_assert';
+    return 'FAIL: ' || v_foreign || ' non-fixture queue row(s) were marked processing by '
+        'this self-test — priority pinning did not isolate the claim window';
   end if;
 
   select q.status into v_status

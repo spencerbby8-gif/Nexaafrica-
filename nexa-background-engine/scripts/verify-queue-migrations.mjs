@@ -81,8 +81,47 @@ if (busy >= 40) {
   console.log("      can be crowded out of the 50-row claim window. A FAIL below may reflect queue");
   console.log("      traffic, not a broken claim function. Re-run on a quiet queue to confirm.");
 }
-const st = (await q("select public.assert_claim_function_v2() as r"))[0].r;
-check("assert_claim_function_v2() executes and reports PASS", st.startsWith("PASS"), st);
+// ── 1. The self-test shipped inside the migration must PASS ─────────────────
+// It runs as a function (atomic context), so it cleans up with DELETEs rather than
+// ROLLBACK — that choice was itself a bug found by execution.
+//
+// The CALLER now adds the guarantee the function cannot give itself: it runs inside an
+// explicit transaction that is ROLLBACKed. assert_claim_function_v2() calls
+// claim_ai_queue_items_v2(), which UPDATEs real rows to status='processing'. Priority
+// pinning makes it overwhelmingly likely that only the function's own fixtures are taken,
+// and (1b) inside the function now detects any foreign claim — but "detects after the
+// damage" is not the same as "cannot do damage". Rolling the whole call back is the part
+// that makes the invariant true: this verification can never consume, park or reset an
+// application work item, however busy the queue is.
+const snapBefore = (await q(`select
+    (select count(*) from public.ai_processing_queue) as qrows,
+    (select count(*) from public.ai_processing_queue where status='processing') as proc,
+    (select count(*) from public.jobs) as jobs`))[0];
+let st;
+try {
+  await db.query("begin");
+  st = (await db.query("select public.assert_claim_function_v2() as r")).rows[0].r;
+} finally {
+  // Always roll back, including when the function raised: its writes (and its fixture rows)
+  // must not survive the verification either way.
+  await db.query("rollback").catch(() => {});
+}
+check("assert_claim_function_v2() executes and reports PASS", String(st).startsWith("PASS"), st);
+const snapAfter = (await q(`select
+    (select count(*) from public.ai_processing_queue) as qrows,
+    (select count(*) from public.ai_processing_queue where status='processing') as proc,
+    (select count(*) from public.jobs) as jobs`))[0];
+check(
+  "the self-test left no trace: queue rows, processing count and jobs are unchanged",
+  snapBefore.qrows === snapAfter.qrows &&
+    snapBefore.proc === snapAfter.proc &&
+    snapBefore.jobs === snapAfter.jobs,
+  `queue ${snapBefore.qrows}->${snapAfter.qrows}, processing ${snapBefore.proc}->${snapAfter.proc}, jobs ${snapBefore.jobs}->${snapAfter.jobs}`,
+);
+check(
+  "no __nexa_assert fixture rows survive the verification",
+  (await q("select count(*)::int as n from public.jobs where source = '__nexa_assert'"))[0].n === 0,
+);
 
 // ── 2. Backoff honoured end-to-end ─────────────────────────────────────────
 const jobs = await q(

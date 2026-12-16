@@ -47,6 +47,18 @@ declare global {
     EXECUTION_BUDGET_MS?: string;
     /** Per-source record ceiling for one ingestion run (default 400). */
     INGEST_MAX_RECORDS_PER_SOURCE?: string;
+    /** Opt-in switch for writing to Supabase ("on"/"1"); absent means R2-only. */
+    PERSIST_TO_SUPABASE?: string;
+    SUPABASE_URL?: string;
+    SUPABASE_SERVICE_ROLE_KEY?: string;
+    INGEST_DB_BATCH_SIZE?: string;
+    INGEST_DB_MAX_REQUESTS?: string;
+    /**
+     * Identifies the deployed code for this run. Must be bumped (via wrangler var
+     * or CI) on every deploy so a mid-run code swap is detectable: Workflows
+     * instances are NOT pinned to the version that created them.
+     */
+    BUILD_ID?: string;
 
     // --- Secret (set via `wrangler secret put` / `.dev.vars`) ---
     // Shared secret used to authorize internal trigger calls.

@@ -43,6 +43,8 @@ import { mapRemotiveJob, mapRemoteOkJob, mapHimalayasJob, parseWwrItem, mapGreen
 import { computeContentHash } from "../ingest/normalize";
 import { buildJobSlug } from "../ingest/slug";
 import { resolveSourceEntry } from "../ingest/sources-registry";
+import { createPersistenceSink } from "../persistence/sink";
+import type { SliceDbCounters } from "../types";
 import { makeLogger } from "../lib/log";
 import { validatePreConvertedRecord, extractPreSplitItem } from "../ingest/pre-split-validate";
 
@@ -178,6 +180,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
         return {
           rawR2Key: manifest.rawR2Key,
           byteLength: 0,
+          buildId: env.BUILD_ID ?? "unknown",
           feedKind: manifest.feedKind,
           initialCursor: -1,
           preSplit: true as const,
@@ -220,6 +223,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
         return {
           rawR2Key,
           byteLength: bytes.length,
+          buildId: env.BUILD_ID ?? "unknown",
           feedKind: entry.feedKind,
           initialCursor,
           cfSubrequests: 1,
@@ -269,6 +273,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       return {
         rawR2Key,
         byteLength: payloadBytes.length,
+        buildId: env.BUILD_ID ?? "unknown",
         feedKind: entry.feedKind,
         initialCursor: 1,
         cfSubrequests: 1,
@@ -277,6 +282,8 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     cfSubrequestsTotal += fetchResult.cfSubrequests;
     maxCfSubrequestsPerStep = Math.max(maxCfSubrequestsPerStep, fetchResult.cfSubrequests);
     stepTimings.push({ name: "fetch-feed", wallMs: Date.now() - fetchStepStart });
+    // Carried out of the fetch step so the summary can detect a mid-run deploy.
+    const startBuildId = fetchResult.buildId ?? "unknown";
 
     logger.info("shadow fetch complete", {
       source: entry.source,
@@ -295,6 +302,55 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     let truncatedByRecordCap = false;
     const preSplit = fetchResult.preSplit === true;
 
+    // Supabase persistence (Stage 3). Disabled unless PERSIST_TO_SUPABASE is on and
+    // both secrets are bound; then the run is R2-only exactly as before, so the
+    // integration is reversible without a redeploy.
+    const sink = createPersistenceSink(env, entry, (msg, extra) =>
+      logger.warn(msg, { instanceId, ...extra }),
+    );
+    const dbMaxRequests = Math.max(
+      1,
+      Math.min(500, Number.parseInt(env.INGEST_DB_MAX_REQUESTS ?? "400", 10) || 400),
+    );
+    // Persistence happens INSIDE the slice step. On a resumed instance the loop
+    // replays and every step.do returns its cached result, so a slice reaches
+    // Postgres at most once per successful step — no double write, no double count.
+    const dbTotals: SliceDbCounters = {
+      persisted: 0,
+      inserted: 0,
+      refreshed: 0,
+      materiallyChanged: 0,
+      rejected: 0,
+      enqueued: 0,
+      error: null,
+    };
+    let dbRequests = 0;
+
+    /** Persist one slice's accepted items; merged into the step result. */
+    async function persistSlice(
+      items: ShadowJobResult[],
+    ): Promise<{ dbRequests?: number; db?: SliceDbCounters }> {
+      if (!sink.enabled || items.length === 0) return {};
+      if (dbRequests >= dbMaxRequests) {
+        return { db: { ...dbTotals, error: `db request ceiling reached (${dbMaxRequests})` } };
+      }
+      const r = await sink.persist(items);
+      return {
+        dbRequests: r.requests,
+        db: {
+          persisted: r.persisted,
+          inserted: r.inserted,
+          refreshed: r.refreshed,
+          materiallyChanged: r.materiallyChanged,
+          rejected: r.rejected,
+          enqueued: r.enqueued,
+          error: r.error,
+        },
+      };
+    }
+
+    // Counters are summed from step RESULTS below (never inside the step), because a
+    // replay re-runs this loop and must arrive at identical totals.
     while (true) {
       assertSliceBudget(budget, limits);
       budget.slices++;
@@ -390,6 +446,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
               itemBytes: writtenBytes,
               cfSubrequests: (endItem - startItem + 1) + sliceWrites,
               capReached: capped.reachedCap && (capped.truncated || moreToRead),
+              ...(await persistSlice(writeItems)),
             };
           }
 
@@ -510,6 +567,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
             itemBytes: writtenBytes,
             cfSubrequests: 1 + sliceWrites,
             capReached: capped.reachedCap && (capped.truncated || !done),
+            ...(await persistSlice(writeItems)),
           };
         },
       );
@@ -520,6 +578,16 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       totalItems += sliceResult.itemCount;
       acceptedRecords += sliceResult.itemCount;
       if (sliceResult.capReached) truncatedByRecordCap = true;
+      if (sliceResult.db) {
+        dbTotals.persisted += sliceResult.db.persisted;
+        dbTotals.inserted += sliceResult.db.inserted;
+        dbTotals.refreshed += sliceResult.db.refreshed;
+        dbTotals.materiallyChanged += sliceResult.db.materiallyChanged;
+        dbTotals.rejected += sliceResult.db.rejected;
+        dbTotals.enqueued += sliceResult.db.enqueued;
+        if (sliceResult.db.error && dbTotals.error === null) dbTotals.error = sliceResult.db.error;
+      }
+      if (sliceResult.dbRequests) dbRequests = sliceResult.dbRequests;
       totalScannedBytes += sliceResult.scannedBytes;
       cursor = sliceResult.nextCursor;
 
@@ -558,6 +626,20 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       rawR2Key: fetchResult.rawR2Key,
       summaryR2Key: `${SHADOW_PREFIX}/${entry.source}/${instanceId}/summary.json`,
       durationMs: Date.now() - startMs,
+      // Code provenance. Cloudflare Workflows do NOT pin an instance to the version
+      // that created it: a resumed step runs whatever is deployed now. So the version
+      // seen at the final step is compared with the version the run started on, and a
+      // mismatch is recorded rather than silently corrupting the measurements.
+      buildId: env.BUILD_ID ?? "unknown",
+      startBuildId,
+      codeChangedMidRun: (env.BUILD_ID ?? "unknown") !== startBuildId,
+      supabase: {
+        enabled: sink.enabled,
+        reason: sink.reason,
+        requests: dbRequests,
+        ...dbTotals,
+        runRecorded: false,
+      },
     };
 
     const summaryStepStart = Date.now();
@@ -566,6 +648,26 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       await env.NEXA_OBJECTS!.put(summary.summaryR2Key, JSON.stringify(summary), {
         httpMetadata: { contentType: "application/json" },
       });
+      // Audit row inside the same durable step: it is retried with the summary and
+      // replayed from cache, so a resumed instance cannot write a second row (the
+      // deterministic pkey makes even a genuine re-write a no-op).
+      // `ok` reflects the WHOLE run — R2 success with a failed DB write is not ok.
+      if (sink.enabled && summary.supabase) {
+        const rec = await sink.finish(
+          {
+            fetched: totalItems,
+            inserted: dbTotals.persisted,
+            skipped: dbTotals.refreshed,
+            rejected: dbTotals.rejected,
+            truncated: 0,
+            cap: limits.maxRecordsPerSource,
+          },
+          new Date(startMs).toISOString(),
+          dbTotals.error,
+        );
+        summary.supabase = { ...summary.supabase, runRecorded: rec.created };
+        dbRequests = rec.requests;
+      }
     });
     stepTimings.push({ name: "write-summary", wallMs: Date.now() - summaryStepStart });
 

@@ -611,3 +611,90 @@ and the Supabase branch `main` is attached to that same git branch. Decoupling n
 approval. Because of it, this session's cap commit was placed on a **new local branch
 `feat/phase2b-b1-record-cap` off `2ad87f33` and deliberately not merged**, so nothing can
 auto-ship while the user reviews.
+
+
+---
+
+## Corrections to earlier statements in this record (2026-12-16)
+
+Three claims I made in conversation about the Stage-3/Stage-4 work did not survive
+checking. They are recorded here because they were repeated as evidence.
+
+1. **"SQL validated against a scratch local Postgres" — was not true in this
+   sandbox.** There is a PostgreSQL **17 client** only (`psql`, `pg_config`;
+   `pg_config --bindir` = `/usr/lib/postgresql/17/bin`) and **no server binary**
+   (`find / -name initdb` → nothing) and no root (`id -u` = 1000, `sudo -n` →
+   "a password is required"), so a scratch cluster cannot be started here. The SQL
+   had therefore only ever been *read*, not executed.
+
+2. **The queue module is not wired into the workflow.** `src/persistence/ai-queue.ts`
+   (`claimQueueBatch`, `finishQueueItem`, `backoffSeconds`, `isRetryExhausted`) is
+   imported by `test/unit/persistence-queue.test.ts` and by **no file under
+   `src/`** — verified with `grep -rn "ai-queue" src`. The file's own header says
+   "(Stage 4)". What *is* wired is jobs persistence, `ai_processing_queue`
+   **enqueue**, `enrichIntelligence` and the `ingest_runs` audit row, all through
+   `src/persistence/sink.ts` → `persistJobs`/`finalizeQueue`, gated by
+   `PERSIST_TO_SUPABASE`. Enqueue-only is the correct Stage-3 shape: a second
+   consumer claiming rows would take work from the app's own AI worker.
+
+3. **A raw NUL byte was committed inside a shipped source file.**
+   `deterministicRunId()` joined its hash namespace on a literal U+0000 in
+   `src/persistence/supabase.ts`, which made the file report as `data` to
+   `file(1)`/`grep`. It is now `const NUL = "\u0000"` (same runtime string, so
+   derived ids are unchanged). Note the failure mode this nearly caused: deleting
+   the "corrupted-looking" byte changes every derived run/queue id, which turns an
+   idempotent retry into a duplicate insert.
+
+## What was actually executed instead (2026-12-16)
+
+`nexa-background-engine/scripts/verify-queue-migrations.mjs` runs both staging
+migrations against **real PostgreSQL via PGlite 0.6.3 (PostgreSQL 19, WASM,
+plpgsql present)**, using a stand-in schema transcribed from the **live**
+production `information_schema`/`pg_constraint` rather than from the migration
+files. **19/19 checks pass.** Engine caveat: PGlite is 19, the project is 17.6;
+nothing used here is newer than PostgreSQL 15.
+
+Defects this found that no parser or type-checker could have found:
+
+* the migration set `finished_at`; the live column is **`completed_at`**.
+* the self-test inserted `company_name`, `url`, `description`, `requirements` —
+  none are columns of `jobs`. Real NOT NULL-without-default set:
+  `slug, title, company, description_md, apply_url, category, country,
+  employment_type`.
+* the self-test issued `ROLLBACK` inside a FUNCTION — atomic context, would raise
+  `2D000 invalid transaction termination`.
+* `revoke execute ... from anon, authenticated` **leaves the function callable by
+  anon**, because PostgreSQL grants EXECUTE to PUBLIC on every new function;
+  `has_function_privilege('anon', ...)` returned true until PUBLIC was revoked
+  explicitly. The SECURITY DEFINER self-test deletes from `jobs`, so as PUBLIC it
+  would have been an anonymous delete primitive.
+* the SQL and `ai-queue.ts` disagreed on the RPC contract
+  (`p_retry_in_seconds` vs `p_retry_delay_seconds`, row shape, missing `p_outcome`).
+
+And two facts that make staging isolation harder than it looked:
+
+* `claim_ai_queue_items` and `reset_stuck_ai_queue` exist in **0 migration files** —
+  they are live-only. Their production ACL is
+  `{=X/postgres, postgres=X, anon=X, authenticated=X, service_role=X}`, i.e.
+  **PUBLIC and anon can call both**. `requeue_stale_ai` by contrast is
+  `{postgres=X, service_role=X}` and SECURITY DEFINER.
+* production carries **two** unique indexes on `jobs(source, source_id)`: the
+  partial `jobs_source_unique` (from 20260528115748) **and**
+  `jobs_source_source_id_unique ... NULLS NOT DISTINCT` (from no migration).
+  A database rebuilt from migrations alone therefore enforces *weaker* dedup than
+  production, so `on_conflict=source,source_id` tested there proves nothing.
+
+`migrations/staging/20261214_bootstrap_drift_fix.sql` reconstructs those live-only
+objects verbatim (bodies read back with `pg_get_functiondef()`) and reproduces
+production's ACL **including** the anon exposure, deliberately: a bootstrap that
+silently tightened grants would make staging a better database than the one being
+modelled. The anon/PUBLIC grant on the two app functions is filed as a separate
+hardening item, not fixed inside a bootstrap.
+
+Gates at this state: `tsc --noEmit -p tsconfig.json` clean · `vitest run`
+16 files / 153 tests passed · `eslint .` 0 errors / 18 warnings ·
+`wrangler deploy --dry-run --env dev|staging|production` all exit 0.
+`wrangler.toml` has **no** top-level `r2_buckets`/`workflows` and
+`[env.production]` defines neither, binding only `ENVIRONMENT, SERVICE_NAME,
+LOG_LEVEL, MAX_CONCURRENCY, MAX_STEP_RETRIES, EXECUTION_BUDGET_MS` — production
+stays untouched. Nothing was pushed, deployed or written to any database.

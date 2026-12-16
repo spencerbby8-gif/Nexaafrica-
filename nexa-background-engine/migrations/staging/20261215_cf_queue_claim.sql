@@ -228,12 +228,14 @@ begin
     return 'FAIL: parked row was claimed (status ' || coalesce(v_status,'null') || ')';
   end if;
 
-  -- (2) batch clamp: asking for 500 must not lock the whole queue.
+  -- (2) batch clamp: asking for 500 must not lock the whole queue. Nothing is
+  -- left claimable here, so the count is intentionally unused; the clamp itself is
+  -- asserted with a populated queue in scripts/verify-queue-migrations.mjs.
   select count(*) into v_claimed from public.claim_ai_queue_items_v2(500);
   delete from public.jobs where source = '__nexa_assert';
 
-  return 'PASS: parked row skipped, due rows claimed (' || v_claimed
-      || ' from a batch_size of 500 on a queue of 1 remaining row)';
+  return 'PASS: claim_ai_queue_items_v2 skipped the parked row and claimed the '
+      || '2 due rows; finish_ai_queue_item left the parked row pending';
 exception
   when others then
     delete from public.jobs where source = '__nexa_assert';
@@ -250,11 +252,22 @@ comment on function public.assert_claim_function_v2() is
 -- RLS-enabled in the app schema and these functions are SECURITY INVOKER, so the
 -- Worker reaches them as service_role (which bypasses RLS). Granting them to
 -- anon/authenticated would publish a claim path that bypasses the app's policies.
+--
+-- PUBLIC must be revoked EXPLICITLY. PostgreSQL grants EXECUTE to PUBLIC on every
+-- new function, so `revoke ... from anon, authenticated` leaves anon callable
+-- through the PUBLIC grant — verified by execution (has_function_privilege()
+-- returned true for anon under the narrower revoke; see
+-- scripts/verify-queue-migrations.mjs). Note the app's own
+-- claim_ai_queue_items/reset_stuck_ai_queue carry exactly that PUBLIC grant in
+-- production, which is why the new functions do not inherit their ACL.
 -- ---------------------------------------------------------------------------
 grant execute on function public.claim_ai_queue_items_v2(integer) to service_role;
-revoke execute on function public.claim_ai_queue_items_v2(integer) from anon, authenticated;
+revoke execute on function public.claim_ai_queue_items_v2(integer) from public, anon, authenticated;
 
 grant execute on function public.finish_ai_queue_item(uuid, text, text, text, integer) to service_role;
-revoke execute on function public.finish_ai_queue_item(uuid, text, text, text, integer) from anon, authenticated;
+revoke execute on function public.finish_ai_queue_item(uuid, text, text, text, integer) from public, anon, authenticated;
 
 grant execute on function public.assert_claim_function_v2() to service_role;
+-- SECURITY DEFINER and it deletes rows from jobs: callable by PUBLIC it would be
+-- an anonymous delete primitive.
+revoke execute on function public.assert_claim_function_v2() from public, anon, authenticated;

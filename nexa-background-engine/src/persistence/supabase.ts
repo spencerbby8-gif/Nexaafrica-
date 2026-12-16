@@ -99,6 +99,8 @@ export function deterministicRunId(namespace: string, ...parts: string[]): strin
 }
 
 export interface ExistingJobRow {
+  /** Needed to re-emit created_at unchanged: see the PGRST102 note in buildJobWritePlan. */
+  created_at?: string | null;
   id: string;
   source_id: string;
   first_seen_at: string | null;
@@ -178,9 +180,15 @@ export function buildJobWritePlan(
     content_hash,
     materially_changed_at:
       existing?.content_hash && existing.content_hash !== content_hash ? nowIso : null,
-    created_at: existing ? undefined : nowIso,
+    // POSTED_AT and CREATED_AT must always be present. PostgREST rejects a JSON
+    // array whose objects do not all carry the same keys (PGRST102 'All object keys
+    // must match'), so a conditional key makes an upsert fail for the WHOLE batch —
+    // including the rows that had it. Found by running the real path against a real
+    // PostgREST, invisible to the mock client. created_at keeps the existing value so
+    // merge-duplicates cannot reset a job's original date; it is not omitted.
+    posted_at: job.posted_at ?? null,
+    created_at: existing?.created_at ?? nowIso,
   };
-  if (job.posted_at) row.posted_at = job.posted_at;
   // Only include trust when a provider actually computed it. Never invent it.
   if (trust) Object.assign(row, trust);
 
@@ -434,6 +442,34 @@ export function createRestClient(cfg: SupabasePersistenceConfig): RestClient {
   };
 }
 
+/**
+ * Group rows so every request carries one uniform object shape.
+ *
+ * PostgREST requires all objects in a POST array to have identical keys; mixing a
+ * row that has `trust_score` with one that does not would 400 the entire batch.
+ * buildJobWritePlan now emits a fixed set for the common columns, but a per-job
+ * TrustProvider can still return fields for some rows and null for others, so the
+ * batching is keyed on the actual signature. Cost: at most a few extra requests,
+ * tracked against the same budget as everything else.
+ */
+export function batchByRowShape<T extends { plan: { row: Record<string, unknown> } }>(
+  items: T[],
+  batchSize: number,
+): T[][] {
+  const groups = new Map<string, T[]>();
+  for (const it of items) {
+    const sig = Object.keys(it.plan.row).sort().join("|");
+    const g = groups.get(sig);
+    if (g) g.push(it);
+    else groups.set(sig, [it]);
+  }
+  const out: T[][] = [];
+  for (const g of groups.values()) {
+    for (let i = 0; i < g.length; i += batchSize) out.push(g.slice(i, i + batchSize));
+  }
+  return out;
+}
+
 // ── The Writer ───────────────────────────────────────────────────────────────
 
 export interface PersistResult {
@@ -498,7 +534,7 @@ export async function persistJobs(
   const ids = inputs.map((i) => i.job.source_id);
   const family = jobsSourceFor(inputs);
   const existingRows = await client.select<ExistingJobRow>("jobs", {
-    select: "id,source_id,first_seen_at,refresh_count,content_hash",
+    select: "id,source_id,first_seen_at,refresh_count,content_hash,created_at",
     filters: { source: `eq.${family}` },
     in: { column: "source_id", values: ids },
   });
@@ -518,8 +554,7 @@ export async function persistJobs(
 
   // 2. Upsert jobs in batches against the real unique constraint
   //    UNIQUE NULLS NOT DISTINCT (source, source_id).
-  for (let i = 0; i < plans.length; i += batchSize) {
-    const chunk = plans.slice(i, i + batchSize);
+  for (const chunk of batchByRowShape(plans, batchSize)) {
     await client.upsert<{ id: string }>(
       "jobs",
       chunk.map((c) => c.plan.row as JsonPayload),

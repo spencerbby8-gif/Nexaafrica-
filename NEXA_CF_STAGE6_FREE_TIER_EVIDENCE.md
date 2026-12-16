@@ -698,3 +698,55 @@ Gates at this state: `tsc --noEmit -p tsconfig.json` clean · `vitest run`
 `[env.production]` defines neither, binding only `ENVIRONMENT, SERVICE_NAME,
 LOG_LEVEL, MAX_CONCURRENCY, MAX_STEP_RETRIES, EXECUTION_BUDGET_MS` — production
 stays untouched. Nothing was pushed, deployed or written to any database.
+
+
+## Isolation determination, final (2026-12-16) — supersedes the local-Postgres option
+
+Earlier in this record I ranked "local Postgres" as the cheapest isolation. That was
+wrong for this sandbox and is now corrected: **there is no Postgres server here**
+(`/usr/lib/postgresql/17/bin` has client tools only, `find / -name initdb` → nothing)
+and no root (`id -u`=1000, `sudo -n` → password required).
+
+What replaced it: `scripts/staging-stack.mjs` boots a **real PostgreSQL 19 server** from
+npm (`@embedded-postgres/linux-x64`) plus **real PostgREST 13.0.7** from its GitHub
+release, on 127.0.0.1, under /tmp, with zero cloud resources and zero cost. Results:
+54/58 app migrations replayed, 3/3 staging files applied, `assert_claim_function_v2()`
+returns PASS, 19/19 queue checks, 11/11 pipeline integration tests, and a production
+catalog diff with **0 missing objects** for jobs / ai_processing_queue / ingest_runs.
+
+Live Supabase inventory, read-only (`list_projects`, 2026-12-16) — **three** projects, not one:
+
+| ref | name | status |
+| --- | --- | --- |
+| `ydjnobnddcevbwytdvyw` | supabase-red-flower | ACTIVE_HEALTHY — **production** |
+| `eqcftckfifutkbmlryqa` | supabase-indigo-ocean | INACTIVE (created 2026-05-14) |
+| `qxsywlpdjnnfnsgrcqsy` | Abeghelpme | INACTIVE (created 2026-07-03) |
+
+Both inactive projects are unreachable: `execute_query` → "Database is possibly not
+accessible at the moment"; `get_project_health` → "No active services"; `list_migrations`
+on `qxsywlpdjnnfnsgrcqsy` → 544 connection timeout. So their contents cannot be
+inspected without restoring them, and I will not restore or create anything without
+approval (the connector also forbids automatic restore).
+
+Ranking, cheapest first, all read-only-derived:
+
+1. **This local stack (already done, free, zero resources).** Cannot touch production by
+   construction. Gaps: RLS *policy behaviour* through Supabase's own key handling, GoTrue,
+   Storage, and engine 17.6 vs 19.
+2. **Restore one existing inactive project** — no new resource, and the auto-pause
+   behaviour is itself evidence the org is on the free plan (Supabase does not pause Pro
+   projects for inactivity). Needs: your approval to call `restore_project`, and
+   confirmation the project is disposable, because its contents are currently unknown.
+3. **A new free project in the same org** — `create_project(plan:"free")` is offered by
+   the connector, so it is expressible, but I cannot prove from here that it activates no
+   paid resource: the org was provisioned through the Vercel marketplace integration
+   (`organization_slug` = `vercel_icfg_…`), and plan/billing are not exposed by any
+   read-only tool available to me (`get_project`/`list_projects` return no plan field).
+   **This is the one question that needs your billing page, not my inference.**
+4. **A branch of the production project** — `create_branch` accepts `git_branch: null`
+   (no automation) but the connector warns it may answer `entitlement_required` on a plan
+   without branching, and a branch carries `push_branch`/`merge_branch` whose parent *is*
+   production. Largest blast radius; ranked last despite being easy to create.
+
+Not chosen: writing to production as a test database — forbidden, and unnecessary given
+the local stack.

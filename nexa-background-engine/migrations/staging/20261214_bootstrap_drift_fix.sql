@@ -110,3 +110,30 @@ grant execute on function public.claim_ai_queue_items(integer)
   to public, anon, authenticated, service_role;
 grant execute on function public.reset_stuck_ai_queue()
   to public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 4. Seed/column drift, both verified against the live database on 2026-12-15
+--    read-only queries. These were found by RUNNING the Worker's persistence
+--    path against a rebuilt database, not by reading the migrations.
+-- ---------------------------------------------------------------------------
+
+-- (a) categories 'other'. jobs.category has FOREIGN KEY ... REFERENCES
+--     categories(slug), and lib/ingest/normalize.ts#classifyCategory returns
+--     'other' when no CATEGORY_RULES pattern matches — which is the common case
+--     for a board like remoteok. 20260526091542_002_seed_categories.sql seeds 11
+--     slugs and 'other' is NOT among them, while production carries 12 including
+--     it. Consequence of not reproducing this: every insert of an unclassified job
+--     fails 23503 on a rebuilt database, and the failure looks like a Worker bug.
+--     Values below are production's own (title 'Other', description 'Other roles').
+insert into public.categories (slug, title, description)
+values ('other', 'Other', 'Other roles')
+on conflict (slug) do nothing;
+
+-- (b) ingest_runs.ran_at. Production: timestamptz NOT NULL default now().
+--     The chain (20260723030000_fix_schema_drift.sql) creates ingest_runs WITHOUT
+--     it, and the audit row the Worker writes sets ran_at — so the write fails
+--     with PGRST204 "Could not find the 'ran_at' column of 'ingest_runs' in the
+--     schema cache" on a rebuilt database. Added here with production's exact
+--     definition; backfilled for any rows that predate it.
+alter table public.ingest_runs
+  add column if not exists ran_at timestamp with time zone not null default now();

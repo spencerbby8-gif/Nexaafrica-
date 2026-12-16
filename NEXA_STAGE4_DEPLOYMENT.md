@@ -57,7 +57,8 @@ cd nexa-background-engine
 # 2.1 Boot isolated PostgreSQL + real PostgREST, replay the app's migration chain
 node scripts/staging-stack.mjs up
 #   → "postgres up on 127.0.0.1:54331"
-#   → "/home/user/nexa/supabase/migrations: 54/58 applied"
+#   → "roles created (cold-cluster safe) + Supabase shims + default privileges applied"
+#   → "/home/user/nexa/supabase/migrations: 59/59 applied"
 #   → "migrations/staging: 3/3 applied"
 #   → "postgrest on 127.0.0.1:55332, /rest/v1 proxy on 55331"
 
@@ -82,14 +83,29 @@ node scripts/staging-stack.mjs down
 
 ### What each command proves
 
-- **2.1** The app's chain replays from nothing. 4 of 58 files fail, and the cause is
-  **reproducible drift in the app's own history**, not this PR:
-  `20260728000000_orch_health_and_analytics.sql` references `public.ai_provider_log`,
-  but the table is created later by `20260803010000_add_ai_provider_log.sql`; the three
-  other failures cascade from that, and `ai_orch_health` / `ai_provider_analytics` are
-  created by **no migration at all**. This is the most likely explanation for the
-  Supabase branch showing `MIGRATIONS_FAILED` since 2026-07-10. None of those objects is
-  used by the ingestion pipeline, so the pipeline's own tables come up clean.
+- **2.1** The app's chain replays from nothing, **59/59, no failures**. It used to stop at
+  54/58. Root cause of all four: a single file,
+  `20260728000000_orch_health_and_analytics.sql`, creates the view
+  `ai_provider_analytics` `FROM public.ai_provider_log` — a table not created until
+  `20260803010000_add_ai_provider_log.sql`, six days later. Each migration runs as ONE
+  implicit transaction, so the missing relation aborted the entire file, and the three
+  other failures were pure cascade (`ai_orch_health`, created by that aborted file, is
+  ALTERed by `20260729000000` and `20260730120000`; the aborted view is revoked by
+  `20260803000000`). Never visible in production, where `ai_provider_log` pre-existed the
+  chain — `20260803010000`'s own header says the table "existed in production ... but had
+  NO migration in this repository", i.e. production drifted and a later file back-filled
+  it. That is very likely why the Supabase branch has shown `MIGRATIONS_FAILED` since
+  2026-07-10: a fresh branch applies the files in FILE order, not in the order the objects
+  actually came to exist.
+  Fixed by one new file, `20260727235900_replay_order_ai_provider_log.sql`, which hoists
+  the byte-identical `create table if not exists` ahead of its first dependent. Two
+  consequences worth stating plainly: (a) **no already-applied migration was edited**, so
+  local history still matches what production ran; (b) the repair file's prefix is dated
+  2026-07-27 although written 2026-12-16, because the prefix is a position in the
+  dependency graph and the file must sort before 20260728000000 — disclosed in its header.
+  On production the statement is a no-op. Verified by `node scripts/check-orch-objects.mjs
+  local` against the read-only production capture: all 7 objects present, identical column
+  counts (11/21/17/6/9/6/10), the same 9 indexes, RLS on for all 3 tables.
 - **2.2** Every production index, constraint, app function and RLS policy on the three
   pipeline tables is reproduced (0 missing). Comparison is at **definition** level, not
   name level: `pg_get_constraintdef` text is compared, with `ARRAY[...]` element order

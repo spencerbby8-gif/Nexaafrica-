@@ -81,8 +81,12 @@ const jobs = await q(
 for (const [i, off] of [[0, 3600], [1, -3600], [2, null]]) {
   await q(
     `insert into public.ai_processing_queue (job_id,status,priority,next_retry_at)
-     values ($1,'pending',100, case when $2::int is null then null
-                                    else now() + make_interval(secs => $2::int) end)`,
+     -- priority 1e6: the claim functions order by priority DESC, so fixtures are always
+     -- inside the claim window and no foreign pending row can be pulled into it. This
+     -- mirrors the fix in assert_claim_function_v2(), where counting foreign rows made a
+     -- correct function report FAIL on a busy queue.
+     values ($1,'pending',1000000, case when $2::int is null then null
+                                        else now() + make_interval(secs => $2::int) end)`,
     [jobs[i].id, off],
   );
 }
@@ -153,10 +157,14 @@ const bulk = await q(
 // the insert target's own ai_processing_queue.id (42703) — caught by running this.
 await q(
   `insert into public.ai_processing_queue (job_id,status,priority)
-   select x.id,'pending',50 from unnest($1::uuid[]) as x(id)`, [bulk.map((b) => b.id)],
+   select x.id,'pending',1000000 from unnest($1::uuid[]) as x(id)`, [bulk.map((b) => b.id)],
 );
-const n = (await q("select count(*)::int as n from public.claim_ai_queue_items_v2(500)"))[0].n;
-check("batch_size=500 is clamped to 50 server-side", n === 50, `claimed ${n} of ${bulk.length}`);
+const clm = (await q("select array_agg(job_id) as ids from public.claim_ai_queue_items_v2(500)"))[0].ids ?? [];
+const mine = new Set(bulk.map((b) => b.id).concat(jobs.map((j) => j.id)));
+const foreign = clm.filter((id) => !mine.has(id));
+check("batch_size=500 is clamped to 50 server-side", clm.length === 50, `claimed ${clm.length} of ${bulk.length}`);
+check("the clamp test claimed ONLY its own fixtures (no foreign queue row was touched)",
+  foreign.length === 0, foreign.length ? `${foreign.length} foreign rows claimed` : "0 foreign");
 
 // ── 6. Invalid status rejected ────────────────────────────────────────────
 let rejected = false;

@@ -191,7 +191,14 @@ do $$ begin
 end $$;
 `;
 
-const ROLES = `
+// SPLIT IN TWO, ON PURPOSE. PRE_SHIMS contains
+//   grant usage on schema auth to anon, authenticated, service_role;
+// so the roles must exist BEFORE it; but its grants reference schemas that only exist
+// AFTER it. One block could not do both, and a single ROLES constant applied after
+// PRE_SHIMS meant the stack only worked on a WARM cluster, where the roles had survived
+// an earlier run (roles are cluster-wide and outlive DROP DATABASE). After a sandbox
+// restart wiped the data directory, `up` died with 42704 'role "anon" does not exist'.
+const ROLE_CREATE = `
 do $$
 declare r text;
 begin
@@ -209,6 +216,9 @@ end $$;
 -- earlier run keeps its old attributes. Must ALTER, not just CREATE IF NOT EXISTS.
 alter role service_role bypassrls;
 grant anon, authenticated, service_role to ${SUPER};
+`;
+
+const ROLE_GRANTS = `
 grant usage on schema public, auth, storage, extensions, realtime to anon, authenticated, service_role;
 
 -- Supabase's default privileges: anon gets read, authenticated gets read (RLS then
@@ -287,15 +297,31 @@ async function up() {
   {
     const c = new Client({ host: "127.0.0.1", port: PGPORT, user: SUPER, database: "postgres" });
     await c.connect();
-    await c.query(`drop database if exists ${DB} with (force)`);
+    // DROP DATABASE ... WITH (FORCE) still returns 55006 when another session holds the
+    // db in some states (a PostgREST pool from a previous run kept one connection open and
+    // wedged every rebuild after it). Terminate first, then retry.
+    for (let attempt = 1; attempt <= 6; attempt++) {
+      try {
+        await c.query(`drop database if exists ${DB} with (force)`);
+        break;
+      } catch (e) {
+        if (!/55006|being accessed/i.test(String(e.code ?? "") + " " + String(e.message ?? "")) || attempt === 6) throw e;
+        await c.query(
+          `select pg_terminate_backend(pid) from pg_stat_activity
+            where datname = $1 and pid <> pg_backend_pid()`, [DB],
+        );
+        await new Promise((r) => setTimeout(r, 500 * attempt));
+      }
+    }
     await c.query(`create database ${DB}`);
     await c.end();
   }
 
   const client = await admin();
+  await client.query(ROLE_CREATE);
   await client.query(PRE_SHIMS);
-  await client.query(ROLES);
-  console.log("shims + Supabase-equivalent roles created");
+  await client.query(ROLE_GRANTS);
+  console.log("roles created (cold-cluster safe) + Supabase shims + default privileges applied");
 
   const perDir = [];
   for (const dir of MIGRATIONS_DIRS) {

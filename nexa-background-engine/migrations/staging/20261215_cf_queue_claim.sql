@@ -195,9 +195,10 @@ create or replace function public.assert_claim_function_v2()
  set search_path = pg_catalog, public
 as $fn$
 declare
-  v_claimed  integer;
-  v_status   text;
-  v_job      uuid;
+  v_claimed      integer;
+  v_claimed_bool boolean;
+  v_status       text;
+  v_job          uuid;
 begin
   delete from public.jobs where source = '__nexa_assert';   -- idempotent start
 
@@ -209,8 +210,19 @@ begin
     ('__a-2','x','x','x','https://x.invalid/2','engineering','NG','full_time','__nexa_assert','past',   true),
     ('__a-3','x','x','x','https://x.invalid/3','engineering','NG','full_time','__nexa_assert','unset',  true);
 
+  -- Priority is deliberately absurd (1e6) rather than the Worker's normal 100.
+  -- claim_ai_queue_items_v2 orders by priority DESC, so this pins the three fixtures to
+  -- the front of the claim window. Without it the helper was WRONG IN TWO WAYS, both
+  -- found only by running it against a queue that already had rows:
+  --   * `v_claimed <> 2` counted every row the call returned, so any pre-existing pending
+  --     row made a correct function report FAIL;
+  --   * worse, the call marks whatever it returns as 'processing' — so on a busy queue a
+  --     deploy-time verification would have STOLEN REAL WORK ITEMS from the application
+  --     consumer and left them stuck until reset_stuck_ai_queue() recovered them 10
+  --     minutes later. Asking for exactly 2, with our own rows sorted first, means the
+  --     helper can only ever claim its own fixtures.
   insert into public.ai_processing_queue (job_id, status, priority, next_retry_at)
-  select j.id, 'pending', 100,
+  select j.id, 'pending', 1000000,
          case j.source_id
            when 'future' then now() + interval '1 hour'
            when 'past'   then now() - interval '1 hour'
@@ -220,7 +232,7 @@ begin
   where j.source = '__nexa_assert';
 
   -- (1) v2 must skip the parked row and take the other two.
-  select count(*) into v_claimed from public.claim_ai_queue_items_v2(10);
+  select count(*) into v_claimed from public.claim_ai_queue_items_v2(2);
   if v_claimed <> 2 then
     delete from public.jobs where source = '__nexa_assert';
     return 'FAIL: claim_ai_queue_items_v2 claimed ' || v_claimed
@@ -237,14 +249,49 @@ begin
     return 'FAIL: parked row was claimed (status ' || coalesce(v_status,'null') || ')';
   end if;
 
-  -- (2) batch clamp: asking for 500 must not lock the whole queue. Nothing is
-  -- left claimable here, so the count is intentionally unused; the clamp itself is
-  -- asserted with a populated queue in scripts/verify-queue-migrations.mjs.
-  select count(*) into v_claimed from public.claim_ai_queue_items_v2(500);
-  delete from public.jobs where source = '__nexa_assert';
+  -- (2) the two due fixtures must now be 'processing' — i.e. the claim was real, not
+  -- merely counted.
+  select count(*) into v_claimed
+  from public.ai_processing_queue q
+  join public.jobs j on j.id = q.job_id
+  where j.source = '__nexa_assert' and q.status = 'processing';
+  if v_claimed <> 2 then
+    delete from public.jobs where source = '__nexa_assert';
+    return 'FAIL: expected 2 fixture rows in processing, found ' || v_claimed;
+  end if;
 
-  return 'PASS: claim_ai_queue_items_v2 skipped the parked row and claimed the '
-      || '2 due rows; finish_ai_queue_item left the parked row pending';
+  -- (3) finish_ai_queue_item must accept a row this caller claimed...
+  select new_status into v_status
+  from public.finish_ai_queue_item(
+    (select q.job_id from public.ai_processing_queue q
+       join public.jobs j on j.id = q.job_id
+      where j.source = '__nexa_assert' and q.status = 'processing'
+      limit 1), 'completed', 'verified', null, null);
+  if v_status is distinct from 'completed' then
+    delete from public.jobs where source = '__nexa_assert';
+    return 'FAIL: finish_ai_queue_item returned new_status ' || coalesce(v_status, 'null')
+        || ' for a row it should own (expected completed)';
+  end if;
+
+  -- (4) ...and must REFUSE the parked row, which it never moved to processing.
+  select claimed into v_claimed_bool
+  from public.finish_ai_queue_item(
+    (select q.job_id from public.ai_processing_queue q
+       join public.jobs j on j.id = q.job_id
+      where j.source = '__nexa_assert' and j.source_id = 'future'),
+    'completed', null, null, null);
+  if v_claimed_bool is distinct from false then
+    delete from public.jobs where source = '__nexa_assert';
+    return 'FAIL: finish_ai_queue_item accepted a row that was never claimed';
+  end if;
+
+  delete from public.jobs where source = '__nexa_assert';   -- queue rows cascade
+
+  -- The batch clamp (500 -> 50) is NOT asserted here: exercising it would claim up to 50
+  -- rows this helper does not own. It is asserted with its own fixtures, at extreme
+  -- priority, in scripts/verify-queue-migrations.mjs.
+  return 'PASS: claim_ai_queue_items_v2 skipped the parked row and claimed the 2 due rows; '
+      || 'finish_ai_queue_item completed an owned row and refused an unclaimed one';
 exception
   when others then
     delete from public.jobs where source = '__nexa_assert';
@@ -254,7 +301,10 @@ $fn$;
 
 comment on function public.assert_claim_function_v2() is
   'Staging verification helper for the two functions above. Deletes its own '
-  'fixtures; uses no transaction control because functions run atomically.';
+  'fixtures; uses no transaction control because functions run atomically. '
+  'Fixtures are inserted at priority 1000000 and the claim batch is sized to 2, so on a '
+  'queue that already contains pending work this helper can neither miscount foreign rows '
+  'nor mark them processing. Safe to re-run.';
 
 -- ---------------------------------------------------------------------------
 -- Grants. Restricted to service_role on purpose: ai_processing_queue is

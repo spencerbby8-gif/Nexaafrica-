@@ -22,14 +22,14 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { describe, expect, it, beforeAll } from "vitest";
+import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { jwt } from "../../scripts/staging-stack.mjs";
 import { createPersistenceSink } from "../../src/persistence/sink";
 import { createRestClient, buildIngestRunRow, type IngestRunCounts } from "../../src/persistence/supabase";
 import { resolveSourceEntry } from "../../src/ingest/sources-registry";
 import { mapRemoteOkJob } from "../../src/ingest/adapters";
 import { computeContentHash, classifyEligibility, type NormalizedJob } from "../../src/ingest/normalize";
-import { buildJobSlug } from "../../src/ingest/slug";
+import { buildJobSlug, buildUniqueJobSlug } from "../../src/ingest/slug";
 import { locateJsonArrayStart, scanJsonItems } from "../../src/ingest/feed-scan";
 import { claimQueueBatch, finishQueueItem } from "../../src/persistence/ai-queue";
 import type { ShadowJobResult } from "../../src/types";
@@ -122,6 +122,9 @@ describe.skipIf(!stackUp)("isolated staging: live feed → PostgREST → Postgre
         SUPABASE_URL: REST_URL,
         SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY,
         PERSIST_TO_SUPABASE: "on",
+        // Required by src/persistence/guard.ts: the flag alone never enables writes. The
+        // local stack is a plain origin (not *.supabase.co), so its identity is host:port.
+        ALLOWED_SUPABASE_PROJECT_REFS: new URL(REST_URL).host,
         INGEST_DB_BATCH_SIZE: "50",
         INGEST_DB_MAX_REQUESTS: "400",
       },
@@ -487,4 +490,162 @@ describe.skipIf(!stackUp)("bootstrap grant / role / column parity", () => {
     expect(out).toContain("BEFORE INSERT ON public.jobs");
     expect(out.includes("INSERT OR UPDATE"), "must match production, not the chain").toBe(false);
   });
+});
+
+// ──────────────────────────────────────────────────────────────────────────────
+// jobs.slug is `text not null unique` (001_init_schema.sql:31) and buildJobSlug is NOT
+// injective. This block exercises the REAL constraint rather than a mock, because that is
+// the difference between a test that passes and a bug that is fixed:
+//
+//   * the control proves PostgREST/Postgres rejects a second row with the same slug (409,
+//     jobs_slug_key) — the failure that made a real greenhouse run drop work;
+//   * the fix is proven through the production path (createPersistenceSink → writeJobPlans →
+//     resolveSlugs), not by calling resolveSlugs directly, so a regression in the WIRING fails
+//     too;
+//   * the replay proves the disambiguating suffix is deterministic in the job's identity: a
+//     second ingest of the same batch must not mint new slugs or new rows. That is exactly the
+//     property a `-2`/`-3` counter would have violated.
+describe.skipIf(!stackUp)("jobs.slug uniqueness against the real constraint", () => {
+  const SRC = "remoteok";
+  const marker = `slug-${Date.now()}`;
+
+  const row = (slug: string, sourceId: string, applyUrl: string) => ({
+    slug,
+    title: "Senior Platform Engineer",
+    company: `${marker} Ltd`,
+    description_md: "x",
+    apply_url: applyUrl,
+    // Must be an existing categories(slug) value: the FK is real, and this test is about
+    // proving a different constraint, not about inventing a category.
+    category: "engineering",
+    country: "United States",
+    employment_type: "full_time",
+    source: SRC,
+    source_id: sourceId,
+  });
+
+  const post = async (body: unknown[], headers: Record<string, string> = {}) =>
+    fetch(`${REST_URL}/jobs`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${SERVICE_KEY}`,
+        "Content-Type": "application/json",
+        Prefer: "return=representation",
+        ...headers,
+      },
+      body: JSON.stringify(body),
+    });
+
+  /**
+   * Two DIFFERENT listings whose title/company/country are identical, built on a synthetic
+   * title that is guaranteed absent from the database, so this test exercises ONLY the
+   * intra-batch mechanism. Cross-run collisions are the next test's job; conflating the two is
+   * what made the first version of this block assert the wrong count (it saw 2 disambiguations
+   * because items[0]'s real slug was already in the table from the previous block).
+   */
+  const collidingInput = () => {
+    const base = items[0]?.job;
+    if (!base) throw new Error("feed fixtures absent — the previous block did not populate items");
+    const job = (n: number, url: string) => ({
+      ...base,
+      title: `Colliding Title ${marker}`,
+      company: `${marker} Ltd`,
+      country: "United States",
+      source_id: `${marker}-p${n}`,
+      apply_url: url,
+    });
+    const jobs = [job(1, "https://one.invalid/job"), job(2, "https://two.invalid/job")];
+    return jobs.map((j) => ({ job: j, content_hash: hashOf(j), slug: buildJobSlug(j.title, j.company, j.country) }));
+  };
+
+  const mine = () =>
+    fetch(`${REST_URL}/jobs?source_id=in.(${marker}-p1,${marker}-p2)&select=slug,id,apply_url`, {
+      headers: { Authorization: `Bearer ${SERVICE_KEY}` },
+    }).then((r) => r.json());
+
+  afterAll(async () => {
+    if (!stackUp) return;
+    await fetch(`${REST_URL}/jobs?company=eq.${encodeURIComponent(`${marker} Ltd`)}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${SERVICE_KEY}` },
+    });
+  });
+
+  it("the control: Postgres really rejects a duplicate slug", async () => {
+    const a = await post([row(`${marker}-dup`, `${marker}-a`, "https://a.invalid/1")]);
+    expect([200, 201]).toContain(a.status);
+    const b = await post([row(`${marker}-dup`, `${marker}-b`, "https://b.invalid/2")]);
+    expect(b.status).toBe(409);
+    const body = await b.text();
+    // Assert the constraint BY NAME, so an unrelated 409 cannot make this pass.
+    expect(body).toMatch(/jobs_slug_key/);
+    expect(body).toMatch(/23505|duplicate key value/i);
+  });
+
+  it("resolveSlugs, in the production path, lands both jobs instead of rejecting one", async () => {
+    const input = collidingInput();
+    const before = input[0].slug;
+    expect(input[1].slug).toBe(before); // buildJobSlug cannot tell them apart
+
+    const r = await sinkRef!.persist(input);
+    expect(r.error, `persist error: ${r.error}`).toBeNull();
+    // Without step 2b this batch costs a failed statement plus one rejected row.
+    expect(r.conflicts, `conflicts=${r.conflicts} rejected=${r.rejected}`).toBe(0);
+    expect(r.persisted).toBe(2);
+    // Only the SECOND job needed a suffix; the first claimant keeps the readable slug.
+    expect(r.slugsDisambiguated).toBe(1);
+
+    const landed = await mine();
+    expect(landed.length).toBe(2);
+    const slugs = landed.map((x: { slug: string }) => x.slug);
+    expect(new Set(slugs).size, `slugs not unique: ${slugs.join(", ")}`).toBe(2);
+    expect(slugs).toContain(before);
+  });
+
+  it("re-ingesting the same batch does not mint new slugs or duplicate rows", async () => {
+    const first = await mine();
+    expect(first.length).toBe(2);
+
+    // Same batch, replayed. This is the property a `-2`/`-3` counter violates: the suffix comes
+    // from the job's identity, so a re-run resolves to the same slug and dedupes on
+    // (source, source_id) instead of writing a second row.
+    const r = await sinkRef!.persist(collidingInput());
+    expect(r.error, `persist error: ${r.error}`).toBeNull();
+    expect(r.slugsDisambiguated).toBe(1);
+
+    const second = await mine();
+    expect(second.length).toBe(2);
+    expect(second.map((x: { id: string }) => x.id).sort()).toEqual(first.map((x: { id: string }) => x.id).sort());
+    expect(second.map((x: { slug: string }) => x.slug).sort()).toEqual(
+      first.map((x: { slug: string }) => x.slug).sort(),
+    );
+  });
+
+  it("lands a job whose base slug was taken by an EARLIER run (the cross-run case)", async () => {
+    // This is the shape the ingest actually meets: the listing was already persisted in a
+    // previous slice, and a re-sighting under a different (source, source_id) has the same
+    // title/company/country. Without the slugOwners probe this row is rejected on jobs_slug_key
+    // — which is precisely what the first cut of the fix got wrong, so it is pinned here.
+    const taken = items[0];
+    const clone = { ...taken.job, source_id: `${marker}-xrun`, apply_url: `${taken.job.apply_url}?re=1` };
+    const r = await sinkRef!.persist([
+      { job: clone, content_hash: hashOf(clone), slug: buildJobSlug(clone.title, clone.company, clone.country) },
+    ]);
+    expect(r.error, `persist error: ${r.error}`).toBeNull();
+    expect(r.conflicts, `conflicts=${r.conflicts} rejected=${r.rejected}`).toBe(0);
+    expect(r.persisted).toBe(1);
+    expect(r.slugsDisambiguated).toBe(1);
+    const q = await fetch(`${REST_URL}/jobs?source_id=eq.${marker}-xrun&select=slug`, {
+      headers: { Authorization: `Bearer ${SERVICE_KEY}` },
+    });
+    const got = await q.json();
+    expect(got.length).toBe(1);
+    expect(got[0].slug).not.toBe(taken.slug); // it did NOT steal the existing row's slug
+    expect(got[0].slug).toBe(
+      buildUniqueJobSlug({
+        title: clone.title, company: clone.company, country: clone.country, apply_url: clone.apply_url,
+      }),
+    );
+  });
+
 });

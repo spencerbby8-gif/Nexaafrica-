@@ -52,13 +52,27 @@ const repoRoot = join(engineRoot, "..");
 // for a sandbox that has no root and no installable server, so it resolves the
 // client from a scratch directory outside the repo instead of bloating the PR.
 const TOOLING = join(repoRoot, "..", "pgtest");
-let Client;
-try {
-  ({ Client } = createRequire(join(TOOLING, "index.js"))("pg"));
-} catch {
-  console.error(`FATAL: node-postgres not resolvable from ${TOOLING}`);
-  console.error(`Fix: cd ${TOOLING} && npm install embedded-postgres pg`);
-  process.exit(2);
+let Client = null;
+/**
+ * Lazily resolved, and this is a fix rather than a tidy-up. Resolving `pg` at MODULE scope
+ * and calling process.exit(2) on failure killed the CI test run: the integration suite
+ * imports only jwt() from this file, so merely importing it to mint a token brought down the
+ * whole vitest process with "process.exit unexpectedly called with 2" when CI's runner has no
+ * scratch install of node-postgres. jwt() is pure HMAC over constants and needs no database
+ * client at all, so a missing pg must not be able to affect it. Anything that genuinely
+ * talks to Postgres (admin / pgRunning / up) still fails loudly — but only when called.
+ */
+function pgClient() {
+  if (!Client) {
+    try {
+      ({ Client } = createRequire(join(TOOLING, "index.js"))("pg"));
+    } catch {
+      console.error(`FATAL: node-postgres not resolvable from ${TOOLING}`);
+      console.error(`Fix: cd ${TOOLING} && npm install embedded-postgres pg`);
+      process.exit(2);
+    }
+  }
+  return Client;
 }
 const NATIVE = join(TOOLING, "node_modules", "@embedded-postgres", "linux-x64", "native");
 const BIN = join(NATIVE, "bin");
@@ -239,7 +253,7 @@ function sh(cmd, args, opts = {}) {
 }
 
 async function admin() {
-  const c = new Client({ host: "127.0.0.1", port: PGPORT, user: SUPER, database: DB });
+  const c = new (pgClient())({ host: "127.0.0.1", port: PGPORT, user: SUPER, database: DB });
   await c.connect();
   return c;
 }
@@ -259,7 +273,7 @@ async function applyFile(client, path) {
 // pg_isready here, so liveness is a real connection attempt.
 async function pgRunning() {
   try {
-    const c = new Client({ host: "127.0.0.1", port: PGPORT, user: SUPER, database: "postgres",
+    const c = new (pgClient())({ host: "127.0.0.1", port: PGPORT, user: SUPER, database: "postgres",
                            connectionTimeoutMillis: 1500 });
     await c.connect();
     await c.end();
@@ -297,7 +311,7 @@ async function up() {
 
   // fresh database every run: the chain must be reproducible from nothing
   {
-    const c = new Client({ host: "127.0.0.1", port: PGPORT, user: SUPER, database: "postgres" });
+    const c = new (pgClient())({ host: "127.0.0.1", port: PGPORT, user: SUPER, database: "postgres" });
     await c.connect();
     // DROP DATABASE ... WITH (FORCE) still returns 55006 when another session holds the
     // db in some states (a PostgREST pool from a previous run kept one connection open and

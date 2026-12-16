@@ -413,7 +413,11 @@ describe.skipIf(!stackUp)("isolated staging: live feed → PostgREST → Postgre
 // are the two places where a staging-only type difference would have produced a silently
 // ROUNDED value rather than an error.
 // ─────────────────────────────────────────────────────────────────────────────
-describe("bootstrap grant / role / column parity", () => {
+// skipIf like the suite above: these read the catalogue over psql against the stack, so on a
+// runner with no database they must SKIP, not attempt a connection. Forgetting this is
+// how a green local run turns into a red CI run — the rest of the file already gates
+// itself, and this block was added outside that gate on first write.
+describe.skipIf(!stackUp)("bootstrap grant / role / column parity", () => {
   // Catalogue reads need a real SQL session; the RestClient under test speaks PostgREST
   // HTTP, and PostgREST deliberately cannot see pg_roles / pg_trigger / has_table_privilege.
   // /usr/bin/psql is the system client (the embedded distribution ships no psql), and it is

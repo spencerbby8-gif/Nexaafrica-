@@ -561,7 +561,7 @@ describe.skipIf(!stackUp)("jobs.slug uniqueness against the real constraint", ()
   const mine = () =>
     fetch(`${REST_URL}/jobs?source_id=in.(${marker}-p1,${marker}-p2)&select=slug,id,apply_url`, {
       headers: { Authorization: `Bearer ${SERVICE_KEY}` },
-    }).then((r) => r.json());
+    }).then((r) => r.json() as Promise<Array<{ slug: string; id: string; apply_url: string }>>);
 
   afterAll(async () => {
     if (!stackUp) return;
@@ -572,7 +572,7 @@ describe.skipIf(!stackUp)("jobs.slug uniqueness against the real constraint", ()
   });
 
   it("the control: Postgres really rejects a duplicate slug", async () => {
-    const a = await post([row(`${marker}-dup`, `${marker}-a`, "https://a.invalid/1")]);
+    const a: Response = await post([row(`${marker}-dup`, `${marker}-a`, "https://a.invalid/1")]);
     expect([200, 201]).toContain(a.status);
     const b = await post([row(`${marker}-dup`, `${marker}-b`, "https://b.invalid/2")]);
     expect(b.status).toBe(409);
@@ -638,7 +638,7 @@ describe.skipIf(!stackUp)("jobs.slug uniqueness against the real constraint", ()
     const q = await fetch(`${REST_URL}/jobs?source_id=eq.${marker}-xrun&select=slug`, {
       headers: { Authorization: `Bearer ${SERVICE_KEY}` },
     });
-    const got = await q.json();
+    const got = (await q.json()) as Array<{ slug: string }>;
     expect(got.length).toBe(1);
     expect(got[0].slug).not.toBe(taken.slug); // it did NOT steal the existing row's slug
     expect(got[0].slug).toBe(

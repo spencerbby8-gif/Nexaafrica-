@@ -54,6 +54,19 @@ export interface SliceCounters {
   rejected: number;
   enqueued: number;
   error: string | null;
+  /**
+   * Rows the database rejected on a unique constraint, counted per row. Kept distinct from
+   * `rejected`, which is the app's parse/validation reject count: conflating them made a
+   * schema-level failure look like ordinary feed noise. 0 in the disabled path.
+   */
+  conflicts: number;
+  /** Duplicate (source, source_id) collapsed inside one batch before the upsert. */
+  dedupedInBatch: number;
+  /**
+   * Jobs whose slug was rewritten with a deterministic suffix because a different job claimed
+   * the same base. These are rows RECOVERED, not rows lost — see resolveSlugs in src/ingest/slug.ts.
+   */
+  slugsDisambiguated: number;
 }
 
 const empty = (requests = 0): SliceCounters => ({
@@ -65,6 +78,9 @@ const empty = (requests = 0): SliceCounters => ({
   rejected: 0,
   enqueued: 0,
   error: null,
+  conflicts: 0,
+  dedupedInBatch: 0,
+  slugsDisambiguated: 0,
 });
 
 export interface PersistenceSink {

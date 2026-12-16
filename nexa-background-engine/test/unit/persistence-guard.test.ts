@@ -156,7 +156,7 @@ describe("persistence guard — fail closed", () => {
         SUPABASE_SERVICE_ROLE_KEY: KEY,
         ALLOWED_SUPABASE_PROJECT_REFS: PRODUCTION_SUPABASE_PROJECT_REF,
       },
-      { source: "greenhouse" },
+      { source: "greenhouse-cloudflare" },
       (msg, extra) => logged.push([msg, extra]),
     );
     expect(sink.enabled).toBe(false);

@@ -64,15 +64,15 @@ node scripts/staging-stack.mjs up
 # 2.2 Schema parity vs production (production facts are recorded in the script)
 node scripts/staging-parity-diff.mjs local        # exit 0 == full parity
 
-# 2.3 Execute the staging migrations + assert the queue semantics
-node scripts/verify-queue-migrations.mjs          # 19/19 checks
+# 2.3 Execute the staging migrations + assert the queue semantics (needs 2.1 running)
+node scripts/verify-queue-migrations.mjs          # 17/17 checks, exit 2 if stack is down
 
 # 2.4 The real pipeline: live feed → Worker code → PostgREST → Postgres
 NEXA_STACK=1 npx vitest run test/integration      # 11 tests
 
 # 2.5 Everything
 npx tsc --noEmit -p tsconfig.json && npx tsc --noEmit -p tsconfig.test.json
-npx vitest run                                     # 17 files / 168 tests
+npx vitest run                                     # 20 files / 196 tests
 npx eslint .                                       # 0 errors
 node scripts/audit-cloudflare-envs.mjs --offline   # exit 0
 
@@ -91,18 +91,36 @@ node scripts/staging-stack.mjs down
   Supabase branch showing `MIGRATIONS_FAILED` since 2026-07-10. None of those objects is
   used by the ingestion pipeline, so the pipeline's own tables come up clean.
 - **2.2** Every production index, constraint, app function and RLS policy on the three
-  pipeline tables is reproduced (0 missing). The 5 extra indexes / 4 extra check
-  constraints reported are ones the chain creates that production has since dropped —
-  reported, not "fixed", because a bootstrap must not rewrite app schema decisions.
+  pipeline tables is reproduced (0 missing). Comparison is at **definition** level, not
+  name level: `pg_get_constraintdef` text is compared, with `ARRAY[...]` element order
+  normalised (production's `jobs_salary_period_check` lists the same five values in a
+  different order, which is not drift) and the normalisation reported when it is what
+  made something match. The 5 extra indexes / 4 extra check constraints are ones the
+  chain creates that production has since dropped — reported, not "fixed", because a
+  bootstrap must not rewrite app schema decisions.
+- **Why definitions matter:** production's `jobs_employment_type_check` allows exactly
+  `full_time, part_time, contract, freelance, consultant, temporary, internship,
+  unknown` — `'full-time'` is **rejected** (23514). A name-only diff could never have
+  shown that, and my own migration's self-test was broken by exactly this.
 - **2.3/2.4** Real execution, not mocks. Found and fixed defects that no type-checker
   or mock could surface: a nonexistent `finished_at` column; `jobs_source_source_id_unique`
   needing to be a **constraint** not a bare index; `ingest_runs.ran_at` missing from the
   chain; `categories('other')` missing from the seed while
   `lib/ingest/normalize.ts#classifyCategory` returns `'other'` (every unclassified job
-  would have failed FK 23503); `PGRST102 "All object keys must match"` because
-  `buildJobWritePlan` emitted conditional keys (`created_at`, `posted_at`), which fails
-  the **whole batch**; `revoke … from anon, authenticated` leaving functions callable by
-  anon through the implicit PUBLIC grant; `service_role` needing BYPASSRLS.
+  would have failed FK 23503); and, inside this PR's own migration, a self-test that
+  inserted `employment_type='full-time'` and `category='x'` — both valid against the
+  hand-written PGlite schema that used to run it, both **impossible** against the real
+  table. `verify-queue-migrations.mjs` now runs against the stack instead of PGlite,
+  which is also why it works in this 2 GB sandbox (the WASM build gets SIGKILLed at
+  startup, exit 137) and why there is only one harness to maintain. The Worker's own
+  `detectEmploymentType` emits the underscored vocabulary, so the pipeline was always
+  correct; the bug was in the test fixture, not the pipeline.
+
+  Other defects found only by execution: `PGRST102 "All object keys must match"`, because
+  `buildJobWritePlan` emitted conditional keys (`created_at`, `posted_at`) and a mixed
+  batch would have 400'd the **whole** upsert; `revoke … from anon, authenticated`
+  leaving the functions callable by anon through the implicit PUBLIC grant; and
+  `service_role` needing BYPASSRLS or every Worker write is 403.
 
 ---
 

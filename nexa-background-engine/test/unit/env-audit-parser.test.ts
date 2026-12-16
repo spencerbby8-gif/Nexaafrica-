@@ -11,12 +11,6 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..");
 
-type Audit = {
-  envs: Record<string, { vars: string[]; bindings: string[] }>;
-  seenBindings: number;
-  verdict: string;
-};
-
 function runAudit(): { out: string; code: number } {
   try {
     const out = execFileSync("node", [join(root, "scripts", "audit-cloudflare-envs.mjs"), "--offline"], {
@@ -55,8 +49,8 @@ describe("environment audit gate", () => {
 
   it("counts the declared variables per environment", () => {
     // Pinned from wrangler.toml as read by tomllib: dev 8, staging 11, production 6.
-    expect(out).toMatch(/\[dev\]\n  vars \(8\)/);
-    expect(out).toMatch(/\[staging\]\n  vars \(11\)/);
-    expect(out).toMatch(/\[production\]\n  vars \(6\)/);
+    expect(out).toMatch(/\[dev\]\n\s{2}vars \(8\)/);
+    expect(out).toMatch(/\[staging\]\n\s{2}vars \(11\)/);
+    expect(out).toMatch(/\[production\]\n\s{2}vars \(6\)/);
   });
 });

@@ -750,3 +750,28 @@ Ranking, cheapest first, all read-only-derived:
 
 Not chosen: writing to production as a test database — forbidden, and unnecessary given
 the local stack.
+
+## Second correction to earlier statements (2026-12-16)
+
+1. **"PGlite is a sufficiently isolated environment for migration verification" was
+   wrong.** PGlite ran the queue migrations against a *hand-written* schema and reported
+   19/19. Replaying the app's real migrations against a real PostgreSQL server turned up
+   two defects in this PR's own `assert_claim_function_v2()` that the fake schema could
+   not express: it inserted `employment_type='full-time'` (production's
+   `jobs_employment_type_check` allows only the 8 underscored values — 23514) and
+   `category='x'` (violates `jobs_category_fkey` — 23503). PGlite is additionally
+   unrunnable in a 2 GB sandbox (SIGKILL, exit 137). `scripts/verify-queue-migrations.mjs`
+   now runs against the stack: 17/17.
+2. **"0 missing objects" was measured on names, not definitions.** `staging-parity-diff.mjs`
+   now compares `pg_get_constraintdef` text with `ARRAY[...]` element order normalised and
+   reported; production's `jobs_salary_period_check` and the chain agree only after that
+   normalisation. The verdict is unchanged but is now earned, not assumed.
+3. **The connector's `execute_query` schema was misremembered** in earlier notes: it takes
+   `project_ref` + `query` only — there is no `read_only` parameter. The queries issued
+   were all `SELECT`s against `pg_*` catalogs, which is the real safeguard.
+
+Production catalog facts captured read-only on 2026-12-16 (three ingestion tables):
+45 indexes, 16 non-NOT-NULL constraints (definitions recorded in
+`scripts/staging-parity-diff.mjs`), 5 application functions, 1 RLS policy
+(`jobs`/`jobs are public`, `cmd=SELECT`, `qual=true` — so RLS does not restrict job
+reads; application code is the visibility boundary).

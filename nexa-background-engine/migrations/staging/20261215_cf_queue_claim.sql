@@ -178,6 +178,15 @@ comment on function public.finish_ai_queue_item(uuid, text, text, text, integer)
 --    description_md, apply_url, category, country, employment_type. Inventing a
 --    friendlier column set here would make the test pass on a schema production
 --    does not have.
+--
+--    The VALUES also have to satisfy the real CHECK and FOREIGN KEY constraints, not
+--    just the NOT NULL ones: category must be one of the 12 seeded category slugs
+--    (FK categories, else 23503) and employment_type must be one of the 8 underscored
+--    values production's jobs_employment_type_check allows
+--    (full_time, part_time, contract, freelance, consultant, temporary, internship,
+--    unknown) — read from pg_constraint on 2026-12-16, else 23514. Both were wrong in
+--    the first version of this file and were caught only by replaying the app's own
+--    migrations instead of a hand-written schema.
 -- ---------------------------------------------------------------------------
 create or replace function public.assert_claim_function_v2()
  returns text
@@ -196,9 +205,9 @@ begin
     (slug, title, company, description_md, apply_url, category, country,
      employment_type, source, source_id, is_active)
   values
-    ('__a-1','x','x','x','https://x.invalid/1','x','NG','full-time','__nexa_assert','future', true),
-    ('__a-2','x','x','x','https://x.invalid/2','x','NG','full-time','__nexa_assert','past',   true),
-    ('__a-3','x','x','x','https://x.invalid/3','x','NG','full-time','__nexa_assert','unset',  true);
+    ('__a-1','x','x','x','https://x.invalid/1','engineering','NG','full_time','__nexa_assert','future', true),
+    ('__a-2','x','x','x','https://x.invalid/2','engineering','NG','full_time','__nexa_assert','past',   true),
+    ('__a-3','x','x','x','https://x.invalid/3','engineering','NG','full_time','__nexa_assert','unset',  true);
 
   insert into public.ai_processing_queue (job_id, status, priority, next_retry_at)
   select j.id, 'pending', 100,

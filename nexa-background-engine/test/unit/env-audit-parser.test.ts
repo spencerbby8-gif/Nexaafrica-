@@ -48,9 +48,22 @@ describe("environment audit gate", () => {
   });
 
   it("counts the declared variables per environment", () => {
-    // Pinned from wrangler.toml as read by tomllib: dev 8, staging 11, production 6.
+    // Pinned from wrangler.toml as read by tomllib: dev 8, staging 12, production 6.
+    //
+    // Bumped on 2026-12-16 for ALLOWED_SUPABASE_PROJECT_REFS in STAGING ONLY, the env contract
+    // of src/persistence/guard.ts: PERSIST_TO_SUPABASE alone must never be able to enable
+    // writes, because a CLI `--var PERSIST_TO_SUPABASE:on` baked that flag into the live staging
+    // version while the repository said "off". Staging keeps the key EMPTY, so the deployed
+    // staging Worker cannot reach any project until someone edits this file.
+    //
+    // production stays at 6 on purpose: this Worker must not carry any Supabase variable in
+    // production (see the next test and scripts/audit-cloudflare-envs.mjs), so the guard's
+    // production branch can only ever be reached from the real production app, not from here.
+    //
+    // If you add a var, this gate is supposed to fail: it exists so a configuration change
+    // cannot be merged without being counted here.
     expect(out).toMatch(/\[dev\]\n\s{2}vars \(8\)/);
-    expect(out).toMatch(/\[staging\]\n\s{2}vars \(11\)/);
+    expect(out).toMatch(/\[staging\]\n\s{2}vars \(12\)/);
     expect(out).toMatch(/\[production\]\n\s{2}vars \(6\)/);
   });
 });

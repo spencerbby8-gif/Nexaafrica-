@@ -62,8 +62,18 @@ workers_dev = true
 # no isolated staging database exists yet — the Worker must never be pointed at
 # production. SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are SECRETS
 # (`wrangler secret put --env staging`), never vars, and are intentionally absent
-# from this file. Flipping PERSIST_TO_SUPABASE to "on" is the single switch.
-vars = { ENVIRONMENT = "staging", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000", INGEST_MAX_RECORDS_PER_SOURCE = "400", BUILD_ID = "staging-2026-12-15-1", PERSIST_TO_SUPABASE = "off", INGEST_DB_BATCH_SIZE = "50", INGEST_DB_MAX_REQUESTS = "400" }
+# from this file.
+#
+# Flipping PERSIST_TO_SUPABASE is NO LONGER "the single switch". It is necessary but
+# insufficient: src/persistence/guard.ts refuses every write unless the resolved project
+# ref also appears in ALLOWED_SUPABASE_PROJECT_REFS, and it hard-refuses the production
+# ref outside ENVIRONMENT=production. Reason: on 2026-12-16 the deployed staging Worker
+# was found running PERSIST_TO_SUPABASE="on" (a `--var` CLI override baked into the
+# version's bindings, which outlived the command) with both secrets bound — i.e. live and
+# authorised to write, stopped only because no hosted database was reachable (1016).
+# The empty list below is the fail-closed default; do not populate it until an approved,
+# isolated staging project exists.
+vars = { ENVIRONMENT = "staging", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000", INGEST_MAX_RECORDS_PER_SOURCE = "400", BUILD_ID = "staging-2026-12-16-guard-1", PERSIST_TO_SUPABASE = "off", ALLOWED_SUPABASE_PROJECT_REFS = "", INGEST_DB_BATCH_SIZE = "50", INGEST_DB_MAX_REQUESTS = "400" }
 [[env.staging.r2_buckets]]
 binding = "NEXA_OBJECTS"
 bucket_name = "nexa-dev-objects"
@@ -86,4 +96,11 @@ class_name = "ShadowIngestWorkflow"
 # =====================================================================
 [env.production]
 workers_dev = false
+# Production carries NO Supabase variable by design — no SUPABASE_URL/PERSIST_TO_SUPABASE and
+# deliberately no ALLOWED_SUPABASE_PROJECT_REFS either. That is asserted in
+# test/unit/env-audit-parser.test.ts ("production with no R2, no workflow and no Supabase
+# variable") and enforced by scripts/audit-cloudflare-envs.mjs, because this Worker must not be
+# able to reach the production database at all. The guard therefore refuses persistence here by
+# default (code `flag_off`); if production ingestion is ever wanted, the allowlist key has to be
+# added on purpose and that gate has to be consciously rewritten.
 vars = { ENVIRONMENT = "production", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000" }

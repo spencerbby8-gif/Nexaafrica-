@@ -23,12 +23,23 @@ import { enrichIntelligence } from "../ingest/enrich";
 import type { ShadowJobResult } from "../types";
 import type { SourceRegistryEntry } from "../ingest/sources-registry";
 import { ingestRunLabelFor } from "./source-vocabulary";
+import { decidePersistence } from "./guard";
 
 export interface SinkEnv {
   SUPABASE_URL?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
-  /** "on"/"1" to write; absent means R2-only. */
+  /** Necessary but NOT sufficient: see src/persistence/guard.ts. Absent means R2-only. */
   PERSIST_TO_SUPABASE?: string;
+  /**
+   * The fail-closed control. Persistence is refused unless the resolved project ref /
+   * host:port appears in this comma-separated list. Deliberately unset in wrangler.toml,
+   * so `PERSIST_TO_SUPABASE=on` alone can never start writing — which is exactly the
+   * drift that happened on the deployed staging Worker on 2026-12-16.
+   */
+  ALLOWED_SUPABASE_PROJECT_REFS?: string;
+  /** Additions to the built-in production denylist. */
+  NEXA_FORBIDDEN_SUPABASE_PROJECT_REFS?: string;
+  ENVIRONMENT?: string;
   INGEST_DB_BATCH_SIZE?: string;
   /** Hard ceiling on PostgREST requests for one run. */
   INGEST_DB_MAX_REQUESTS?: string;
@@ -64,11 +75,6 @@ export interface PersistenceSink {
   readonly totalRequests: () => number;
 }
 
-function onFlag(v: string | undefined): boolean {
-  const s = (v ?? "").trim().toLowerCase();
-  return s === "on" || s === "1" || s === "true" || s === "yes";
-}
-
 export function createPersistenceSink(
   env: SinkEnv,
   entry: Pick<SourceRegistryEntry, "source">,
@@ -77,11 +83,14 @@ export function createPersistenceSink(
   const url = (env.SUPABASE_URL ?? "").trim();
   const key = (env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim();
 
-  if (!onFlag(env.PERSIST_TO_SUPABASE)) {
-    return disabled("PERSIST_TO_SUPABASE is not on");
-  }
-  if (!url || !key) {
-    return disabled("SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY not bound");
+  // Fail-closed authorisation, in ONE place. `reason` is a machine code (flag_off,
+  // allowlist_unset, forbidden_ref, …) and never contains a URL, a ref or a key value —
+  // SUPABASE_URL is a secret_text binding on the deployed Worker, so its hostname is
+  // treated as secret too. `hostFingerprint` allows correlation without disclosure.
+  const decision = decidePersistence(env);
+  if (!decision.enabled) {
+    log("persistence refused", { code: decision.reason, host: decision.hostFingerprint, kind: decision.hostKind });
+    return disabled(decision.reason, decision.detail);
   }
 
   let label: string;
@@ -132,6 +141,13 @@ export function createPersistenceSink(
             note: r.conflictNote ?? "",
           });
         }
+        if (r.slugsDisambiguated > 0) {
+          // Not a degradation: these are jobs that WOULD have been rejected on jobs_slug_key
+          // and were written instead. Counted separately from `conflicts` on purpose — mixing
+          // recovered rows into the lost-row counter is how a silent data-loss bug reads as
+          // healthy.
+          log("slugs disambiguated", { source: label, count: r.slugsDisambiguated });
+        }
         return {
           requests: r.requests,
           persisted: r.persisted,
@@ -140,6 +156,11 @@ export function createPersistenceSink(
           materiallyChanged: r.materiallyChanged,
           rejected: r.rejected,
           enqueued: r.enqueued,
+          // Row-level diagnostics, surfaced rather than logged-only so the workflow instance
+          // output and the audit row can carry them. `error` stays null for these: see below.
+          conflicts: r.conflicts,
+          dedupedInBatch: r.dedupedInBatch,
+          slugsDisambiguated: r.slugsDisambiguated,
           // Deliberately null for row-level conflicts. lib/ingest/run.ts sets
           // `result.ok = true` once its loop completes (line 414) and records per-row
           // failures only in `rejected` — `error`/`ok:false` are reserved for a run that
@@ -179,11 +200,13 @@ export function createPersistenceSink(
   };
 }
 
-function disabled(reason: string): PersistenceSink {
+function disabled(reason: string, detail = ""): PersistenceSink {
   const noop = empty();
   return {
     enabled: false,
-    reason,
+    // `reason` is the stable machine code; `detail` is prose for humans. Keeping the code
+    // separate is what lets a test assert WHY a run refused instead of matching a sentence.
+    reason: detail ? `${reason}: ${detail}` : reason,
     async persist() {
       return noop;
     },

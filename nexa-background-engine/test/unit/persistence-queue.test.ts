@@ -91,6 +91,9 @@ function fakeClient(opts: {
   const upserts: JsonPayload[][] = [];
   const client: RestClient = {
     requests: 0,
+    reserve() {
+      // no-op in the fake: the real client uses this to guarantee the audit write
+    },
     async select() {
       return [];
     },

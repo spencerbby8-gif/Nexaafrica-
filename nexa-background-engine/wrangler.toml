@@ -48,6 +48,15 @@ class_name = "ShadowIngestWorkflow"
 # (requires CLOUDFLARE_ACCOUNT_ID and `wrangler secret put INTERNAL_API_TOKEN --env staging`)
 # =====================================================================
 [env.staging]
+# REQUIRED, and it was missing. Without a per-environment name, wrangler falls back to the
+# top-level `name = "nexa-background-engine"`, so `npm run deploy:staging` would have
+# CREATED A SECOND WORKER instead of updating the one that exists. The account has exactly
+# one script, `nexa-background-engine-staging`, and both workflows
+# (nexa-shadow-ingest, nexa-test-object-lifecycle) are registered against THAT script_name
+# (GET /accounts/{id}/workflows, read-only, 2026-12-16). Deploying under a new name would
+# have left the registered workflows pointing at the old script and silently orphaned the
+# staging pipeline. Production keeps the unqualified name (see [env.production]).
+name = "nexa-background-engine-staging"
 workers_dev = true
 # Supabase integration (Stage 3): PERSIST_TO_SUPABASE is deliberately "off" because
 # no isolated staging database exists yet — the Worker must never be pointed at

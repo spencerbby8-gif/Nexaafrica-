@@ -333,6 +333,14 @@ export type JsonPayload = object;
 
 export interface RestClient {
   readonly requests: number;
+  /**
+   * Guarantee room for `n` more requests, even if the run has already spent its
+   * budget. Used ONLY for the ingest_runs audit row: the first staging run proved
+   * that a starved budget refuses exactly the write you cannot afford to lose,
+   * leaving a failed ingest with no record that it ever happened (the same silent
+   * pipeline failure the app's 2026-12-12 recovery sprint was about).
+   */
+  reserve(n: number): void;
   select<T>(table: string, q: PostgrestQuery): Promise<T[]>;
   upsert<T>(table: string, rows: JsonPayload[], o: WriteOptions): Promise<T[]>;
   insert<T>(table: string, rows: JsonPayload[], o: WriteOptions): Promise<T[]>;
@@ -353,14 +361,17 @@ export function createRestClient(cfg: SupabasePersistenceConfig): RestClient {
   const base = cfg.url.replace(/\/+$/, "");
   const doFetch = cfg.fetchImpl ?? fetch;
   let requests = 0;
+  // Mutable so the audit write can be reserved below; the configured value stays the
+  // ceiling for everything else.
+  let ceiling = Math.max(1, cfg.maxRequests);
 
   async function call<T>(
     path: string,
     init: RequestInit,
   ): Promise<{ data: T; status: number; errorText: string | null }> {
-    if (requests >= cfg.maxRequests) {
+    if (requests >= ceiling) {
       throw new PersistenceBudgetError(
-        `PostgREST request budget exhausted (${cfg.maxRequests}); aborting before an unbounded write`,
+        `PostgREST request budget exhausted (${ceiling}); aborting before an unbounded write`,
       );
     }
     requests++;
@@ -393,6 +404,10 @@ export function createRestClient(cfg: SupabasePersistenceConfig): RestClient {
   return {
     get requests() {
       return requests;
+    },
+
+    reserve(n: number) {
+      ceiling = Math.max(ceiling, requests + Math.max(1, n));
     },
 
     async select<T>(table: string, q: PostgrestQuery): Promise<T[]> {
@@ -489,6 +504,17 @@ export interface PersistResult {
   rejected: number;
   /** Jobs whose queue row was created/reset. */
   enqueued: number;
+  /**
+   * Duplicate (source, source_id) pairs found inside a SINGLE batch, collapsed before the
+   * upsert. NOT an ingest_runs column, purely a diagnostic. Feeds contain their own
+   * repeats (the live himalayas feed does), and an uncollapsed duplicate makes Postgres
+   * raise 21000 for the WHOLE statement, taking every valid row in that batch with it.
+   */
+  dedupedInBatch: number;
+  /** Rows lost to a unique-constraint conflict (jobs_slug_key / 21000), counted per row. */
+  conflicts: number;
+  /** Text of the last conflict, for logging. NOT ingest_runs.error: see below. */
+  conflictNote: string | null;
   requests: number;
   /** True when trust columns were left untouched because no provider was wired. */
   trustSkipped: boolean;
@@ -523,6 +549,9 @@ export async function persistJobs(
     materiallyChanged: 0,
     rejected: 0,
     enqueued: 0,
+    dedupedInBatch: 0,
+    conflicts: 0,
+    conflictNote: null,
     requests: client.requests,
     trustSkipped: !trustProvider,
   };
@@ -552,27 +581,86 @@ export async function persistJobs(
     }
   }
 
-  // 2. Upsert jobs in batches against the real unique constraint
-  //    UNIQUE NULLS NOT DISTINCT (source, source_id).
-  for (const chunk of batchByRowShape(plans, batchSize)) {
-    await client.upsert<{ id: string }>(
-      "jobs",
-      chunk.map((c) => c.plan.row as JsonPayload),
-      { onConflict: "source,source_id", returnRepresentation: false },
-    );
-    // Counted from the dedup plan, which is authoritative for intent: a row with
-    // no prior match is an insert, a match with a different hash is a material
-    // change, anything else is a refresh (the app counts all three as "inserted"
-    // because its upsert returns a row; `persisted` below keeps that parity).
-    for (const c of chunk) {
-      out.persisted += 1;
-      if (c.plan.outcome === "inserted") out.inserted += 1;
-      else if (c.plan.outcome === "materially_changed") out.materiallyChanged += 1;
-      else out.refreshed += 1;
+  // 2. Collapse duplicate (source, source_id) inside this batch.
+  //    Found by a real himalayas run: the feed returns the same listing twice in one
+  //    page, and Postgres raises 21000 ("ON CONFLICT DO UPDATE command cannot affect row
+  //    a second time") for the WHOLE statement — one duplicate cost the slice every job
+  //    in it. Keeping the last occurrence matches "most recent sighting wins".
+  const uniquePlans: typeof plans = [];
+  const seenKey = new Set<string>();
+  for (let i = plans.length - 1; i >= 0; i--) {
+    const key = `${plans[i].plan.row.source}\u0000${plans[i].input.job.source_id}`;
+    if (seenKey.has(key)) {
+      out.dedupedInBatch += 1;
+      continue;
     }
+    seenKey.add(key);
+    uniquePlans.unshift(plans[i]);
   }
 
-  return finalizeQueue(client, family, plans, out, nowIso, batchSize);
+  // 3. Upsert against the real constraint UNIQUE NULLS NOT DISTINCT (source, source_id),
+  //    degrading to per-row writes when a batch fails on a constraint.
+  //
+  //    Why degradation is required and not optional: an upsert of 50 rows is ONE
+  //    statement, so a single row violating a DIFFERENT unique index — jobs_slug_key —
+  //    fails all 50. Observed on a real greenhouse run: `Key (slug)=
+  //    (customer-engineering-manager-cloudflare-worldwide) already exists`, because
+  //    buildJobSlug(title, company, country) is not unique across two different listings
+  //    with the same title/company/country. The application's own ingest writes one row
+  //    per request and does `result.rejected += 1; continue` (lib/ingest/run.ts:373-377),
+  //    so it loses only the colliding job. Bisecting reproduces that per-row outcome
+  //    while keeping batch cost for the normal case. A row that still fails alone is
+  //    counted rejected — same as the app — and the run continues.
+  let lastWriteError: string | null = null;
+  const landed: typeof plans = [];
+  const isConflict = (m: string) => /23505|21000|duplicate key value|cannot affect row/i.test(m);
+
+  const writeChunk = async (chunk: typeof plans): Promise<void> => {
+    if (chunk.length === 0) return;
+    try {
+      await client.upsert<{ id: string }>(
+        "jobs",
+        chunk.map((c) => c.plan.row as JsonPayload),
+        { onConflict: "source,source_id", returnRepresentation: false },
+      );
+      // Counted from the dedup plan, which is authoritative for intent: a row with
+      // no prior match is an insert, a match with a different hash is a material
+      // change, anything else is a refresh (the app counts all three as "inserted"
+      // because its upsert returns a row; `persisted` below keeps that parity).
+      for (const c of chunk) {
+        out.persisted += 1;
+        if (c.plan.outcome === "inserted") out.inserted += 1;
+        else if (c.plan.outcome === "materially_changed") out.materiallyChanged += 1;
+        else out.refreshed += 1;
+      }      landed.push(...chunk);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (chunk.length > 1 && isConflict(msg)) {
+        lastWriteError = msg.slice(0, 200);
+        const mid = Math.ceil(chunk.length / 2);
+        await writeChunk(chunk.slice(0, mid));
+        await writeChunk(chunk.slice(mid));
+        return;
+      }
+      if (chunk.length === 1 && isConflict(msg)) {
+        lastWriteError = msg.slice(0, 200);
+        out.rejected += 1;   // parity with the app's `rejected += 1; continue`
+        out.conflicts += 1;
+        return;
+      }
+      throw e;              // budget / auth / network: abort the slice as before
+    }
+  };
+
+  for (const chunk of batchByRowShape(uniquePlans, batchSize)) {
+    await writeChunk(chunk);
+  }
+  if (lastWriteError) out.conflictNote = lastWriteError;
+
+  // Only rows that actually exist may be enqueued: ai_processing_queue.job_id has a real
+  // FK to jobs(id) with ON DELETE CASCADE, so queueing a row whose jobs upsert was
+  // rejected on jobs_slug_key would be a 23503 and a wasted request.
+  return finalizeQueue(client, family, landed, out, nowIso, batchSize);
 }
 
 /** Queue upserts, failed-row reset and material-change re-verification. */

@@ -91,7 +91,13 @@ export function createPersistenceSink(
     return disabled(e instanceof Error ? e.message : String(e));
   }
 
-  const maxRequests = Math.max(1, Math.min(45, Number.parseInt(env.INGEST_DB_MAX_REQUESTS ?? "40", 10) || 40));
+  // The previous expression was Math.min(45, configured), which silently ignored any
+  // configured value above 45: wrangler.toml ships INGEST_DB_MAX_REQUESTS=400 while the
+  // effective ceiling stayed 45. A 400-record / 30-slice staging run therefore spent the
+  // whole budget on writes and the LAST request refused was the ingest_runs audit row —
+  // an ingest that failed with no record that it ran. Upper bound is now generous but
+  // finite, so a typo cannot produce an unbounded write loop either.
+  const maxRequests = Math.max(1, Math.min(2000, Number.parseInt(env.INGEST_DB_MAX_REQUESTS ?? "40", 10) || 40));
   const batchSize = Math.max(1, Math.min(100, Number.parseInt(env.INGEST_DB_BATCH_SIZE ?? "50", 10) || 50));
   const client: RestClient = createRestClient({
     url,
@@ -118,6 +124,14 @@ export function createPersistenceSink(
         }));
         const r = await persistJobs(client, label, inputs, { batchSize });
         requests = r.requests;
+        if (r.conflicts > 0 || r.dedupedInBatch > 0) {
+          log("persistence degraded", {
+            source: label,
+            conflicts: r.conflicts,
+            dedupedInBatch: r.dedupedInBatch,
+            note: r.conflictNote ?? "",
+          });
+        }
         return {
           requests: r.requests,
           persisted: r.persisted,
@@ -126,6 +140,12 @@ export function createPersistenceSink(
           materiallyChanged: r.materiallyChanged,
           rejected: r.rejected,
           enqueued: r.enqueued,
+          // Deliberately null for row-level conflicts. lib/ingest/run.ts sets
+          // `result.ok = true` once its loop completes (line 414) and records per-row
+          // failures only in `rejected` — `error`/`ok:false` are reserved for a run that
+          // THREW. Marking a 370-of-400 run as failed would make Worker audit rows mean
+          // something different from app audit rows. The degradation is still visible:
+          // logged here with its count and the last conflict text.
           error: null,
         };
       } catch (e) {
@@ -141,6 +161,11 @@ export function createPersistenceSink(
 
     async finish(counts, startedAtIso, error) {
       try {
+        // The audit row is the run's only durable outcome, so it is exempt from the
+        // write budget. Without this a budget-exhausted run is invisible in
+        // ingest_runs — verified by the first real staging run, whose greenhouse and
+        // wwr-sales rows were missing for exactly this reason.
+        client.reserve(2);
         const row = buildIngestRunRow(label, `${label}@${startedAtIso}`, counts, startedAtIso, error);
         const r = await recordIngestRun(client, row);
         requests = client.requests;

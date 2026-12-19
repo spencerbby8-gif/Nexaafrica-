@@ -163,8 +163,8 @@ check(
 await q("update public.ai_processing_queue set status='pending' where job_id=$1", [parkedId]);
 const c2 = await q("select job_id from public.claim_ai_queue_items(10)");
 check(
-  "the app's existing claim_ai_queue_items DOES claim the parked row (why v2 exists)",
-  c2.map((r) => r.job_id).includes(parkedId),
+  "the legacy compatibility RPC also skips parked rows",
+  !c2.map((r) => r.job_id).includes(parkedId),
 );
 
 // ── 3. finish_ai_queue_item contract + ownership ───────────────────────────
@@ -288,6 +288,18 @@ check(
   con?.contype === "u" && /nulls not distinct/i.test(nulls?.indexdef ?? ""),
   `contype=${con?.contype ?? "absent"}`,
 );
+
+// Fresh staging only: consume a small daily limit inside the rolled-back transaction.
+await q("insert into public.ai_queue_daily_budget(day_utc,reserved,request_limit) values ((now() at time zone 'UTC')::date,0,2) on conflict(day_utc) do update set reserved=0,request_limit=2");
+const reserve = "select public.reserve_queue_request(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'fixture','fixture','fixture')";
+await q(reserve);
+await q(reserve);
+await q("savepoint exhausted");
+let refused = false;
+try { await q(reserve); } catch (error) { refused = String(error).includes("Queue daily request limit reached"); }
+await q("rollback to exhausted");
+check("daily budget refuses an independent third run", refused);
+check("anonymous callers cannot reserve spend", !(await q("select has_function_privilege('anon','public.reserve_queue_request(uuid,uuid,uuid,text,text,text)','execute') as allowed"))[0].allowed);
 
 await q("rollback");
 await db.end();

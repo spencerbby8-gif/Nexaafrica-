@@ -20,6 +20,14 @@ class ReplayTests(unittest.TestCase):
         config.start()
         self.addCleanup(config.stop)
 
+    def test_reject_remote_before_io(self):
+        for key, value in [('API', 'https://project.supabase.co'),
+                           ('DB_URL', validator.DB_URL + '?host=hosted.invalid'),
+                           ('ADMIN_URL', 'postgresql://postgres:postgres@hosted.invalid:54322/postgres')]:
+            with patch.object(validator, key, value), patch.object(validator, 'wait_for_stack') as wait:
+                self.assertEqual(validator.run(), 1)
+                wait.assert_not_called()
+
     def blocked(self, name):
         self.assertEqual(validator.run(), 1)
         report = json.loads(self.artifact.read_text())

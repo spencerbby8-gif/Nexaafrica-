@@ -58,22 +58,9 @@ class_name = "ShadowIngestWorkflow"
 # staging pipeline. Production keeps the unqualified name (see [env.production]).
 name = "nexa-background-engine-staging"
 workers_dev = true
-# Supabase integration (Stage 3): PERSIST_TO_SUPABASE is deliberately "off" because
-# no isolated staging database exists yet — the Worker must never be pointed at
-# production. SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are SECRETS
-# (`wrangler secret put --env staging`), never vars, and are intentionally absent
-# from this file.
-#
-# Flipping PERSIST_TO_SUPABASE is NO LONGER "the single switch". It is necessary but
-# insufficient: src/persistence/guard.ts refuses every write unless the resolved project
-# ref also appears in ALLOWED_SUPABASE_PROJECT_REFS, and it hard-refuses the production
-# ref outside ENVIRONMENT=production. Reason: on 2026-12-16 the deployed staging Worker
-# was found running PERSIST_TO_SUPABASE="on" (a `--var` CLI override baked into the
-# version's bindings, which outlived the command) with both secrets bound — i.e. live and
-# authorised to write, stopped only because no hosted database was reachable (1016).
-# The empty list below is the fail-closed default; do not populate it until an approved,
-# isolated staging project exists.
-vars = { ENVIRONMENT = "staging", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000", INGEST_MAX_RECORDS_PER_SOURCE = "400", BUILD_ID = "staging-2026-12-16-guard-1", PERSIST_TO_SUPABASE = "off", ALLOWED_SUPABASE_PROJECT_REFS = "", INGEST_DB_BATCH_SIZE = "50", INGEST_DB_MAX_REQUESTS = "400" }
+# Staging is pinned to the separate nexa-staging project. Credentials are secrets.
+# Production uses wrangler.release.toml only; the default production target is inert.
+vars = { ENVIRONMENT = "staging", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000", INGEST_MAX_RECORDS_PER_SOURCE = "400", BUILD_ID = "staging-2026-12-19-ledger-1", PERSIST_TO_SUPABASE = "on", ALLOWED_SUPABASE_PROJECT_REFS = "kvqldixbjdtrdfsxbdgz", INGEST_DB_BATCH_SIZE = "50", INGEST_DB_MAX_REQUESTS = "400" }
 [[env.staging.r2_buckets]]
 binding = "NEXA_OBJECTS"
 bucket_name = "nexa-dev-objects"

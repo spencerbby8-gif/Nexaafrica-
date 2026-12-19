@@ -486,8 +486,24 @@ def extract_user_id(payload: dict[str, Any]) -> str | None:
     return None
 
 
+def local_targets_only() -> bool:
+    # libpq query arguments (host/hostaddr/service) override a URL authority.
+    # Accept only the exact CLI loopback DSNs; never send test credentials remotely.
+    import re
+    if API not in ("http://127.0.0.1:54321", "http://localhost:54321"):
+        return False
+    if any(os.getenv(k) for k in ("PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE")):
+        return False
+    return all(re.fullmatch(r"postgres(?:ql)?://postgres:[A-Za-z0-9._~-]+@(?:127\.0\.0\.1|localhost):54322/postgres", dsn)
+               for dsn in (DB_URL, ADMIN_URL))
+
+
 def main() -> int:
     os.makedirs(ARTIFACT_DIR, exist_ok=True)
+
+    if not local_targets_only():
+        check("local targets only", False, "refusing non-local or ambiguous Supabase connection")
+        return report(1)
 
     if not ANON_KEY:
         check("SUPABASE_ANON_KEY is available", False,

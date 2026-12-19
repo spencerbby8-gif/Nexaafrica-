@@ -51,6 +51,13 @@ export function validateApplyUrl(raw: string): string | null {
     return 'apply_url must be http(s)'
   }
 
+  // Validate the parsed authority before any ATS query-string shortcut.
+  // WHATWG canonicalizes decimal, octal and shortened IPv4 literals here.
+  const host = u.hostname.toLowerCase().replace(/\.$/, '')
+  if (u.username || u.password || u.port || !host.includes('.') || host.includes(':') ||
+      /^\d+(?:\.\d+){3}$/.test(host) || /(?:^|\.)(?:local|localhost|internal|home|lan)$/.test(host) ||
+      Array.from(raw).some(c => c === '\\' || c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)) return 'apply_url requires a public web hostname'
+
   // Allow Greenhouse and other ATS that encode job ID in query param (e.g. ?gh_jid=7954688)
   // This is critical: many companies (Stripe, Airbnb) use company domain /jobs/search?gh_jid=...
   const jobIdQueryParams = ['gh_jid', 'ghjid', 'id', 'job_id', 'posting', 'p', 'jobId', 'job']

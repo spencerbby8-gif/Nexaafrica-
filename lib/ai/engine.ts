@@ -1,3 +1,4 @@
+import { withQueueLedger } from './request-budget'
 import { runWithProviderBudget } from "./provider-budget"
 import { isProviderResult, shouldDeferReverification, retryOutcome } from './queue-policy'
 import { createServiceClient } from "@/lib/supabase/service"
@@ -80,7 +81,7 @@ export async function enrichJobWithAI(
     // swallowed ProviderBudgetError the engine would keep claiming queue items
     // and "processing" them with no provider result, spending nothing yet
     // reporting progress — and the caller would never learn it was over budget.
-    if ((e as any)?.name === 'ProviderBudgetError') throw e
+    if (['ProviderBudgetError','PilotBudgetError'].includes((e as any)?.name)) throw e
     console.warn(`[enrichJobWithAI] verifyJobReal failed for job ${job.id}:`, e instanceof Error ? e.message.slice(0,200) : String(e).slice(0,200))
     bundle = {}
   }
@@ -493,11 +494,13 @@ export async function processAIQueue(
     // Atomic claim: the conditional UPDATE only succeeds while the row is
     // still pending, so chained invocations or an overlapping cron can
     // never double-process the same job.
+    const lease = new Date().toISOString()
     const { data: claimed } = await supabase
       .from("ai_processing_queue")
-      .update({ status: "processing", started_at: new Date().toISOString(), last_attempt_at:new Date().toISOString(), outcome:"processing", attempts: item.attempts + 1 })
+      .update({ status: "processing", started_at: lease, last_attempt_at:new Date().toISOString(), outcome:"processing", attempts: item.attempts + 1 })
       .eq("id", item.id)
       .eq("status", "pending")
+      .eq("attempts", item.attempts)
       .select("id")
     if (!claimed || claimed.length === 0) { skippedClaim++; return }
     await traceEvent(supabase, item.job_id, "claimed", { attempt: item.attempts + 1 })
@@ -505,7 +508,7 @@ export async function processAIQueue(
     try {
       const { data: job } = await supabase.from("jobs").select("*").eq("id", item.job_id).maybeSingle()
       if (!job) {
-        await supabase.from("ai_processing_queue").update({ status: "failed", error: "Job not found", completed_at: new Date().toISOString() }).eq("id", item.id)
+        await supabase.from("ai_processing_queue").update({ status: "failed", error: "Job not found", completed_at: new Date().toISOString() }).eq("id", item.id).eq("status", "processing").eq("started_at", lease)
         await traceEvent(supabase, item.job_id, "failed", { reason: "Job not found", attempt: item.attempts + 1 })
         failed++
         return
@@ -521,7 +524,7 @@ export async function processAIQueue(
             status: "completed", outcome:"rejected", next_retry_at:null,
             completed_at: new Date().toISOString(),
             error: `Rejected: ${decision.reason} [${decision.gate}]`
-          }).eq("id", item.id)
+          }).eq("id", item.id).eq("status", "processing").eq("started_at", lease)
           // [M3] Write the admission verdict back to the jobs row so rejected
           // jobs stop looking eligible in public lists: Africa/work-auth
           // rejections become restricted (mirrors the region-lock gate and
@@ -570,17 +573,6 @@ export async function processAIQueue(
         // job failure. Verifier layers absorb the refusal into an empty bundle,
         // so the budget counter (not the exception) is the reliable signal.
         if (options.budget && options.budget.spent >= options.budget.cap) {
-          await supabase.from("ai_processing_queue").update({
-            status: "pending",
-            started_at: null,
-            last_attempt_at: null,
-            next_retry_at: null,
-            error: "Deferred: provider request budget exhausted (no provider call was made)",
-          }).eq("id", item.id)
-          await traceEvent(supabase, item.job_id, "deferred", {
-            reason: "Provider request budget exhausted; no provider call was made",
-            attempt: item.attempts + 1,
-          })
           throw Object.assign(new Error("provider request budget exhausted"), { name: "ProviderBudgetError" })
         }
         const attempts=item.attempts+1
@@ -750,7 +742,7 @@ export async function processAIQueue(
             error: exhausted ? `Rejected: JAI upsert failed after ${attempts} attempts (${upsertErr.message?.slice(0,200)})` : `JAI upsert failed (${upsertErr.message?.slice(0,200)}). Retry #${attempts} scheduled.`,
             completed_at: exhausted ? new Date().toISOString() : null,
             next_retry_at: exhausted ? null : retryAt,
-          }).eq("id", item.id)
+          }).eq("id", item.id).eq("status", "processing").eq("started_at", lease)
           await traceEvent(supabase, item.job_id, exhausted ? "failed" : "retried", {
             reason: `JAI upsert failed (${upsertErr.message?.slice(0,120)})`,
             attempt: attempts,
@@ -798,7 +790,7 @@ export async function processAIQueue(
       // Ungrounded second-opinion overwrites are disabled. A source-backed review must be separately audited.
 
       // ── Mark queue item as completed ──────────────────────────────────
-      const {error:completeError}=await supabase.from("ai_processing_queue").update({ status: "completed", outcome:"persisted", error:null, next_retry_at:null, completed_at: new Date().toISOString() }).eq("id", item.id)
+      const {error:completeError}=await supabase.from("ai_processing_queue").update({ status: "completed", outcome:"persisted", error:null, next_retry_at:null, completed_at: new Date().toISOString() }).eq("id", item.id).eq("status", "processing").eq("started_at", lease)
       if(completeError)throw new Error("Could not persist completion")
       await traceEvent(supabase, item.job_id, "completed", {
         provider: (intelligence as any).modelVersion?.split(":")[0] || null,
@@ -814,21 +806,24 @@ export async function processAIQueue(
       // back to `pending` (so the work is not lost), stop the pool, and let the
       // refusal propagate so the caller sees an honest "exhausted" result.
       const budgetExhausted =
-        (e as any)?.name === 'ProviderBudgetError' ||
+        ['ProviderBudgetError','PilotBudgetError'].includes((e as any)?.name) ||
         (options.budget !== undefined && options.budget.spent >= options.budget.cap)
       if (budgetExhausted) {
         await supabase.from("ai_processing_queue").update({
           status: "pending",
           started_at: null,
+          attempts: item.attempts,
           last_attempt_at: null,
           next_retry_at: null,
-          error: "Deferred: provider request budget exhausted (no provider call was made)",
-        }).eq("id", item.id)
+          error: "Deferred: provider request budget exhausted or unavailable",
+        }).eq("id", item.id).eq("status", "processing").eq("started_at", lease)
         await traceEvent(supabase, item.job_id, "deferred", {
-          reason: "Provider request budget exhausted; no provider call was made",
+          reason: "Provider request budget unavailable or exhausted",
           attempt: (item as any).attempts + 1,
         })
-        throw e
+        budgetStop = true
+        deferred++
+        return
       }
       const error = e instanceof Error ? e.message : String(e)
       const attempts = (item as any).attempts + 1
@@ -840,7 +835,7 @@ export async function processAIQueue(
         attempts,
         completed_at: exhausted ? new Date().toISOString() : null,
         next_retry_at: exhausted ? null : retryAt,
-      }).eq("id", item.id)
+      }).eq("id", item.id).eq("status", "processing").eq("started_at", lease)
       await traceEvent(supabase, item.job_id, exhausted ? "failed" : "retried", { reason: error.slice(0, 200), attempt: attempts })
       failed++
       consecutiveItemFailures++
@@ -898,23 +893,11 @@ export async function processAIQueue(
     await Promise.all(workers)
   }
 
-  if (options.budget) {
-    try {
-      await runWithProviderBudget(options.budget, runWorkers)
-    } catch (e) {
-      // A ProviderBudgetError means the cap was reached mid-run. That is not a
-      // failure of the queue: stop claiming, leave the rest pending, and report
-      // how much work was deferred so the operator sees an honest number.
-      if ((e as any)?.name !== 'ProviderBudgetError') throw e
-      budgetStop = true
-      deferred = Math.max(0, queueItems.length - cursor)
-    }
-  } else {
-    await runWorkers()
-  }
+  const budget = options.budget
+  await withQueueLedger(() => budget ? runWithProviderBudget(budget, runWorkers) : runWorkers())
 
   // Log final stats
-  deferred = Math.max(deferred, queueItems.length - claimed)
+  deferred += Math.max(0, queueItems.length - claimed)
 
   const budgetSnapshot = options.budget?.snapshot() ?? null
   console.log(JSON.stringify({ scope: "ai_engine", event: "queue_done", processed, failed, skippedClaim, claimed, maxRecords: cap, deferred, budgetStop, circuitTripped: consecutiveItemFailures >= 12, concurrency, elapsedMs: Date.now() - loopStart, providerBudget: budgetSnapshot }))

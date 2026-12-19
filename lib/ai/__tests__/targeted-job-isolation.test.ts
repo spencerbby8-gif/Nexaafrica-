@@ -150,7 +150,7 @@ vi.mock('@/lib/supabase/service', () => {
   return {
     createServiceClient: () => ({
       from: (t: string) => makeQuery(t),
-      rpc: async () => ({ data: null, error: null }),
+      rpc: async (name: string, args: any) => ({ data: name === 'reserve_queue_request' ? args.p_request_id : null, error: null }),
     }),
   }
 })
@@ -411,3 +411,5 @@ describe('a single-target budget is sufficient and safe', () => {
     expect(state.claimedJobIds).toEqual([])
   })
 })
+
+vi.mock('@/lib/ai/public-page', () => ({ publicPage: (url: string, init: RequestInit) => fetch(url, init) }))

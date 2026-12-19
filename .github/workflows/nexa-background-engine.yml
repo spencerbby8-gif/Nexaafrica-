@@ -87,6 +87,9 @@ jobs:
           fi
           echo "production dry-run has no R2/Workflow bindings (expected)"
 
+      - name: Bundle private scheduled release without deploying
+        run: npx wrangler deploy --dry-run --config wrangler.release.toml
+
       - name: Local Workflows + R2 end-to-end verification
         # Runs the Worker under `wrangler dev --env dev` with a writable
         # WRANGLER_HOME, triggers the real Workflow through the local

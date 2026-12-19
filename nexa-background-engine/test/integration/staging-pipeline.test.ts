@@ -277,7 +277,7 @@ describe.skipIf(!stackUp)("isolated staging: live feed → PostgREST → Postgre
     expect(back.some((b) => b.source === FAMILY)).toBe(true);
   });
 
-  it("v2 honours next_retry_at while the app's function ignores it", async () => {
+  it("v2 and the legacy compatibility RPC both honour next_retry_at", async () => {
     const c = client();
     const seeded = await resetQueueRows(c, 4);
     expect(seeded.length).toBe(4);
@@ -299,7 +299,7 @@ describe.skipIf(!stackUp)("isolated staging: live feed → PostgREST → Postgre
     expect(v2.items.some((i) => i.job_id === pending[0].job_id), "parked row must not be claimed").toBe(false);
 
     const legacy = await c.rpc<{ job_id: string }[]>("claim_ai_queue_items", { batch_size: 50 });
-    expect(legacy.some((i) => i.job_id === pending[0].job_id), "the app's function is the one that ignores backoff").toBe(true);
+    expect(legacy.some((i) => i.job_id === pending[0].job_id), "the compatibility RPC cannot bypass retry parking").toBe(false);
   });
 
   it("records a failure with backoff, and ownership cannot be assumed twice", async () => {

@@ -1,21 +1,38 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { activeProviderBudget } from './provider-budget'
 import { randomUUID } from 'node:crypto'
-const context = new AsyncLocalStorage<{runId:string}>()
+const context = new AsyncLocalStorage<{runId:string;queue?:boolean}>()
 export class PilotBudgetError extends Error { constructor() {super('Pilot request budget unavailable or exhausted');this.name='PilotBudgetError'} }
 export function withPilotBudget<T>(runId:string,work:()=>Promise<T>):Promise<T> {return context.run({runId},work)}
+// A pilot already has an operator-defined job allowlist and a durable cap.
+export function withQueueLedger<T>(work: () => Promise<T>): Promise<T> {
+  return context.getStore() ? work() : context.run({ runId: randomUUID(), queue: true }, work)
+}
+
 export async function reserveModelRequest(input:{jobId?:string;provider:string;model:string;agentId:string}) {
- const id=randomUUID(),runId=context.getStore()?.runId
- if(!runId)return {id,runId:null}
- if(!input.jobId)throw new PilotBudgetError()
- const {createServiceClient}=await import('@/lib/supabase/service')
- const {error}=await createServiceClient().rpc('reserve_pilot_request',{p_run_id:runId,p_request_id:id,p_job_id:input.jobId,p_provider:input.provider,p_model:input.model,p_agent_id:input.agentId})
- if(error)throw new PilotBudgetError()
- return {id,runId}
+  const id = randomUUID(), scope = context.getStore()
+  if (!scope) return { id, runId: null }
+  try {
+    if (!input.jobId) throw new Error('missing job')
+    const { createServiceClient } = await import('@/lib/supabase/service')
+    const { data, error } = await createServiceClient().rpc(scope.queue ? 'reserve_queue_request' : 'reserve_pilot_request', {
+      p_run_id: scope.runId, p_request_id: id, p_job_id: input.jobId,
+      p_provider: input.provider, p_model: input.model, p_agent_id: input.agentId,
+    })
+    if (error || data !== id) throw new Error('unconfirmed reservation')
+    return { id, runId: scope.queue ? id : scope.runId }
+  } catch {
+    if (!scope.queue) throw new PilotBudgetError()
+    activeProviderBudget()?.release()
+    throw Object.assign(new Error('Queue provider budget unavailable or exhausted'), { name: 'ProviderBudgetError' })
+  }
 }
 export async function finishModelRequest(reservation:{id:string;runId:string|null},outcome:'success'|'failure',errorType?:string) {
  if(!reservation.runId)return
+ try {
  const {createServiceClient}=await import('@/lib/supabase/service')
  const {error}=await createServiceClient().from('ai_model_requests').update({outcome,finished_at:new Date().toISOString(),error_type:errorType||null}).eq('id',reservation.id)
- if(error)console.error(JSON.stringify({scope:'request_ledger',event:'outcome_write_failed',requestId:reservation.id}))
+ if(error)throw error
+ } catch { console.error(JSON.stringify({scope:'request_ledger',event:'outcome_write_failed',requestId:reservation.id})) }
  // Reservation remains counted even when outcome recording fails.
 }

@@ -14,7 +14,7 @@
  * bindings wrangler derives from wrangler.toml (via `wrangler deploy --dry-run --json`, no
  * network, no upload). It then asserts the safety invariants independently of that diff:
  *
- *   - PERSIST_TO_SUPABASE must not be "on" in staging
+ *   - Staging persistence requires the dedicated staging project and both secrets
  *   - if it is, ALLOWED_SUPABASE_PROJECT_REFS must be non-empty and must not contain a ref
  *     that resolves to the production project (guard.ts is the enforcement; this is the alarm)
  *
@@ -192,7 +192,12 @@ for (const n of names) {
 const problems = [];
 const persistOn = String(live.PERSIST_TO_SUPABASE ?? "").trim().toLowerCase();
 if (persistOn === "on" || persistOn === "1" || persistOn === "true" || persistOn === "yes") {
-  problems.push(`PERSIST_TO_SUPABASE is "${live.PERSIST_TO_SUPABASE}" on the deployed ${ENV_NAME} Worker; the repository default is off`);
+  if (ENV_NAME !== "staging" || live.ENVIRONMENT !== "staging" || live.ALLOWED_SUPABASE_PROJECT_REFS !== "kvqldixbjdtrdfsxbdgz") {
+    problems.push("Persistence is permitted only on the pinned staging project");
+  }
+  for (const name of ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "INTERNAL_API_TOKEN"]) {
+    if (!liveSecretNames.includes(name)) problems.push(`missing staging secret binding: ${name}`);
+  }
   const allow = String(live.ALLOWED_SUPABASE_PROJECT_REFS ?? "").trim();
   if (!allow) problems.push("allowlist is empty, so guard.ts will refuse every write even with the flag on (fail-closed OK, but the flag should still be off)");
   if (allow.split(/[,\s]+/).filter(Boolean).includes(PRODUCTION_REF)) {

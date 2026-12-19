@@ -1,6 +1,7 @@
+import { resolveLimits as runtimeLimits } from "../lib/config";
 // B1 Shadow Ingest Workflow.
 //
-// Manual-only authenticated shadow pipeline that runs the Worker's ingestion
+// Scheduled and authenticated shadow pipeline that runs the Worker's ingestion
 // port against real feeds with database writes disabled by default. It:
 //
 //   1. fetch-feed       — fetches the feed URL(s) (1 external subrequest per
@@ -104,6 +105,8 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       maxRecordsPerSource: envRecordCap(env.INGEST_MAX_RECORDS_PER_SOURCE),
       ...(params.sliceLimits as Partial<SliceLimits> | undefined),
     });
+    limits.maxRecordsPerSource = Math.min(limits.maxRecordsPerSource, envRecordCap(env.INGEST_MAX_RECORDS_PER_SOURCE) ?? 400);
+    const retry = { retries: { limit: Math.min(5, Math.floor(runtimeLimits(env).maxStepRetries)), delay: 60000, backoff: "exponential" as const } };
     const budget: InstanceBudgetState = {
       externalSubrequests: 0,
       cfSubrequests: 0,
@@ -158,7 +161,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     }
 
     const fetchStepStart = Date.now();
-    const fetchResult = await step.do("fetch-feed", async () => {
+    const fetchResult = await step.do("fetch-feed", retry, async () => {
       if (params.preSplit) {
         // Pre-split mode: the raw payload has already been split into individual
         // item JSON files in R2 by an offline script. Read the manifest instead
@@ -192,6 +195,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       if (allUrls.length === 1) {
         // Single-page feed — store raw payload as-is.
         const res = await fetch(allUrls[0], {
+          redirect: "manual",
           headers: {
             Accept: entry.feedKind === "json" ? "application/json" : "application/rss+xml, application/xml",
             "User-Agent": "Nexa Africa Job Aggregator (shadow-ingest)",
@@ -237,6 +241,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       const allItems: unknown[] = [];
       for (const url of allUrls) {
         const res = await fetch(url, {
+          redirect: "manual",
           headers: {
             Accept: "application/json",
             "User-Agent": "Nexa Africa Job Aggregator (shadow-ingest)",
@@ -357,6 +362,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
 
       const sliceResult: ShadowSliceResult = await step.do(
         sliceStepName,
+        retry,
         async () => {
           if (preSplit) {
             // Pre-split mode: read a batch of item files from R2.
@@ -639,7 +645,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     };
 
     const summaryStepStart = Date.now();
-    const audit = await step.do("write-summary", async () => {
+    const audit = await step.do("write-summary", retry, async () => {
       let result = { runRecorded: false, requests: dbRequests, error: dbTotals.error };
       // Audit row inside the same durable step: it is retried with the summary and
       // replayed from cache, so a resumed instance cannot write a second row (the
@@ -650,7 +656,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
         const rec = await sink.finish(
           {
             fetched: totalItems,
-            inserted: dbTotals.persisted,
+            inserted: dbTotals.inserted,
             skipped: dbTotals.refreshed,
             rejected: dbTotals.rejected,
             truncated: 0,
@@ -678,6 +684,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     if (summary.supabase && audit) Object.assign(summary.supabase, audit);
     stepTimings.push({ name: "write-summary", wallMs: Date.now() - summaryStepStart });
 
+    if (audit?.error) throw new Error("Persistence failed; inspect the private run summary");
     logger.info("shadow ingest complete", {
       source: entry.source,
       items: totalItems,

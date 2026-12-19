@@ -390,7 +390,7 @@ export function createRestClient(cfg: SupabasePersistenceConfig): RestClient & {
       const res = await doFetch(`${base}${path}`, {
         ...init,
         signal: ctrl.signal,
-        redirect: "error",
+        redirect: "manual",
         headers: {
           apikey: cfg.serviceRoleKey,
           Authorization: `Bearer ${cfg.serviceRoleKey}`,

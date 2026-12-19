@@ -351,13 +351,13 @@ async function up() {
   // the exposure that file exists to close.
   const perDir = [];
   for (const dir of MIGRATIONS_DIRS.filter((d) => d !== STAGING_DIR)) {
-    if (!existsSync(dir)) { perDir.push({ dir, missing: true }); continue; }
+    if (!existsSync(dir)) throw new Error(`Missing migration directory: ${dir}`);
     const files = readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
     const results = [];
     for (const f of files) {
       const err = await applyFile(client, join(dir, f));
       results.push({ file: f, ok: !err, error: err });
-      if (err) console.log(`  FAIL ${f} :: ${err}`);
+      if (err) throw new Error(`Migration failed: ${f} :: ${err}`);
     }
     perDir.push({ dir, files: results });
     const failed = results.filter((r) => !r.ok);
@@ -377,13 +377,13 @@ async function up() {
 
   // migrations/staging LAST: it is the only directory that knows production's grant shape.
   for (const dir of MIGRATIONS_DIRS.filter((d) => d === STAGING_DIR)) {
-    if (!existsSync(dir)) { perDir.push({ dir, missing: true }); continue; }
+    if (!existsSync(dir)) throw new Error(`Missing migration directory: ${dir}`);
     const files = readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
     const results = [];
     for (const f of files) {
       const err = await applyFile(client, join(dir, f));
       results.push({ file: f, ok: !err, error: err });
-      if (err) console.log(`  FAIL ${f} :: ${err}`);
+      if (err) throw new Error(`Migration failed: ${f} :: ${err}`);
     }
     perDir.push({ dir, files: results });
     const failed = results.filter((r) => !r.ok);

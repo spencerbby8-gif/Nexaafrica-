@@ -1,20 +1,4 @@
-// NEXA background engine -- Phase 1 Cloudflare Worker entrypoint.
-//
-// Responsibilities (this phase only):
-//   - GET  /healthz  (public, harmless) : liveness + binding presence.
-//   - POST /internal/v1/trigger/test-object-lifecycle (auth required): starts the
-//     harmless test workflow (write/read/delete a test object in dev R2).
-//     Idempotent: replaying the same Idempotency-Key returns the existing
-//     instance's REAL status (200, "alreadyTriggered": true) instead of an
-//     error or a fabricated success.
-//   - GET  /internal/v1/workflows/:id (auth required): inspect instance status
-//     via Cloudflare's WorkflowInstance.status() API.
-//
-// Architecture rules honored:
-//   - Vercel / Supabase / the existing DB-backed AI queue are NOT touched here.
-//   - R2 is development-only (dev/staging bindings); production has none yet.
-//   - No scraping, no AI workloads, no cron, no production data migration.
-
+import { decidePersistence } from "./persistence/guard";
 import { TestObjectLifecycleWorkflow } from "./workflows/test-object-lifecycle";
 import { ShadowIngestWorkflow } from "./workflows/shadow-ingest";
 import type { TestObjectParams, ShadowIngestParams } from "./types";
@@ -38,6 +22,20 @@ function limiter(env: Env): Semaphore {
 }
 
 export default {
+  async scheduled(event: ScheduledController, env: Env): Promise<void> {
+    if (!env.NEXA_SHADOW_WORKFLOW) throw new Error("missing ingest workflow");
+    if (env.ENVIRONMENT === "production" && !decidePersistence(env).enabled) {
+      throw new Error("scheduled production persistence is not authorized");
+    }
+    // Stagger sources to avoid concurrent writers; redelivery reuses the same ID.
+    const slot = Math.floor(event.scheduledTime / 3600000);
+    const source = ["wwr-sales", "remoteok", "himalayas", "remotive", "greenhouse-cloudflare"][slot % 5];
+    const id = `shadow-cron-${slot}-${source}`;
+    const { snapshot } = await createOrGetInstance(env.NEXA_SHADOW_WORKFLOW as Workflow<never>, id, { source });
+    console.info(JSON.stringify({ event: "scheduled_ingest", id, status: snapshot.status }));
+    if (["errored", "terminated"].includes(snapshot.status)) throw new Error(`failed workflow ${id}`);
+  },
+
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const limits = resolveLimits(env);

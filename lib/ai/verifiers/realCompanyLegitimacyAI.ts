@@ -1,3 +1,4 @@
+import { publicPage } from '@/lib/ai/public-page'
 import type { Job } from "@/lib/types"
 import { cleanDescription } from "@/lib/cleanDescription"
 import { aiGateway } from "../gateway"
@@ -11,7 +12,7 @@ export async function verifyCompanyLegitimacyAI(job: Job) {
   try {
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 8000)
-    const res = await fetch(job.apply_url, {
+    const res = await publicPage(job.apply_url, {
       headers: { "User-Agent": "Nexa Company Verifier" },
       signal: controller.signal,
     })

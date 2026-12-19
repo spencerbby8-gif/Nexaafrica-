@@ -252,10 +252,16 @@ const priv = (await q(
 check("new functions are not callable by anon (PUBLIC revoked explicitly, not just the two roles)",
   !priv.v2 && !priv.fin && !priv.asrt, JSON.stringify(priv));
 check("Worker can claim and finish but not run destructive fixtures", priv.svc && priv.finish && !priv.helper);
-check(
-  "app functions keep production's ACL (anon callable) — faithful reproduction, not silent tightening",
-  priv.appv2 === true && priv.apprs === true,
-);
+check("legacy queue functions reject anonymous callers", !priv.appv2 && !priv.apprs);
+const grants = await q(`
+  select signature from unnest(array[
+    'public.claim_ai_queue_items(integer)', 'public.reset_stuck_ai_queue()',
+    'public.claim_ai_queue_items_v2(integer)',
+    'public.finish_ai_queue_item(uuid,text,text,text,integer,timestamptz)'
+  ]) as signatures(signature)
+  where has_function_privilege('authenticated', signature, 'execute')
+     or not has_function_privilege('service_role', signature, 'execute')`);
+check("queue RPCs require service access", grants.length === 0, JSON.stringify(grants));
 
 // ── 8. Crash recovery via the app's own function ─────────────────────────
 await q(

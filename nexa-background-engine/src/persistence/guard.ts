@@ -107,26 +107,21 @@ export function fingerprint(value: string): string {
   return h.toString(16).padStart(8, "0");
 }
 
-/**
- * Identity of the target database, or null when it cannot be established.
- *
- * A `https://<ref>.supabase.co` / `.supabase.global` URL yields the project ref, which is what
- * an operator puts in an allowlist. Anything else yields `host:port`, so a self-hosted or
- * tunnelled PostgREST can still be allowlisted explicitly — but it can never be enabled by
- * default, because `host:port` will not be in a list nobody wrote.
- */
-export function hostIdentity(rawUrl: string): { kind: GuardDecision["hostKind"]; id: string } | null {
-  let u: URL;
+/** Match the entire raw origin before URL normalization can erase userinfo,
+ * path traversal, control characters or alternate IP spellings. No custom DNS.
+ * Only the explicitly selected local integration harness may use loopback. */
+export function hostIdentity(rawUrl: string, localTest = false): { kind: GuardDecision["hostKind"]; id: string } | null {
+  if (localTest && rawUrl === "http://127.0.0.1:55331") {
+    return { kind: "origin", id: "127.0.0.1:55331" };
+  }
+  if (!/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.supabase\.(?:co|global)(?::443)?\/?$/i.test(rawUrl)) return null;
   try {
-    u = new URL(rawUrl);
+    const url = new URL(rawUrl);
+    if (url.protocol !== "https:" || url.port || url.username || url.password) return null;
+    return { kind: "supabase", id: url.hostname.split(".")[0] };
   } catch {
     return null;
   }
-  const m = /^([a-z0-9][a-z0-9-]*)\.supabase\.(co|global)$/i.exec(u.hostname);
-  if (m) return { kind: "supabase", id: m[1].toLowerCase() };
-  if (!u.hostname) return null;
-  const port = u.port ? `:${u.port}` : u.protocol === "https:" ? ":443" : u.protocol === "http:" ? ":80" : "";
-  return { kind: "origin", id: `${u.hostname.toLowerCase()}${port}` };
 }
 
 function parseList(v: string | undefined): string[] {
@@ -152,8 +147,8 @@ export function decidePersistence(env: GuardEnv): GuardDecision {
   const url = (env.SUPABASE_URL ?? "").trim();
   if (!url) return off("url_unbound", "SUPABASE_URL is not bound");
 
-  const host = hostIdentity(url);
-  if (!host) return off("url_unparseable", "SUPABASE_URL is not a parseable absolute URL");
+  const host = hostIdentity(url, env.ENVIRONMENT === "local-test");
+  if (!host) return off("url_unparseable", "SUPABASE_URL is not an approved database origin");
 
   const fp = fingerprint(host.id);
 

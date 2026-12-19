@@ -107,6 +107,7 @@ export interface SlugOwnerRow {
 }
 
 export interface ExistingJobRow {
+  slug?: string;
   /** Needed to re-emit created_at unchanged: see the PGRST102 note in buildJobWritePlan. */
   created_at?: string | null;
   id: string;
@@ -591,7 +592,7 @@ export async function persistJobs(
   const ids = inputs.map((i) => i.job.source_id);
   const family = jobsSourceFor(inputs);
   const existingRows = await client.select<ExistingJobRow>("jobs", {
-    select: "id,source_id,first_seen_at,refresh_count,content_hash,created_at",
+    select: "id,slug,source_id,first_seen_at,refresh_count,content_hash,created_at",
     filters: { source: `eq.${family}` },
     in: { column: "source_id", values: ids },
   });
@@ -667,6 +668,7 @@ export async function persistJobs(
       source_id: c.input.job.source_id,
     })),
     slugOwners,
+    new Map(existingRows.filter((r) => r.slug).map((r) => [slugOwnershipKey(family, r.source_id), r.slug!])),
   );
   for (let i = 0; i < uniquePlans.length; i++) {
     const next = resolved.get(i);

@@ -101,33 +101,15 @@ alter table public.ingest_runs alter column ok drop default;
 alter table public.ingest_runs alter column created_at drop not null;
 
 -- ── 4. trigger identifier parity ────────────────────────────────────────────
--- This is a REAL semantic drift, not a naming one, and it took the switch to
--- pg_get_triggerdef() text to see it:
---
---   production  CREATE TRIGGER trg_set_posted_at_default BEFORE INSERT ON public.jobs ...
---   app chain   CREATE TRIGGER jobs_set_posted_at_default BEFORE INSERT OR UPDATE ON ...
---
--- Different NAME and different EVENT. Consequence of the event difference: in production a
--- later UPDATE that clears posted_at leaves it NULL, while on this stack the same UPDATE
--- would silently re-default it to now(). Any test that refreshed a job and compared
--- posted_at would then pass locally and behave differently in production.
---
--- Production is the schema authority, so staging mirrors production's form. PostgreSQL has
--- no ALTER TRIGGER ... RENAME, hence drop + recreate. The guard makes it re-runnable.
---
--- REPORTED, NOT FIXED HERE: the app's own migration file still says INSERT OR UPDATE, so a
--- fresh production deploy from that chain would reintroduce the update-time default. That is
--- an app-schema decision for the PR description, not something this staging file should
--- silently overrule.
+-- Both definitions are INSERT-only. Rename just the known historical trigger;
+-- the existence of an unrelated trigger must never authorize a DROP.
 do $$
 begin
-  if exists (select 1 from pg_trigger t join pg_class c on c.oid = t.tgrelid
-              join pg_namespace n on n.oid = c.relnamespace
-             where n.nspname = 'public' and c.relname = 'jobs'
-               and t.tgname <> 'trg_set_posted_at_default' and not t.tgisinternal) then
-    execute 'drop trigger jobs_set_posted_at_default on public.jobs';
-    execute $trg$create trigger trg_set_posted_at_default before insert on public.jobs
-             for each row execute function public.set_posted_at_default()$trg$;
+  if exists (select from pg_trigger where tgrelid='public.jobs'::regclass
+             and tgname='jobs_set_posted_at_default' and not tgisinternal)
+     and not exists (select from pg_trigger where tgrelid='public.jobs'::regclass
+                     and tgname='trg_set_posted_at_default') then
+    alter trigger jobs_set_posted_at_default on public.jobs rename to trg_set_posted_at_default;
   end if;
 end $$;
 

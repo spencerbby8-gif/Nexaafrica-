@@ -347,3 +347,22 @@ describe('slug parity: app lib/slug.ts vs Worker src/ingest/slug.ts', () => {
     expect([...appOut.entries()]).toEqual([...engineOut.entries()])
   })
 })
+
+describe('published slug parity', () => {
+  const job = { title: 'Engineer', company: 'Acme', country: 'Kenya', apply_url: 'https://example.org', source: 'greenhouse', source_id: '1' }
+  for (const [name, api] of [['app', appSlug], ['worker', engineSlug]] as const) {
+    it(`${name} preserves the published URL after title and apply URL changes`, () => {
+      const saved = new Map([[api.slugOwnershipKey(job.source, job.source_id), 'old-role-abc123']])
+      const jobs = [job, { ...job, source_id: '2' }]
+      expect([...api.resolveSlugs(jobs, new Map(), saved).values()]).toEqual(['old-role-abc123', 'engineer-acme-kenya'])
+    })
+    it(`${name} handles a taken base and shared apply URLs`, () => {
+      const jobs = [job, { ...job, source_id: '2' }, job]
+      const owners = new Map([['engineer-acme-kenya', 'other']])
+      const slugs = api.resolveSlugs(jobs, owners)
+      expect(slugs.get(0)).toBe(api.buildUniqueJobSlug(job))
+      expect(slugs.get(1)).not.toEqual(slugs.get(0))
+      expect(slugs.get(2)).toEqual(slugs.get(0))
+    })
+  }
+})

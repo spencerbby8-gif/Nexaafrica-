@@ -113,6 +113,23 @@ afterEach(() => {
 });
 
 describe("guard refusal ⇒ zero Supabase requests, measured", () => {
+  it.each([
+    "ftp://ref.supabase.co", "http://ref.supabase.co", "https://ref.supabase.co:8443",
+    "https://user@ref.supabase.co", "https://ref.supabase.co/../", "https://ref.supabase.co?x",
+    "https://ref.supabase.co#fragment", "https://ref.supabase.co.attacker.invalid",
+    "http://127.0.0.1:55331", "https://[::1]", "https://169.254.169.254", "https://db.internal",
+  ])("rejects %s before sending credentials", async (url) => {
+    startRecorder();
+    const sink = createPersistenceSink({
+      ENVIRONMENT: "staging", PERSIST_TO_SUPABASE: "on", SUPABASE_URL: url,
+      SUPABASE_SERVICE_ROLE_KEY: DUMMY_KEY,
+      ALLOWED_SUPABASE_PROJECT_REFS: `ref,127.0.0.1:55331,${new URL(url).hostname}:443`,
+    }, ENTRY, () => {});
+    expect(sink.enabled).toBe(false);
+    await drive(sink);
+    expect(calls).toEqual([]);
+  });
+
   it("the incident shape: flag on + key bound + production URL + staging env + EMPTY allowlist → nothing sent", () => {
     startRecorder();
     const logs: Array<[string, unknown]> = [];
@@ -221,7 +238,7 @@ describe("guard refusal ⇒ zero Supabase requests, measured", () => {
       ENTRY,
       () => {},
     );
-    expect(sink.reason).toContain("allowlist_denied");
+    expect(sink.reason).toContain("url_unparseable");
     await drive(sink);
     // The credential-bearing request is the thing that must not happen at all.
     expect(calls).toEqual([]);

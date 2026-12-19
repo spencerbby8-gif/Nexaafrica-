@@ -23,18 +23,8 @@ export function buildJobSlug(title: string, company: string, country: string): s
 // collapse to one slug, the '-' join blurs field boundaries (buildJobSlug('A B','C','D') ===
 // buildJobSlug('A','B C','D')), and the 80-char per-field cap collides long titles.
 //
-// WHAT THE APP STILL DOES: lib/ingest/run.ts:373-377 catches the resulting 23505 and counts the
-// job `rejected` — one row per request, so a collision costs only that job. That behaviour is
-// UNCHANGED here: these are new exports, deliberately not wired into run.ts, because changing
-// what slug the app writes is a data decision (slug is a public URL) needing sign-off.
-//
-// READ THIS BEFORE WIRING IT IN: the background Worker now disambiguates on write. If the app
-// later re-ingests one of those listings, it recomputes the UN-suffixed base slug and upserts it
-// onto the row the Worker renamed — colliding with whichever job holds the base, so the app
-// rejects a row that is already in the database, correctly keyed under a different slug. The
-// durable fix is to make lib/ingest/run.ts call resolveSlugs([job]) with an ownership probe, at
-// which point both writers agree.
-// ─────────────────────────────────────────────────────────────────────────────
+// Both app ingestion paths and the Worker probe ownership before writing.
+// A refresh keeps its published URL even if title, location or apply URL changes.
 /** Control character that slugify can never emit, so field boundaries survive the hash. */
 export const SLUG_FIELD_SEP = '\u001f'
 
@@ -102,28 +92,26 @@ export function slugOwnershipKey(source: string, sourceId: string): string {
 export function resolveSlugs(
   jobs: (SlugIdentity & SlugOwnershipKey)[],
   owners: Map<string, string> = new Map(),
+  published: Map<string, string> = new Map(),
 ): Map<number, string> {
-  const bases = jobs.map((j) => buildJobSlug(j.title, j.company, j.country))
-  const ownerOfBase = new Map<string, string>() // base -> ownership key of the first claimant
+  const claimed = new Map(owners)
+  const stable = published
+  for (const [key, slug] of stable) claimed.set(slug, key)
   const out = new Map<number, string>()
-
-  for (let i = 0; i < jobs.length; i++) {
-    const mine = slugOwnershipKey(jobs[i].source, jobs[i].source_id)
-    const base = bases[i]
-    const first = ownerOfBase.get(base)
-    if (first === undefined) {
-      const dbOwner = owners.get(base)
-      if (dbOwner !== undefined && dbOwner !== mine) {
-        out.set(i, buildUniqueJobSlug(jobs[i])) // taken by another row: disambiguate
-        continue
-      }
-      ownerOfBase.set(base, mine)
-      out.set(i, base)
-    } else if (first === mine) {
-      out.set(i, base) // same row twice in one batch: dedupes upstream on (source, source_id)
-    } else {
-      out.set(i, buildUniqueJobSlug(jobs[i]))
+  jobs.forEach((job, i) => {
+    const key = slugOwnershipKey(job.source, job.source_id)
+    const saved = stable.get(key)
+    if (saved) {
+      out.set(i, saved)
+      return
     }
-  }
+    const base = buildJobSlug(job.title, job.company, job.country)
+    const taken = (slug: string) => claimed.has(slug) && claimed.get(slug) !== key
+    let slug = base && !taken(base) ? base : buildUniqueJobSlug(job)
+    // Distinct source IDs can even share the same apply URL.
+    if (taken(slug)) slug += `-${slugSuffix([job.source, job.source_id])}`
+    claimed.set(slug, key)
+    out.set(i, slug)
+  })
   return out
 }

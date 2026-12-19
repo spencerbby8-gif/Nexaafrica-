@@ -116,19 +116,17 @@ describe("persistence guard — fail closed", () => {
     expect(code({ ...base, SUPABASE_URL: STAGING_URL, SUPABASE_SERVICE_ROLE_KEY: "" })).toBe("service_key_unbound");
   });
 
-  it("non-supabase origins must be allowlisted by host:port, never by default", () => {
+  it("restricts local HTTP to the exact integration endpoint with a separate allowlist", () => {
     const env = {
-      ENVIRONMENT: "staging",
-      PERSIST_TO_SUPABASE: "on",
-      SUPABASE_URL: "http://127.0.0.1:55331",
-      SUPABASE_SERVICE_ROLE_KEY: KEY,
+      ENVIRONMENT: "local-test", PERSIST_TO_SUPABASE: "on",
+      SUPABASE_URL: "http://127.0.0.1:55331", SUPABASE_SERVICE_ROLE_KEY: KEY,
+      ALLOWED_SUPABASE_PROJECT_REFS: "127.0.0.1:55331",
     };
-    expect(code(env)).toBe("allowlist_unset");
-    expect(code({ ...env, ALLOWED_SUPABASE_PROJECT_REFS: "127.0.0.1" })).toBe("allowlist_denied");
-    expect(decidePersistence({ ...env, ALLOWED_SUPABASE_PROJECT_REFS: "127.0.0.1:55331" }).enabled).toBe(true);
-    expect(hostIdentity("http://127.0.0.1:55331")).toEqual({ kind: "origin", id: "127.0.0.1:55331" });
+    expect(decidePersistence(env).enabled).toBe(true);
+    expect(code({ ...env, ALLOWED_SUPABASE_PROJECT_REFS: "" })).toBe("allowlist_unset");
+    expect(code({ ...env, ENVIRONMENT: "production" })).toBe("url_unparseable");
     expect(hostIdentity("https://x.supabase.global")).toEqual({ kind: "supabase", id: "x" });
-    expect(hostIdentity("https://db.internal")).toEqual({ kind: "origin", id: "db.internal:443" });
+    expect(hostIdentity("https://db.internal")).toBeNull();
   });
 
   it("no secret material leaks into a decision, a sink reason, or a log line (requirement 6)", () => {

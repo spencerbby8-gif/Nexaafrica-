@@ -119,6 +119,7 @@ describe.skipIf(!stackUp)("isolated staging: live feed → PostgREST → Postgre
     const entry = resolveSourceEntry(FAMILY);
     sinkRef = createPersistenceSink(
       {
+        ENVIRONMENT: "local-test",
         SUPABASE_URL: REST_URL,
         SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY,
         PERSIST_TO_SUPABASE: "on",

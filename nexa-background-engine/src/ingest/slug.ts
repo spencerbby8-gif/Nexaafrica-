@@ -115,28 +115,26 @@ export function slugOwnershipKey(source: string, sourceId: string): string {
 export function resolveSlugs(
   jobs: (SlugIdentity & SlugOwnershipKey)[],
   owners: Map<string, string> = new Map(),
+  published: Map<string, string> = new Map(),
 ): Map<number, string> {
-  const bases = jobs.map((j) => buildJobSlug(j.title, j.company, j.country))
-  const ownerOfBase = new Map<string, string>() // base -> ownership key of the first claimant
+  const claimed = new Map(owners)
+  const stable = published
+  for (const [key, slug] of stable) claimed.set(slug, key)
   const out = new Map<number, string>()
-
-  for (let i = 0; i < jobs.length; i++) {
-    const mine = slugOwnershipKey(jobs[i].source, jobs[i].source_id)
-    const base = bases[i]
-    const first = ownerOfBase.get(base)
-    if (first === undefined) {
-      const dbOwner = owners.get(base)
-      if (dbOwner !== undefined && dbOwner !== mine) {
-        out.set(i, buildUniqueJobSlug(jobs[i])) // taken by another row: disambiguate
-        continue
-      }
-      ownerOfBase.set(base, mine)
-      out.set(i, base)
-    } else if (first === mine) {
-      out.set(i, base) // same row twice in one batch: dedupes upstream on (source, source_id)
-    } else {
-      out.set(i, buildUniqueJobSlug(jobs[i]))
+  jobs.forEach((job, i) => {
+    const key = slugOwnershipKey(job.source, job.source_id)
+    const saved = stable.get(key)
+    if (saved) {
+      out.set(i, saved)
+      return
     }
-  }
+    const base = buildJobSlug(job.title, job.company, job.country)
+    const taken = (slug: string) => claimed.has(slug) && claimed.get(slug) !== key
+    let slug = base && !taken(base) ? base : buildUniqueJobSlug(job)
+    // Distinct source IDs can even share the same apply URL.
+    if (taken(slug)) slug += `-${slugSuffix([job.source, job.source_id])}`
+    claimed.set(slug, key)
+    out.set(i, slug)
+  })
   return out
 }

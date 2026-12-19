@@ -187,3 +187,13 @@ describe('weworkremotely:rss cannot process more than 400 records', () => {
     expect(results[0].truncated).toBe(1)
   })
 })
+
+it('assigns distinct URLs when the feed repeats a title at one company', async () => {
+  const first = wwrJob(1)
+  state.fetched = [first, { ...wwrJob(2), title: first.title, company: first.company }]
+  state.upserts.length = 0
+  await runOneSource('weworkremotely:rss')
+  expect(state.upserts).toHaveLength(2)
+  const [base, other] = state.upserts.map(row => row.slug)
+  expect(other).toMatch(new RegExp(`^${base}-[a-z0-9]{6}$`))
+})

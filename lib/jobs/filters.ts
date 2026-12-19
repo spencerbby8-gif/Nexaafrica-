@@ -26,7 +26,15 @@ export const jobTypes = [
   'temporary',
   'internship',
 ] as const
-export const levels = ['junior', 'senior', 'lead', 'principal', 'intern']
+export const levels = [
+  'entry',
+  'junior',
+  'senior',
+  'lead',
+  'staff',
+  'principal',
+  'intern',
+]
 export function parseSearch(p: URLSearchParams): JobFilters {
   const text = (name: string) => p.get(name)?.trim().slice(0, 120) || undefined
   const sort = text('sort'),

@@ -123,7 +123,7 @@ export function CvUpload({
         method === 'POST' ? { original, edited, role, description } : undefined,
       )
       if (method === 'GET') {
-        setOriginal(data.original)
+        setOriginal(job ? data.edited : data.original)
         setEdited(data.edited)
         setText('')
         if (!job) {
@@ -283,6 +283,7 @@ export function CvUpload({
               <label key={k} className="block font-medium">
                 {k}
                 <textarea
+                  aria-label={k}
                   className="nx-field mt-1 w-full py-2 font-normal"
                   maxLength={60000}
                   rows={Math.min(
@@ -353,11 +354,11 @@ export function CvUpload({
           <h2 className="text-lg font-semibold">Changes for {role}</h2>
           <div className="space-y-3 rounded-xl border bg-card p-4">
             <p>
-              Shared terms:{' '}
+              Shared terms in the reviewed CV:{' '}
               {analysis.matches.join(', ') || 'No exact keyword matches'}
             </p>
             <p>
-              Target words not found:{' '}
+              Job terms absent from the reviewed CV:{' '}
               {analysis.missing.join(', ') || 'None detected'}
             </p>
             <p className="text-muted-foreground">
@@ -368,6 +369,11 @@ export function CvUpload({
           </div>
           {sections
             .filter((k) => original[k] || edited[k])
+            .sort(
+              (a, b) =>
+                Number(original[b] !== analysis.result[b]) -
+                Number(original[a] !== analysis.result[a]),
+            )
             .map((k) => (
               <section
                 key={k}
@@ -376,6 +382,15 @@ export function CvUpload({
                 <h3 className="font-semibold">
                   {k} · {edited[k] === original[k] ? 'Unchanged' : 'Revised'}
                 </h3>
+                {analysis.result[k] !== original[k] && (
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {k === 'Summary'
+                      ? 'The suggestion leads with your most relevant sentence, without rewriting your claims.'
+                      : k === 'Skills'
+                        ? 'The suggestion groups your existing skills by target keyword overlap.'
+                        : 'The suggestion turns your achievement lines into bullets, prioritizing shared terms.'}
+                  </p>
+                )}
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="min-w-0">
                     <span className="text-xs text-muted-foreground">
@@ -450,7 +465,8 @@ export function CvUpload({
           <iframe
             title="CV preview"
             sandbox=""
-            className="h-[70vh] w-full rounded-lg border bg-white"
+            style={{ height: '70vh', minHeight: 420 }}
+            className="w-full rounded-lg border bg-white"
             srcDoc={documentHTML(edited)}
           />
           <div className="flex flex-wrap gap-4">

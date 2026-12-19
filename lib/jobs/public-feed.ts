@@ -47,10 +47,11 @@ export async function getPublicJobsPage(
     query = query.order('posted_at', { ascending }).order('id', { ascending })
     if (numbered) query = query.range(window * 100, window * 100 + 99)
     else query = query.limit(100)
-    if (anchor)
+    if (!numbered && anchor)
       query = query.or(
         `posted_at.lt.${anchor.posted_at},and(posted_at.eq.${anchor.posted_at},id.lt.${anchor.id})`,
       )
+    if (filters.level) query = query.ilike('title', `%${filters.level}%`)
     if (filters.category) query = query.eq('category', filters.category)
     if (filters.country)
       query = query.ilike('country', filters.country.replace(/[%_*\\]/g, ' '))
@@ -120,11 +121,11 @@ export async function getPublicJobsPage(
       )
         continue
       if (
-        !seen.has(row.slug) &&
+        !seen.has(row.slug || row.id) &&
         !veto?.has(row.id) &&
         isPublicJob(job, filters.verifiedOnly)
       ) {
-        seen.add(row.slug)
+        seen.add(row.slug || row.id)
         if (matched++ >= skip && jobs.length < limit) jobs.push(job)
       }
       if (numbered) continue

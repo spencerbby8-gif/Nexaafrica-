@@ -21,6 +21,11 @@ export function JobSearchControls({ categories }: { categories: Category[] }) {
   const params = useSearchParams()
   return (
     <Form action="/jobs" role="search" className="mt-6 space-y-3 border-b pb-4">
+      {['remote', 'africa'].map((key) =>
+        params.get(key) === '1' ? (
+          <input key={key} type="hidden" name={key} value="1" />
+        ) : null,
+      )}
       <div className="flex items-center gap-2">
         <label className="nx-field flex min-w-0 flex-1 items-center gap-2 focus-within:border-accent">
           <Search

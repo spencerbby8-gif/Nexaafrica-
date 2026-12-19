@@ -40,7 +40,7 @@ export function splitCV(text: string) {
   return cv
 }
 const stop = new Set(
-  'this that from with have will your their they about role team work experience skills qualifications years must able company remote working ability position apply other including requirements people looking into required candidates responsibilities strong should would applicants through using than also more time join such across what which these opportunity support within related please here based hours full help jobs description'.split(
+  'the and for but not all our can are you has its out any was who may how via per new use each day fully upto job paid interview process hiring contract when between into ideal one two three part his her about being both any able those there here some need required preferred must good exceptional strong highly excellent company best global independent from why under only most this that from with have will your their they about role team work experience skills qualifications years must able company remote working ability position apply other including requirements people looking into required candidates responsibilities strong should would applicants through using than also more time join such across what which these opportunity support within related please here based hours full help jobs description'.split(
     ' ',
   ),
 )
@@ -83,7 +83,7 @@ export function tailor(cv: CV, role: string, description: string) {
   // Move whole statements only. Keep employment chronology, credentials and dates intact.
   if (cv.Summary)
     result.Summary = rank(cv.Summary.split(/(?<=[.!?])\s+(?=[A-Z])/)).join(' ')
-  if (cv.Skills) result.Skills = rank(cv.Skills.split(/[,;|\n•]+/)).join(' · ')
+  if (cv.Skills) result.Skills = rank(cv.Skills.split(/[,;|\n•·]+/)).join(' · ')
   if (cv.Achievements)
     result.Achievements = rank(cv.Achievements.split('\n'))
       .map((s) => '• ' + s.replace(/^[•*-]\s+/, ''))

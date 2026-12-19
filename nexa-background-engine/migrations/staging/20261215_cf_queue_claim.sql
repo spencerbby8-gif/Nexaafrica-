@@ -75,8 +75,8 @@ begin
   with claimed as (
     select q.id
     from public.ai_processing_queue q
-    where q.status = 'pending'
-      -- the only semantic addition over claim_ai_queue_items
+    where (q.status = 'pending' or (q.status = 'failed' and q.next_retry_at is not null))
+      and q.attempts < coalesce(q.max_attempts, 4)
       and (q.next_retry_at is null or q.next_retry_at <= now())
     order by q.priority desc, q.created_at asc
     limit least(greatest(coalesce(batch_size, 1), 1), 50)
@@ -84,9 +84,10 @@ begin
   )
   update public.ai_processing_queue q
   set status = 'processing',
-      started_at = now(),
+      started_at = clock_timestamp(),
       attempts = q.attempts + 1,
-      last_attempt_at = now()
+      last_attempt_at = now(),
+      next_retry_at = null
   from claimed c
   where q.id = c.id
   returning q.*;
@@ -94,8 +95,8 @@ end
 $fn$;
 
 comment on function public.claim_ai_queue_items_v2(integer) is
-  'Queue claim for Cloudflare Worker ingestion. Identical to claim_ai_queue_items '
-  'except it does not claim rows parked by next_retry_at, so Worker-driven '
+  'Queue claim for Cloudflare Worker ingestion. Includes due retryable failures, '
+  'excluding exhausted or still parked rows, so Worker-driven '
   'processing respects the backoff the app writes. Batch clamped to [1,50]. '
   'Staging only.';
 
@@ -104,17 +105,20 @@ comment on function public.claim_ai_queue_items_v2(integer) is
 --
 -- Contract is fixed by src/persistence/ai-queue.ts#finishQueueItem, which calls:
 --   rpc('finish_ai_queue_item', { p_job_id, p_status, p_outcome, p_error,
---                                 p_retry_delay_seconds })
+--                                 p_retry_delay_seconds, p_started_at })
 --   -> [ { claimed: boolean, new_status: text } ]
 -- `claimed` is false when the row was not in 'processing', i.e. this Worker no
 -- longer owns it and must not write it again.
 -- ---------------------------------------------------------------------------
+-- Remove the old, unguarded overload when replaying on an existing staging database.
+drop function if exists public.finish_ai_queue_item(uuid, text, text, text, integer);
 create or replace function public.finish_ai_queue_item(
   p_job_id               uuid,
   p_status               text,
   p_outcome              text    default null,
   p_error                text     default null,
-  p_retry_delay_seconds  integer  default null
+  p_retry_delay_seconds  integer  default null,
+  p_started_at           timestamptz default null
 )
  returns table (claimed boolean, new_status text)
  language plpgsql
@@ -122,7 +126,7 @@ create or replace function public.finish_ai_queue_item(
  set search_path = pg_catalog, public
 as $fn$
 begin
-  if p_status not in ('completed', 'failed', 'skipped') then
+  if p_status is null or p_status not in ('completed', 'failed', 'skipped') then
     raise exception 'finish_ai_queue_item: invalid status %', p_status
       using hint = 'expected completed | failed | skipped';
   end if;
@@ -148,7 +152,8 @@ begin
         else null
       end
   where q.job_id = p_job_id
-    and q.status = 'processing'          -- ownership guard
+    and q.status = 'processing'
+    and q.started_at = p_started_at -- refuse late results after reset + reclaim
   returning true as claimed, q.status as new_status;
 
   if not found then
@@ -157,7 +162,7 @@ begin
 end
 $fn$;
 
-comment on function public.finish_ai_queue_item(uuid, text, text, text, integer) is
+comment on function public.finish_ai_queue_item(uuid, text, text, text, integer, timestamptz) is
   'Record a Worker terminal state on ai_processing_queue and, on a retryable '
   'failure, park the row with next_retry_at so claim_ai_queue_items_v2 cannot '
   're-issue it before the backoff elapses. Guarded on status = processing so a '
@@ -298,12 +303,12 @@ begin
   end if;
 
   -- (3) finish_ai_queue_item must accept a row this caller claimed...
-  select new_status into v_status
-  from public.finish_ai_queue_item(
-    (select q.job_id from public.ai_processing_queue q
-       join public.jobs j on j.id = q.job_id
-      where j.source = '__nexa_assert' and q.status = 'processing'
-      limit 1), 'completed', 'verified', null, null);
+  select f.new_status into v_status
+  from (select q.job_id, q.started_at from public.ai_processing_queue q
+        join public.jobs j on j.id = q.job_id
+        where j.source = '__nexa_assert' and q.status = 'processing' limit 1) fixture
+  cross join lateral public.finish_ai_queue_item(
+    fixture.job_id, 'completed', 'verified', null, null, fixture.started_at) f;
   if v_status is distinct from 'completed' then
     delete from public.jobs where source = '__nexa_assert';
     return 'FAIL: finish_ai_queue_item returned new_status ' || coalesce(v_status, 'null')
@@ -337,11 +342,7 @@ end
 $fn$;
 
 comment on function public.assert_claim_function_v2() is
-  'Staging verification helper for the two functions above. Deletes its own '
-  'fixtures; uses no transaction control because functions run atomically. '
-  'Fixtures are inserted at priority 1000000 and the claim batch is sized to 2, so on a '
-  'queue that already contains pending work this helper can neither miscount foreign rows '
-  'nor mark them processing. Safe to re-run.';
+  'Owner-only staging verifier. Always invoke in a transaction and roll it back.';
 
 -- ---------------------------------------------------------------------------
 -- Grants. Restricted to service_role on purpose: ai_processing_queue is
@@ -360,10 +361,10 @@ comment on function public.assert_claim_function_v2() is
 grant execute on function public.claim_ai_queue_items_v2(integer) to service_role;
 revoke execute on function public.claim_ai_queue_items_v2(integer) from public, anon, authenticated;
 
-grant execute on function public.finish_ai_queue_item(uuid, text, text, text, integer) to service_role;
-revoke execute on function public.finish_ai_queue_item(uuid, text, text, text, integer) from public, anon, authenticated;
+grant execute on function public.finish_ai_queue_item(uuid, text, text, text, integer, timestamptz) to service_role;
+revoke execute on function public.finish_ai_queue_item(uuid, text, text, text, integer, timestamptz) from public, anon, authenticated;
 
-grant execute on function public.assert_claim_function_v2() to service_role;
+revoke execute on function public.assert_claim_function_v2() from service_role;
 -- SECURITY DEFINER and it deletes rows from jobs: callable by PUBLIC it would be
 -- an anonymous delete primitive.
 revoke execute on function public.assert_claim_function_v2() from public, anon, authenticated;

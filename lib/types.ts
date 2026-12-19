@@ -84,6 +84,11 @@ export interface Company {
 }
 
 export interface JobFilters {
+  sort?: "oldest" | "company" | "title"
+  page?: number
+  location?: string
+  level?: string
+  annual?: number
   category?: string
   country?: string
   remoteOnly?: boolean

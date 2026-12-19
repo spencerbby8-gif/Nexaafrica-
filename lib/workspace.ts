@@ -1,7 +1,7 @@
 export const stages = ['Interested', 'Applied', 'Interview', 'Offer', 'Closed'] as const
 export type Entry = {slug:string; title:string; company:string; stage:typeof stages[number]; note:string; deadline:string}
 export type Board = {roles:Entry[]; searches:string[]}
-const fields = ['q','category','employment_type','fresh','verified','usd','remote','africa']
+const fields = ['q','category','employment_type','fresh','verified','usd','remote','africa','country','location','level','annual','sort']
 export function cleanSearch(input:string) {
   const params=new URLSearchParams(input)
   const result=new URLSearchParams()

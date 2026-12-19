@@ -39,10 +39,9 @@ export function ReuploadCvButton() {
       </AlertDialogTrigger>
       <AlertDialogContent className="max-w-sm">
         <AlertDialogHeader>
-          <AlertDialogTitle className="text-base">Replace your current profile?</AlertDialogTitle>
+          <AlertDialogTitle className="text-base">Review a new CV?</AlertDialogTitle>
           <AlertDialogDescription className="text-sm leading-relaxed">
-            Uploading a new CV will replace your generated profile, including any edits
-            you&apos;ve made. This can&apos;t be undone.
+            Your current profile stays unchanged unless you explicitly save edits to it.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

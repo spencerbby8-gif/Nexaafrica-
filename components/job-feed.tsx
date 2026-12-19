@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { JobCard } from '@/components/job-card'
 import { EmptyState } from '@/components/empty-state'
 import { useJobFeed } from '@/hooks/useJobFeed'
@@ -8,7 +8,6 @@ import type { JobWithAI } from '@/lib/ai/queries'
 import type { Job, JobFilters } from '@/lib/types'
 
 interface JobFeedProps {
-  sortable?: boolean
   // New props for infinite scroll mode
   initialJobs?: JobWithAI<Job>[]
   initialHasMore?: boolean
@@ -21,7 +20,6 @@ interface JobFeedProps {
 }
 
 export function JobFeed({
-  sortable = false,
   initialJobs,
   initialCursor,
   initialHasMore,
@@ -41,10 +39,10 @@ export function JobFeed({
     pageSize: 20,
   })
   
-  const [order,setOrder] = useState('posted')
   const loaded = isInfiniteScrollMode ? infiniteJobs : (staticJobs || [])
   
-  const jobs = order === 'posted' ? loaded : [...loaded].sort((a,b) => order === 'company' ? a.company.localeCompare(b.company) : a.title.localeCompare(b.title))
+  const jobs = loaded
+
   const observerRef = useRef<IntersectionObserver | null>(null)
   const loadMoreRef = useRef<HTMLDivElement | null>(null)
   
@@ -94,12 +92,6 @@ export function JobFeed({
   
   return (
     <div>
-      {sortable && <label className="mb-4 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-        Sort {hasMore ? `${loaded.length} loaded roles` : 'results'}
-        <select className="nx-field" value={order} onChange={e=>setOrder(e.target.value)}>
-          <option value="posted">Newest first</option><option value="company">Company A–Z</option><option value="title">Job title A–Z</option>
-        </select>
-      </label>}
       <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
         {jobs.map((job) => {
           const withAI = job as JobWithAI<Job>

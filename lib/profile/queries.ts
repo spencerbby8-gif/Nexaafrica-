@@ -109,7 +109,6 @@ export async function saveParsedProfile(
   const experienceArr = Array.isArray(parsed?.experience) ? parsed.experience : []
   const rawText = rawCvText ? rawCvText.slice(0, 10000) : null
 
-  console.log("[v0][persist][skills] type=", Array.isArray(parsed?.skills) ? "array" : typeof parsed?.skills, "len=", skillsArr.length, "sample=", skillsArr.slice(0, 5))
 
   // Fetch existing to preserve share_token if exists
   const { data: existing } = await supabase.from("profiles").select("share_token").eq("id", userId).maybeSingle()
@@ -164,7 +163,6 @@ export async function saveParsedProfile(
       .map((name) => ({ profile_id: userId, name }))
 
     if (skillRows.length > 0) {
-      console.log("[v0][persist][skills] insert count=", skillRows.length, "preview=", skillRows.slice(0, 3))
       const { error } = await supabase.from("profile_skills").insert(skillRows)
       if (error) {
         throw new PersistenceError(
@@ -247,8 +245,8 @@ export async function saveParsedProfile(
     await supabase.from("profile_versions").insert({
       profile_id: userId,
       version_number: nextVersion,
-      prompt_version: options?.promptVersion || "2026-07-23.god-tier-v1",
-      model: options?.model || "gemini-2.5-flash",
+      prompt_version: options?.promptVersion || "manual",
+      model: options?.model || "manual",
       headline,
       summary,
       skills: skillsArr,

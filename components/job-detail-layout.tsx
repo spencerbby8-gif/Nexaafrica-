@@ -323,6 +323,7 @@ export function JobDetailLayout({ companyJobCount,
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-x-3 border-t pt-2">
+          <Link className="nx-link" href={`/onboarding?reupload=1&role=${encodeURIComponent(job.slug)}`}>Tailor my CV to this role →</Link>
           <TrackRole slug={job.slug} title={job.title} company={job.company}/>
           {companyToSlug(job.company) && <Link className="nx-link" href={`/companies/${companyToSlug(job.company)}`}>Explore employer →</Link>}
         </div>

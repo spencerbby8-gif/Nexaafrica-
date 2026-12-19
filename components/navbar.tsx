@@ -13,7 +13,7 @@ export async function Navbar() {
     <header className="sticky top-0 z-40 w-full border-b border-border/60 bg-background/80 backdrop-blur supports-[backdrop-filter]:bg-background/60">
       <nav
         aria-label="Primary"
-        className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6"
+        className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6"
       >
         <Link
           href="/"
@@ -22,14 +22,13 @@ export async function Navbar() {
           <Logo />
         </Link>
 
-        <div className="hidden items-center gap-1 lg:flex">
+        <div className="hidden items-center gap-1 md:flex">
           <Link
             href="/jobs"
             className="rounded-md px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
           >
             Jobs
           </Link>
-          <Link href="/companies" className="rounded-md px-3 py-2 text-sm text-muted-foreground hover:text-foreground">Companies</Link>
           <Link href="/research" className="rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground">Research</Link>
           {user && (
             <>
@@ -38,6 +37,12 @@ export async function Navbar() {
                 className="rounded-md px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
               >
                 Saved
+              </Link>
+              <Link
+                href="/profile"
+                className="rounded-md px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+              >
+                Profile
               </Link>
               <Link
                 href="/settings"
@@ -50,13 +55,15 @@ export async function Navbar() {
         </div>
 
         <div className="flex items-center gap-2">
-          <Link href="/workspace" className="px-2 py-3 text-sm hover:text-accent">Workspace</Link>
           {user ? (
             <Button asChild size="sm" variant="outline">
               <Link href="/profile">Profile</Link>
             </Button>
           ) : (
             <>
+              <Button asChild size="sm" variant="ghost" className="hidden sm:inline-flex">
+                <Link href="/jobs">Browse jobs</Link>
+              </Button>
               <Button asChild size="sm">
                 <Link href="/sign-in">Sign in</Link>
               </Button>

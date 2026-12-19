@@ -6,6 +6,14 @@ import evidence from './source-corrections.json'
 // carry a correction forward after a new observation or identity change.
 const byObservation = new Map(evidence.map(r => [`${r.sourceId}:${Date.parse(r.observed)}`, r]))
 export function sourceRecord(row: Job): Job {
+  const job = reconcile(row)
+  if (job.employment_type === 'full_time' && /\btype:\s*contract\b/i.test((job.description_md || '').replace(/\*/g,''))) {
+    return {...job, employment_type:'unknown', contract_conflict:true}
+  }
+  return job
+}
+
+function reconcile(row: Job): Job {
   const match = byObservation.get(`${row.source_id}:${Date.parse(row.last_seen_at || '')}`)
   if (!match || match.company !== row.company || match.title !== row.title) return row
   const pay = match.pay

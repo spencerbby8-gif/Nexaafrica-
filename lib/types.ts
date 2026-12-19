@@ -59,6 +59,7 @@ export interface Job {
   source_id?: string | null
   materially_changed_at?: string | null
   moderation_status?: string | null
+  contract_conflict?: boolean
   last_seen_at?: string | null
   is_active?: boolean | null
   trust_score?: number | null

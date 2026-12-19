@@ -24,6 +24,13 @@ describe('source evidence and indexing',()=>{
     expect(jobPosting({...changed,expires_at:new Date(now).toISOString()},now)).toBeNull()
     expect(jobPosting({...role,duplicate_of:'parent'},now)).toBeNull()
   })
+  it('respects role geography over generic remote culture without rejecting flexible hours',()=>{
+    const worldwide={...role,source:'weworkremotely',location:'Worldwide',expires_at:'2027-01-15',eligibility:'likely' as const}
+    for (const restriction of ['We are looking for a **Regional Director**based in Germany.', 'Located in EST or CST']) {
+      expect(isPublicJob({...worldwide,description_md:`${restriction} Remote, Global Culture. We hire worldwide.`},false,now)).toBe(false)
+    }
+    expect(isPublicJob({...worldwide,description_md:'We hire worldwide. Take calls during US Eastern business hours.'},false,now)).toBe(true)
+  })
   it('never invents salary, type, dates, or applicant countries',()=>{
     const schema=jobPosting(role,now)!
     expect(schema.description.length).toBeGreaterThan(300)

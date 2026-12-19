@@ -27,6 +27,7 @@ export async function generateMetadata({
   const { country } = await params
   const c = getCountry(country)
   if (!c) return {}
+  const hasRoles = (await getJobsWithAI({country:c.slug === 'worldwide' ? undefined : c.name,limit:1})).length > 0
   const title = c.slug === 'worldwide'
     ? 'Remote jobs across regions'
     : `Remote job search · ${c.name}`
@@ -34,6 +35,7 @@ export async function generateMetadata({
   return {
     title,
     description,
+    ...(!hasRoles ? {robots:{index:false,follow:true}} : {}),
     alternates: { canonical: `/remote-jobs/${c.slug}` },
     openGraph: { title, description, type: 'website' },
     twitter: { card: 'summary', title, description },

@@ -1,6 +1,10 @@
 /** Role-specific source evidence, not mentions of markets/customers or generic company reach. */
 const REGION = String.raw`(?:u\.?s\.?a?\.?|united\s+states|u\.?k\.?|united\s+kingdom|canada|europe(?:an\s+union)?|eu|germany|france|spain|italy|netherlands|ireland|portugal|australia|new\s+zealand|india|singapore|japan|china|brazil|mexico)`
 const ROLE_RESTRICTIONS = [
+  // A role's stated residence overrides company-wide remote culture. Do not
+  // match merely working US hours or serving overseas clients.
+  /\blocated\s+in\s+(?:EST|CST|PST|MST)\s+(?:or|and|\/)\s+(?:EST|CST|PST|MST)\b/i,
+  new RegExp(String.raw`\b(?:looking for|seeking|hiring)\b[^.!?\n]{0,100}\bbased\s+in\s+(?:the\s+)?${REGION}(?=\W|$)`, 'i'),
   new RegExp(String.raw`\b(?:remote(?:ly)?\s*(?:[-—:]\s*|(?:in|within|from)\s+)|anywhere\s+(?:in|within)\s+)(?:the\s+)?${REGION}(?=\W|$)`, 'i'),
   new RegExp(String.raw`\b(?:must\s+(?:be\s+)?(?:based|located|resid(?:e|ing)|live)|(?:candidates?|applicants?)\s+(?:must|need\s+to)\s+(?:be\s+)?(?:based|located|resid(?:e|ing)|live))\s+in\s+(?:the\s+)?${REGION}(?=\W|$)`, 'i'),
   new RegExp(String.raw`\b(?:authorized\s+to\s+work|work\s+authori[sz]ation\s+(?:required\s+)?)\s+(?:in|for)\s+(?:the\s+)?${REGION}(?=\W|$)`, 'i'),

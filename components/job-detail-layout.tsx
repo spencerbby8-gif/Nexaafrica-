@@ -267,7 +267,7 @@ export function JobDetailLayout({ companyJobCount,
           </li>
           <li className="flex items-center gap-2">
             <Building2 className="h-3.5 w-3.5" aria-hidden />
-            {employment || 'Employment type not stated'}
+            {job.contract_conflict ? 'Employment type unclear: feed says full-time; description says contract' : employment || 'Employment type not stated'}
           </li>
           <li className="flex items-center gap-2">
             <Clock className="h-3.5 w-3.5" aria-hidden />

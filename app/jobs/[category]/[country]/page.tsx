@@ -41,12 +41,14 @@ export async function generateMetadata({
   const { category, country } = await params
   const cat = await getCategory(category)
   if (!cat) return {}
+  const hasRoles = (await getJobsWithAI({category,country:countryFilter(country),limit:1})).length > 0
   const region = regionLabel(country)
   const title = `${cat.title} jobs in ${region}`
   const description = `Explore remote ${cat.title.toLowerCase()} listings for ${region}. Check each employer’s location and application requirements.`
   return {
     title,
     description,
+    ...(!hasRoles ? {robots:{index:false,follow:true}} : {}),
     alternates: { canonical: `/jobs/${category}/${country}` },
     openGraph: { title, description, type: 'website' },
     twitter: { card: 'summary', title, description },
@@ -225,20 +227,10 @@ export default async function CategoryCountryPage({
           </h2>
           <div className="mt-4 max-w-3xl space-y-4 text-[15px] leading-relaxed text-muted-foreground">
             <p>
-              Nexa surfaces reviewed {cat.title.toLowerCase()} roles from
-              companies that genuinely hire remote talent across {region}. Every
-              listing is checked before it goes live, and closed roles are
-              removed automatically.
+              This page groups {cat.title.toLowerCase()} listings by reported location. Confirm that your residence, working hours and work authorization match the employer’s requirements.
             </p>
-            <p>
-              Pay ranges are shown in USD where available, so you can compare
-              offers across regions. Most companies on Nexa pay in USD or EUR
-              and review applicants directly without intermediaries.
-            </p>
-            <p>
-              You apply on the company site. Nexa never charges candidates and
-              does not partner with recruiters who do.
-            </p>
+            <p>Pay is shown as reported when available. Check the currency and pay period before comparing offers.</p>
+            <p>External links can lead to a job board or an employer. Confirm the recipient and availability before applying. Nexa does not charge applicants.</p>
           </div>
         </section>
 

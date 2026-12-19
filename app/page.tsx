@@ -12,6 +12,7 @@ import { getPublicJobsPage } from '@/lib/jobs/public-feed'
 
 // Personalized section reads the user's session — keep this page dynamic
 // per-request rather than statically cached.
+export const metadata = { alternates: { canonical: '/' } }
 export const dynamic = 'force-dynamic'
 
 export default async function HomePage() {
@@ -28,7 +29,7 @@ export default async function HomePage() {
       </div>
 
       {/* ─── Live Proof Header ─────────────────────────────── */}
-      <section className="mx-auto max-w-6xl px-4 sm:px-6" aria-label="Verification coverage">
+      <section className="mx-auto max-w-6xl px-4 sm:px-6" aria-label="Feed observation">
         <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border/60 bg-secondary/20 p-4">
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1 rounded-full border border-green-500/30 bg-green-500/10 px-2.5 py-1 text-xs font-medium text-green-400">
@@ -45,7 +46,7 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* ─── Freshly Verified (real AI intelligence) ───────── */}
+      {/* ─── Featured public listings ───────── */}
       {featured.length > 0 && (
         <section className="mx-auto mt-8 max-w-6xl px-4 sm:px-6" aria-labelledby="verified-heading">
           <div className="flex items-end justify-between border-b border-border/60 pb-4">

@@ -1,5 +1,5 @@
 -- Forward repair. Do not bulk-push historical migrations to a hosted project.
--- Fresh replay retains the tracked 20260727235900 provider-log prerequisite.
+-- Fresh replay uses the original 20260727050000 production diagnostics statements.
 -- Only versions absent under those names in the inspected production ledger moved:
 -- job_intelligence_system 20260727000000 -> 20260726235959 (before truth cleanup),
 -- pipeline_metadata 20260728000000 -> 20260728000001 (after analytics).

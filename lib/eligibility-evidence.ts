@@ -1,6 +1,10 @@
 /** Role-specific source evidence, not mentions of markets/customers or generic company reach. */
 const REGION = String.raw`(?:u\.?s\.?a?\.?|united\s+states|u\.?k\.?|united\s+kingdom|canada|europe(?:an\s+union)?|eu|germany|france|spain|italy|netherlands|ireland|portugal|australia|new\s+zealand|india|singapore|japan|china|brazil|mexico)`
+// A national residence requirement does not grant continent-wide eligibility.
+const COUNTRY = String.raw`(?:Algeria|Angola|Benin|Botswana|Burkina\s+Faso|Burundi|Cabo\s+Verde|Cameroon|Central\s+African\s+Republic|Chad|Comoros|Republic\s+of\s+the\s+Congo|Democratic\s+Republic\s+of\s+the\s+Congo|Côte\s+d’Ivoire|Djibouti|Egypt|Equatorial\s+Guinea|Eritrea|Eswatini|Ethiopia|Gabon|Gambia|Ghana|Guinea|Guinea-Bissau|Kenya|Lesotho|Liberia|Libya|Madagascar|Malawi|Mali|Mauritania|Mauritius|Morocco|Mozambique|Namibia|Niger|Nigeria|Rwanda|São\s+Tomé\s+and\s+Príncipe|Senegal|Seychelles|Sierra\s+Leone|Somalia|South\s+Africa|South\s+Sudan|Sudan|Tanzania|Togo|Tunisia|Uganda|Zambia|Zimbabwe)`
 const ROLE_RESTRICTIONS = [
+  new RegExp(String.raw`\b(?:must|need\s+to|(?:are|is)\s+required\s+to)\s+(?:be\s+)?(?:currently\s+)?(?:based|located|resid(?:e|ing)|live|living)\s+(?:in|within)\s+(?:the\s+)?${COUNTRY}(?=\W|$)`, 'i'),
+  new RegExp(String.raw`\b${COUNTRY}(?:[-\s]+based)?\s+(?:(?:residents?|citizens?|candidates?)\s+)?only\b`, 'i'),
   // A role's stated residence overrides company-wide remote culture. Do not
   // match merely working US hours or serving overseas clients.
   /\blocated\s+in\s+(?:EST|CST|PST|MST)\s+(?:or|and|\/)\s+(?:EST|CST|PST|MST)\b/i,

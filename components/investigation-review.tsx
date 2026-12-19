@@ -23,14 +23,34 @@ export async function InvestigationReview() {
     {batch.items.map(row => {
       const anchor = `pilot-${row.slot}-`
       const cite = (refs:number[]) => refs.map(n => <a key={n} href={`#${anchor}${n}`} className="ml-1 underline">[{n}]</a>)
+      const group = (label: string, match: RegExp) => {
+        const ids = row.refs.flatMap((r,i) => match.test(r.text) ? [i+1] : [])
+        return <div className="rounded-lg border p-3"><dt className="font-medium">{label}</dt><dd>{ids.length ? <>Inspect evidence {cite(ids)}</> : 'Not established'}</dd></div>
+      }
       return <details key={row.slot} className="rounded-xl border p-4">
         <summary className="cursor-pointer font-medium">{row.company} · {row.title} — {row.current ? row.geography : 'stale — recheck required'}</summary>
         <div className="mt-4 space-y-4 text-sm">
           <p>{row.version} · Model: {row.status ?? 'pending'}</p>
-          {row.current && row.editorial ? row.editorial.map(p => <div key={p.heading}><strong>{p.heading}</strong><p>{p.text} {cite(p.citations)}</p></div>) : <p>No current reviewed briefing. Do not infer permission to apply.</p>}
+          <aside className="rounded-lg bg-muted p-4">
+            <strong>Before you apply</strong>
+            <p>{!row.current ? 'Stale record. Recheck the original role.' : row.channel ? 'Role matched, not proof of eligibility or successful submission.' : 'Employer route unknown. Start from the company careers page.'}</p>
+            <p>Confirm residence, work authorization and required hours. Never pay a recruitment fee.</p>
+          </aside>
+          <dl className="grid gap-2 sm:grid-cols-2">
+            {group('Listing facts · not employer proof', /board location:/)}
+            {group(row.current ? 'Verified link · not legal identity' : 'Historical link only', /^Matched employer-linked/)}
+            {group('Employer statements · self-reported', /^(Company description|Employer history)/)}
+            {group('External reporting · independence unconfirmed', /headline only|Unverified reporting/)}
+            {group('Disputed or conflicting · check scope', /Disputed|conflict/i)}
+            {group('Restrictions to check', /^(authorization|residence|hours|exclusion):/)}
+            {group('Unknowns · not a clearance', /not established|unconfirmed|unknown/i)}
+            {group('Unverified records or complaints', /^Unverified (record|complaint)/)}
+          </dl>
+          {row.current && row.editorial && row.version !== 'truth-3-private' ? row.editorial.map(p => <div key={p.heading}><strong>{p.heading}</strong><p>{p.text} {cite(p.citations)}</p></div>) : <p>No current reviewed briefing. Do not infer permission to apply.</p>}
           {row.current && row.channel && <a className="block underline" href={row.channel} target="_blank" rel="noopener noreferrer">Inspect employer channel</a>}
           <dl className="grid gap-3 sm:grid-cols-2">{Object.entries(row.scores).map(([key,s]) => <div key={key} className="rounded-lg border p-3"><dt className="font-medium">{key} · {s.points === null ? 'unknown' : `${s.points}/100`}</dt><dd>{s.reason} {cite(s.citations)}</dd></div>)}</dl>
           <h3 className="font-semibold">Evidence ledger</h3>
+          <p>Source dates are not event dates. Blocked pages, headlines and complaints are not verified findings.</p>
           {row.refs.map((r,i) => <div className="break-words" key={i} id={anchor+(i+1)}><p>[{i+1}] {r.text}</p>
             {r.sources.map(id => {
               if(id==='snapshot') return <a className="underline" key={id} href={row.origin} rel="noreferrer" target="_blank">Ingest snapshot · board link</a>

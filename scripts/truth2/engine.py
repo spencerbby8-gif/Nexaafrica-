@@ -79,6 +79,10 @@ def screen(text, verified, location):
 
 
 def make(folder):
+    v3 = (folder / 'v3-anchors').exists()
+    roots = json.loads((folder / 'v3-anchors').read_text()) if v3 else anchors
+    if v3:
+        from truth3 import resolve, dossier, geography
     read = lambda n: (folder / str(n)).read_text()
     logs = json.loads(read("log"))
     jobs = json.loads(read("jobs"))
@@ -87,7 +91,7 @@ def make(folder):
     packets = []
     for name in dict.fromkeys(j["company"] for j in jobs):
         owner = [r for r in logs if r["owner"] == name]
-        host = anchors[name].split("/")[0]
+        host = roots.get(name, "").split("/")[0]
         identity = norm(name) + "@" + host
         primary = next(
             (
@@ -153,6 +157,8 @@ def make(folder):
             ).isoformat(),
             refreshOn="identity/domain change, new adverse event or conflicting evidence; recheck role every run",
         )
+        if v3:
+            profile.update(version='truth-3-private', leads=dossier(name, owner))
         profiles[name] = profile
     for j in jobs:
         name = j["company"]
@@ -207,7 +213,11 @@ def make(folder):
         auth = None
         role = None
         published = None
-        if primary:
+        if v3:
+            channel = resolve(j, board, primary, raw, page('application') + page('ats'), roots.get(name, '').split('/')[0])
+            auth, role, proof = channel['requisition'], channel['role'], channel['proof']
+            ids.append(cite('Reviewed domain: ' + (pr['identity'] if primary else 'unresolved'), *( [primary['seq']] if primary else ['snapshot'])))
+        if primary and not v3:
             ids.append(
                 cite(
                     "Name appears on reviewed employer domain "
@@ -311,6 +321,8 @@ def make(folder):
         ):
             geo = "conflict"
             signals.update(prior)
+        if v3:
+            geo, signals = geography(j, role or '')
         geoIds = [
             cite(
                 "Geography: "
@@ -323,7 +335,7 @@ def make(folder):
         for key, q in signals.items():
             geoIds.append(cite(key + ": " + q, "snapshot", *proof))
         bg = []
-        if primary:
+        if primary and not v3:
             for r in page("background"):
                 if url.urlsplit(r["url"]).hostname.removeprefix(
                     "www."
@@ -336,11 +348,11 @@ def make(folder):
                         )
                     )
                     break
-        for r in page("history"):
+        for r in ([] if v3 else page("history")):
             m = re.search(r"In [A-Z][a-z]+ \d{4} , [^.]{20,200}\.", r["text"])
             if m and name in m[0]:
                 bg.append(cite("Employer history: " + m[0], r["seq"]))
-        for r in page("directory"):
+        for r in ([] if v3 else page("directory")):
             if name in r["text"][:90] and host in r["text"].lower():
                 bg.append(
                     cite(
@@ -348,7 +360,7 @@ def make(folder):
                         r["seq"],
                     )
                 )
-        for x in sorted(pr["timeline"], key=lambda z: z["date"] or "", reverse=True)[
+        for x in sorted([] if v3 else pr["timeline"], key=lambda z: z["date"] or "", reverse=True)[
             :3
         ]:
             bg.append(
@@ -357,10 +369,21 @@ def make(folder):
                     x["id"],
                 )
             )
-        external = len(pr["publishers"]) if primary else 0
+        external = len(pr["publishers"]) if primary and not v3 else 0
+        if v3:
+            bg = []
+            if primary:
+                for record in page('background'):
+                    if url.urlsplit(record['url']).hostname == roots[name].split('/')[0] and norm(name) in norm(record['text'][:200]):
+                        bg.append(cite('Company description (self-reported): '+record['text'][:240],record['seq']))
+                        break
+            for lead in pr['leads'][:5]:
+                label = 'Disputed / compare accounts' if lead['possibleConflict'] else 'Unverified ' + lead['kind']
+                bg.append(cite(f"{label} · {lead['topic']} · {lead['publisher']} · {lead['date'] or 'undated'} · independence unconfirmed; inspect source, not a finding.", lead['source'], *lead['compare']))
+            bg.append(cite('Distribution: '+channel['distribution']+' via '+j['source']+'. Application destination '+('observed, not tested' if channel['destination'] else 'unknown')+'. '+channel['reason'], board['seq'], *[p['seq'] for p in page('application') if p['url']==channel['destination']]))
         bg.append(
             cite(
-                f"{external} distinct matched press domains. Recruitment outcomes, sanctions clearance and litigation status not established. Do not infer safety or wrongdoing.",
+                f"{external} credited press domains. Recruitment outcomes, sanctions clearance and litigation status not established. Do not infer safety or wrongdoing.",
                 *pr["records"],
             )
         )
@@ -369,7 +392,7 @@ def make(folder):
             return dict(points=score, reason=why, citations=links)
 
         risk = (
-            (40 if geo == "conflict" else 0)
+            (40 if geo.startswith("conflict") else 0)
             + (20 if not auth else 0)
             + (10 if not live else 0)
         )
@@ -406,14 +429,17 @@ def make(folder):
                 + 15 * bool(primary)
                 + 40 * bool(auth)
                 + 10 * min(2, external),
-                "10 retained record +15 board +15 domain +40 role +10 per independent publisher (max 20)",
+                "10 retained record +15 board +15 domain +40 role +10 per credited publisher (max 20)",
                 ids + bg,
             ),
         }
-        brief = [[i + 1, x["text"]] for i, x in enumerate(refs)]
+        if v3:
+            scores['recruitment'] = axis(None, 'Application submission not tested', ids)
+        brief = [[i + 1, x['text']] for i, x in enumerate(refs)]
         packets.append(
             dict(
-                version=VERSION,
+                version='truth-3-private' if v3 else VERSION,
+                resolution={k:v for k,v in channel.items() if k!='role'} if v3 else None,
                 origin=origin,
                 snapshot=j,
                 profile=profile,
@@ -434,7 +460,7 @@ def save(folder):
     run = val((folder / "run").read_text())
     stats = dict(
         ready=True,
-        version=VERSION,
+        version=packets[0]["version"],
         retrievals=len(logs),
         outcomes=Counter(i["status"] for i in logs),
         seconds=float((folder / "followed").read_text()),

@@ -3,7 +3,7 @@ with relations as (
  select c.* from pg_class c where relnamespace='public'::regnamespace and relkind in ('r','v','m','p','S')
 ), objects(kind,key,definition) as (
  select 'ledger', version, version from supabase_migrations.schema_migrations
- union all select 'relation',relname,concat_ws('|',relkind,relrowsecurity,relforcerowsecurity,reloptions,relacl,pg_get_userbyid(relowner),case when relkind in ('v','m') then pg_get_viewdef(oid) end) from relations
+ union all select 'relation',relname,concat_ws('|',relkind,relrowsecurity,relforcerowsecurity,reloptions,coalesce(relacl,acldefault(case when relkind='S' then 's'::"char" else 'r'::"char" end,relowner)),pg_get_userbyid(relowner),case when relkind in ('v','m') then pg_get_viewdef(oid) end) from relations
  union all select 'column',c.relname||'.'||a.attname,concat_ws('|',format_type(a.atttypid,a.atttypmod),attnotnull,attidentity,attgenerated,attacl,pg_get_expr(d.adbin,d.adrelid)) from relations c join pg_attribute a on a.attrelid=c.oid left join pg_attrdef d on d.adrelid=c.oid and d.adnum=a.attnum where a.attnum>0 and not a.attisdropped
  union all select 'constraint',c.relname||'.'||x.conname,pg_get_constraintdef(x.oid)||x.convalidated::text from relations c join pg_constraint x on x.conrelid=c.oid
  union all select 'index',indexname,indexdef from pg_indexes where schemaname='public'

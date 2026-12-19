@@ -12,7 +12,7 @@ export function displayRange(raw:string|null){
 }
 
 // RSS stores XML separators. Normalize only the displayed query, never the source ID.
-export function applicationLink(source: string, url: string) {
+export function applicationLink(source: string | null | undefined, url: string) {
   if (source !== 'weworkremotely' || !url) return url
   const start = url.indexOf('?')
   const hash = url.indexOf('#')

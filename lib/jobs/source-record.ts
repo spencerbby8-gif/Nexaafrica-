@@ -1,4 +1,5 @@
 import 'server-only'
+import { applicationLink } from './listing-labels'
 import type { Job, EmploymentType } from '@/lib/types'
 import evidence from './source-corrections.json'
 
@@ -6,7 +7,7 @@ import evidence from './source-corrections.json'
 // carry a correction forward after a new observation or identity change.
 const byObservation = new Map(evidence.map(r => [`${r.sourceId}:${Date.parse(r.observed)}`, r]))
 export function sourceRecord(row: Job): Job {
-  const job = reconcile(row)
+  const job = reconcile({ ...row, apply_url: applicationLink(row.source, row.apply_url) })
   if (job.employment_type === 'full_time' && /\btype:\s*contract\b/i.test((job.description_md || '').replace(/\*/g,''))) {
     return {...job, employment_type:'unknown', contract_conflict:true}
   }

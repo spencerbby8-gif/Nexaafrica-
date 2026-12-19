@@ -11,7 +11,7 @@ import { breadcrumbJsonLd, itemListJsonLd, jsonLdString } from '@/lib/seo'
 import { COUNTRIES, getCountry } from '@/lib/countries'
 import { getCategories, getJobsWithAI } from '@/lib/queries'
 
-export const revalidate = 600
+export const revalidate = 120
 
 type Params = { country: string }
 
@@ -149,7 +149,7 @@ export default async function CountryHubPage({
             Hiring reality in {c.name}
           </h2>
           <div className="mt-4 max-w-3xl space-y-4 text-[15px] leading-relaxed text-muted-foreground">
-            <p>{c.hiringNote}</p>
+            <p>Check the original listing for work authorization, residence and time-zone requirements. A country mention is not a hiring guarantee.</p>
             <p>
               Nexa screens listings but cannot guarantee they are still open. Confirm the hiring entity and the application destination. Nexa does not charge applicants.
             </p>

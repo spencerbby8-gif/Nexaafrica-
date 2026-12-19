@@ -9,7 +9,7 @@ export default function robots(): MetadataRoute.Robots {
         userAgent: '*',
         allow: '/',
         // Personal/auth surfaces and API endpoints are not crawl targets.
-        disallow: ['/profile', '/onboarding', '/api/', '/auth/'],
+        disallow: ['/admin/', '/settings', '/workspace', '/saved', '/p/', '/profile', '/onboarding', '/api/', '/auth/'],
       },
     ],
     // [PHASE-3] Crawlers enter through the sitemap index (/sitemaps.xml),

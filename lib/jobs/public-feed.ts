@@ -1,3 +1,4 @@
+import { mentionsLocation } from './listing-labels'
 import 'server-only'
 import { sourceRecord } from './source-record'
 import { publication } from './dates'
@@ -55,8 +56,6 @@ export async function getPublicJobsPage(
       )
     if (filters.level) query = query.ilike('title', `%${filters.level}%`)
     if (filters.category) query = query.eq('category', filters.category)
-    if (filters.country)
-      query = query.ilike('country', filters.country.replace(/[%_*\\]/g, ' '))
     if (filters.usdOnly)
       query = query.or(
         'salary_currency.eq.USD,and(salary_currency.is.null,salary_range.ilike.%USD%)',
@@ -112,6 +111,7 @@ export async function getPublicJobsPage(
         _queueError: queueError.get(row.id) || null,
         is_stale: isStaleListing(row.last_seen_at),
       }
+      if (filters.country && !mentionsLocation(job,filters.country)) continue
       if (filters.employmentType && job.employment_type !== filters.employmentType) continue
       if (filters.freshDays && filters.freshDays > 0 &&
           !(Date.parse(publication(job) || '') >= Date.now() - filters.freshDays * 86400000)) continue

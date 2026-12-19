@@ -18,6 +18,8 @@ on:
       - 'supabase/migrations/**'
       - '.github/workflows/migration-validation.yml'
       - 'scripts/ci/**'
+  push:
+    branches: ['feat/nexa-product-discovery-workspace']
   workflow_dispatch:
 
 concurrency:

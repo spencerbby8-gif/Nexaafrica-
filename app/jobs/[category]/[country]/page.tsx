@@ -17,7 +17,7 @@ import type { EmploymentType } from '@/lib/types'
 import { breadcrumbJsonLd, itemListJsonLd, jsonLdString } from '@/lib/seo'
 import { getCountry } from '@/lib/countries'
 
-export const revalidate = 600
+export const revalidate = 120
 
 type Params = { category: string; country: string }
 
@@ -43,7 +43,7 @@ export async function generateMetadata({
   if (!cat) return {}
   const region = regionLabel(country)
   const title = `${cat.title} jobs in ${region}`
-  const description = `Reviewed remote ${cat.title.toLowerCase()} roles open to candidates in ${region}. Direct apply, no fees.`
+  const description = `Explore remote ${cat.title.toLowerCase()} listings for ${region}. Check each employer’s location and application requirements.`
   return {
     title,
     description,
@@ -66,7 +66,7 @@ export default async function CategoryCountryPage({
 }) {
   const [{ category, country }, sp] = await Promise.all([params, searchParams])
   const cat = await getCategory(category)
-  if (!cat) notFound()
+  if (!cat || (country !== 'worldwide' && !getCountry(country))) notFound()
 
   const filters = {
     category,

@@ -23,7 +23,7 @@ export async function GET(): Promise<Response> {
   const base = siteUrl()
   const total = await countIndexableJobs()
   const chunks = jobChunkCount(total)
-  const now = new Date().toISOString()
+
 
   const locs = [`${base}/sitemaps/core`]
   for (let i = 0; i < chunks; i++) {
@@ -36,7 +36,7 @@ ${locs
   .map(
     (loc) => `  <sitemap>
     <loc>${xmlEscape(loc)}</loc>
-    <lastmod>${now}</lastmod>
+
   </sitemap>`,
   )
   .join('\n')}
@@ -46,7 +46,7 @@ ${locs
   return new Response(xml, {
     headers: {
       'Content-Type': 'application/xml; charset=utf-8',
-      'Cache-Control': `public, s-maxage=${SITEMAP_REVALIDATE_SECONDS}, stale-while-revalidate=${SITEMAP_REVALIDATE_SECONDS * 2}`,
+      'Cache-Control': `public, s-maxage=${SITEMAP_REVALIDATE_SECONDS}, max-age=0, must-revalidate`,
     },
   })
 }

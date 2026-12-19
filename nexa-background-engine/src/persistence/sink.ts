@@ -16,7 +16,7 @@
  * trail.
  */
 
-import { createRestClient, persistJobs, recordIngestRun } from "./supabase";
+import { createRestClient, PartialPersistenceError, persistJobs, recordIngestRun } from "./supabase";
 import type { IngestRunCounts } from "./supabase";
 import { buildIngestRunRow } from "./supabase";
 import { enrichIntelligence } from "../ingest/enrich";
@@ -195,6 +195,18 @@ export function createPersistenceSink(
         // Already sanitised inside the client; never include the key.
         log("persistence slice failed", { source: label, error: msg.slice(0, 200) });
         const c = empty(client.requests);
+        if (e instanceof PartialPersistenceError) {
+          const a = e.acknowledged;
+          c.persisted = a.persisted;
+          c.inserted = a.inserted;
+          c.refreshed = a.refreshed;
+          c.materiallyChanged = a.materiallyChanged;
+          c.rejected = a.rejected;
+          c.enqueued = a.enqueued;
+          c.dedupedInBatch = a.dedupedInBatch;
+          c.conflicts = a.conflicts;
+          c.slugsDisambiguated = a.slugsDisambiguated;
+        }
         c.error = msg.slice(0, 200);
         requests = c.requests;
         return c;

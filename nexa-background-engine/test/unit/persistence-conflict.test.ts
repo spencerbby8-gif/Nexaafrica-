@@ -223,3 +223,27 @@ describe("persistJobs conflict handling", () => {
     ).rejects.toThrow(/budget/);
   });
 });
+
+
+describe("acknowledged writes survive follow-on failure", () => {
+  it("preserves the first chunk and duplicate without claiming the interrupted second chunk", async () => {
+    const { client } = conflictClient({ poison: [], maxRequests: 3 });
+    await expect(persistJobs(client, "greenhouse:cloudflare", [input(1), input(1), input(2)], { batchSize: 1 }))
+      .rejects.toMatchObject({ name: "PartialPersistenceError", acknowledged: {
+        inserted: 1, persisted: 1, dedupedInBatch: 1, rejected: 0, enqueued: 0,
+      } });
+  });
+
+  it("counts only acknowledged queue batches", async () => {
+    const { client } = conflictClient({ poison: [], maxRequests: 6 });
+    await expect(persistJobs(client, "greenhouse:cloudflare", [input(1), input(2)], { batchSize: 1 }))
+      .rejects.toMatchObject({ acknowledged: { persisted: 2, enqueued: 1, rejected: 0 } });
+  });
+
+  it("does not double count a missing queue ID as a rejected job", async () => {
+    const { client } = conflictClient({ poison: [] });
+    const missing: RestClient = { ...client, async select() { return []; } };
+    await expect(persistJobs(missing, "greenhouse:cloudflare", [input(1)]))
+      .rejects.toMatchObject({ acknowledged: { persisted: 1, enqueued: 0, rejected: 0 } });
+  });
+});

@@ -558,6 +558,14 @@ export interface PersistResult {
   trustSkipped: boolean;
 }
 
+/** Only acknowledged chunks are counted. An interrupted request is not evidence of rollback. */
+export class PartialPersistenceError extends Error {
+  constructor(cause: unknown, readonly acknowledged: Readonly<PersistResult>) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.name = "PartialPersistenceError";
+  }
+}
+
 export interface PersistOptions {
   /** Rows per PostgREST request. Larger = fewer subrequests, bigger payload. */
   batchSize?: number;
@@ -743,15 +751,16 @@ export async function persistJobs(
     }
   };
 
-  for (const chunk of batchByRowShape(uniquePlans, batchSize)) {
-    await writeChunk(chunk);
+  try {
+    for (const chunk of batchByRowShape(uniquePlans, batchSize)) {
+      await writeChunk(chunk);
+    }
+    if (lastWriteError) out.conflictNote = lastWriteError;
+    // Await inside the catch boundary: a later queue failure does not undo job writes.
+    return await finalizeQueue(client, family, landed, out, nowIso, batchSize);
+  } catch (cause) {
+    throw new PartialPersistenceError(cause, { ...out, requests: client.requests });
   }
-  if (lastWriteError) out.conflictNote = lastWriteError;
-
-  // Only rows that actually exist may be enqueued: ai_processing_queue.job_id has a real
-  // FK to jobs(id) with ON DELETE CASCADE, so queueing a row whose jobs upsert was
-  // rejected on jobs_slug_key would be a 23503 and a wasted request.
-  return finalizeQueue(client, family, landed, out, nowIso, batchSize);
 }
 
 /** Queue upserts, failed-row reset and material-change re-verification. */
@@ -780,20 +789,21 @@ async function finalizeQueue(
   for (const { plan, input } of plans) {
     const jobId = idBySourceId.get(input.job.source_id);
     if (!jobId) {
-      out.rejected += 1;
-      continue;
+      throw new Error("Queue lookup incomplete after acknowledged job write");
     }
     queueUpserts.push(buildQueueUpsert(plan, jobId));
     if (plan.materialChange) material.push(buildMaterialChangeQueue(jobId, nowIso));
-    out.enqueued += 1;
   }
 
   for (let i = 0; i < queueUpserts.length; i += batchSize) {
-    await client.upsert("ai_processing_queue", queueUpserts.slice(i, i + batchSize), {
+    const batch = queueUpserts.slice(i, i + batchSize);
+    await client.upsert("ai_processing_queue", batch, {
       onConflict: "job_id",
       ignoreDuplicates: true,
       returnRepresentation: false,
     });
+    // Acknowledged submissions, not necessarily new queue rows (ignoreDuplicates).
+    out.enqueued += batch.length;
   }
   if (material.length > 0) {
     // merge-duplicates here: the app intentionally OVERWRITES the row to force

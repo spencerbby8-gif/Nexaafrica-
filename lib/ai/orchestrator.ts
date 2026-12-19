@@ -1,3 +1,4 @@
+import { providerAvailable } from './available-provider'
 /**
  * AI Orchestrator — Routes every request through the Smart Router.
  * 
@@ -14,7 +15,6 @@ import { PROVIDERS, type ProviderId, type ProviderConfig } from "./providers/typ
 import { reserveProviderCall } from "./provider-budget"
 import { callProvider as rawCallProvider, type GatewayResult, type AIRequest, type AIResponse, type ProviderCallDiag } from "./gateway"
 import {
-  routeTask,
   routeTaskAll,
   recordRouterSuccess,
   recordRouterFailure,
@@ -54,7 +54,7 @@ function detectTaskType(agentId: string): TaskType | undefined {
 
 export async function selectProvider(taskType?: string): Promise<ProviderConfig | null> {
   await ensureHealthSynced()
-  const decision = routeTask(taskType as TaskType | undefined)
+  const decision = routeTaskAll(taskType as TaskType | undefined).find(d=>providerAvailable(d.provider))
   return decision?.provider || null
 }
 
@@ -62,13 +62,13 @@ export async function orchestrate(req: AIRequest): Promise<GatewayResult> {
   await ensureHealthSynced()
 
   const taskType = detectTaskType(req.agentId)
-  const ranked = routeTaskAll(taskType).filter(d=>!req.allowedProviders || req.allowedProviders.includes(d.provider.id))
+  const ranked = routeTaskAll(taskType).filter(d=>providerAvailable(d.provider)).filter(d=>!req.allowedProviders || req.allowedProviders.includes(d.provider.id))
 
   if (ranked.length === 0) {
     // Force a health re-sync and retry once
     lastHealthSync = 0
     await ensureHealthSynced()
-    const retryRanked = routeTaskAll(taskType).filter(d=>!req.allowedProviders || req.allowedProviders.includes(d.provider.id))
+    const retryRanked = routeTaskAll(taskType).filter(d=>providerAvailable(d.provider)).filter(d=>!req.allowedProviders || req.allowedProviders.includes(d.provider.id))
     if (retryRanked.length === 0) {
       const err: any = new Error("All providers unhealthy — no routing candidates")
       err.diag = []
@@ -104,23 +104,6 @@ async function executeRoutingChain(
       willTry: ranked.slice(0, maxAttempts).map(d => `${d.provider.id}(${Math.round(d.score)})`),
       skipped: skipped.map(d => `${d.provider.id}(${Math.round(d.score)})`),
     }))
-  }
-
-  // [DIAGNOSTIC] Check for missing API keys before attempting
-  for (let i = 0; i < maxAttempts; i++) {
-    const d = ranked[i]
-    if (!d || d.score <= 0) break
-    const apiKey = process.env[d.provider.envKey]
-    if (!apiKey) {
-      console.log(JSON.stringify({
-        scope: "orchestrator",
-        event: "missing_api_key",
-        provider: d.provider.id,
-        envKey: d.provider.envKey,
-        rank: i + 1,
-        score: Math.round(d.score),
-      }))
-    }
   }
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {

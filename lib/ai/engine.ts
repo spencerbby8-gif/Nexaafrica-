@@ -368,7 +368,7 @@ async function traceEvent(
   opts: { gate?: string; reason?: string; detail?: Record<string, unknown>; provider?: string; model?: string; durationMs?: number | null; attempt?: number } = {},
 ): Promise<void> {
   try {
-    await sb.from("ai_pipeline_trace").insert({
+    const {error:traceError}=await sb.from("ai_pipeline_trace").insert({
       job_id: jobId,
       event,
       gate: opts.gate ?? null,
@@ -379,6 +379,7 @@ async function traceEvent(
       duration_ms: opts.durationMs ?? null,
       attempt: opts.attempt ?? 1,
     })
+    if(traceError)throw new Error("Trace insert rejected")
   } catch (e) {
     console.log(JSON.stringify({ scope: "ai_engine", event: "trace_failed", jobId: String(jobId).slice(0, 8), error: (e instanceof Error ? e.message : String(e)).slice(0, 120) }))
   }
@@ -509,9 +510,10 @@ export async function processAIQueue(
     await traceEvent(supabase, item.job_id, "claimed", { attempt: item.attempts + 1 })
 
     try {
-      const { data: job } = await supabase.from("jobs").select("*").eq("id", item.job_id).maybeSingle()
+      const { data: job, error: readError } = await supabase.from("jobs").select("*").eq("id", item.job_id).maybeSingle()
+      if (readError) throw new Error("Job lookup unavailable")
       if (!job) {
-        await finish({ status: "failed", error: "Job not found", completed_at: new Date().toISOString() })
+        await finish({ status: "failed", outcome:"missing_job", error: "Job not found", completed_at: new Date().toISOString() })
         await traceEvent(supabase, item.job_id, "failed", { reason: "Job not found", attempt: item.attempts + 1 })
         failed++
         return
@@ -579,9 +581,8 @@ export async function processAIQueue(
           throw Object.assign(new Error("provider request budget exhausted"), { name: "ProviderBudgetError" })
         }
         const attempts=item.attempts+1
-        const outcome=retryOutcome(attempts,item.max_attempts)
-        const {error}=await supabase.from('ai_processing_queue').update({...outcome,error:'AI verification failed; prior intelligence retained'}).eq('id',item.id)
-        if(error)throw new Error('Could not persist retry outcome')
+        const outcome=retryOutcome(attempts,item.max_attempts ?? 4)
+        await finish({...outcome,started_at:null,error:'AI verification failed; prior intelligence retained'})
         await traceEvent(supabase,item.job_id,outcome.status==='failed'?'failed':'retried',{reason:'No successful provider result; existing row retained',attempt:attempts})
         failed++;consecutiveItemFailures++;return
       }
@@ -741,7 +742,8 @@ export async function processAIQueue(
           const exhausted = attempts >= (item.max_attempts ?? 4)
           const retryAt = new Date(Date.now() + backoffMs(attempts)).toISOString()
           await finish({
-            status: exhausted ? "failed" : "pending",
+            status: exhausted ? "failed" : "pending", started_at:null,
+        outcome: exhausted ? "processing_failed" : "retry_scheduled",
             error: exhausted ? `Rejected: JAI upsert failed after ${attempts} attempts (${upsertErr.message?.slice(0,200)})` : `JAI upsert failed (${upsertErr.message?.slice(0,200)}). Retry #${attempts} scheduled.`,
             completed_at: exhausted ? new Date().toISOString() : null,
             next_retry_at: exhausted ? null : retryAt,
@@ -813,7 +815,7 @@ export async function processAIQueue(
         (options.budget !== undefined && options.budget.spent >= options.budget.cap)
       if (budgetExhausted) {
         await finish({
-          status: "pending",
+          status: "pending", outcome: "budget_deferred", completed_at:null,
           started_at: null,
           attempts: item.attempts,
           last_attempt_at: null,
@@ -833,7 +835,8 @@ export async function processAIQueue(
       const exhausted = attempts >= (item.max_attempts ?? 4)
       const retryAt = new Date(Date.now() + backoffMs(attempts)).toISOString()
       await finish({
-        status: exhausted ? "failed" : "pending",
+        status: exhausted ? "failed" : "pending", started_at:null,
+        outcome: exhausted ? "processing_failed" : "retry_scheduled",
         error: exhausted ? `Rejected: ${error.slice(0, 250)} (after ${attempts} attempts)` : `Retry #${attempts} scheduled: ${error.slice(0, 200)}`,
         attempts,
         completed_at: exhausted ? new Date().toISOString() : null,

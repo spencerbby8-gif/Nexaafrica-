@@ -541,6 +541,32 @@ def main() -> int:
     if not ready:
         return report(1)
 
+    # Test effective grants (including inherited PUBLIC), not just explicit ACLs.
+    private_queue = psql("""
+        with queue as (
+          select proname, pronargs,
+                 has_function_privilege('anon', oid, 'EXECUTE') or
+                 has_function_privilege('authenticated', oid, 'EXECUTE') exposed,
+                 has_function_privilege('service_role', oid, 'EXECUTE') worker
+          from pg_proc where pronamespace = 'public'::regnamespace
+            and proname in ('claim_ai_queue_items_v2','finish_ai_queue_item',
+                            'reserve_queue_request','reserve_pilot_request',
+                            'claim_ai_queue_items','reset_stuck_ai_queue',
+                            'requeue_stale_ai','requeue_orphan_ai')
+        )
+        select not bool_or(exposed)
+          and count(*) filter (where worker and proname='claim_ai_queue_items_v2' and pronargs=1)=1
+          and count(*) filter (where worker and proname='finish_ai_queue_item' and pronargs=6)=1
+          and count(*) filter (where worker and proname='finish_ai_queue_item' and pronargs<>6)=0
+          and count(*) filter (where worker and proname='reserve_queue_request' and pronargs=6)=1
+          and not has_table_privilege('anon','public.ai_queue_daily_budget','UPDATE')
+          and not has_table_privilege('authenticated','public.ai_queue_daily_budget','UPDATE')
+        from queue;
+    """) == "t"
+    check("0e. fenced service-only queue and spend RPCs", private_queue, f"private={private_queue}")
+    if not private_queue:
+        return report(1)
+
     # Preconditions, checked in the database the migrations were applied to. An
     # earlier version ran this against `postgres` (which intentionally has no
     # migrations, since supabase start was given an empty set) and reported a

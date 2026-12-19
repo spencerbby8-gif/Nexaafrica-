@@ -416,17 +416,8 @@ export async function processAIQueue(
   let claimed = 0
 
   if (options.maintenance === true) {
-  // [FIX #13] Single stuck-recovery query (was duplicated with overlapping windows).
-  // Reset any items stuck in "processing" for >5 minutes or with NULL started_at.
-  try {
-    await supabase
-      .from("ai_processing_queue")
-      .update({ status: "pending", error: "Reset after interruption - was stuck in processing >5min" })
-      .eq("status", "processing")
-      .or(`started_at.is.null,started_at.lt.${new Date(Date.now() - 5 * 60 * 1000).toISOString()}`)
-  } catch (e) {
-    console.log(JSON.stringify({ scope: "ai_engine", event: "stuck_recovery_error", error: (e instanceof Error ? e.message : String(e)).slice(0,200) }))
-  }
+  const { error: resetError } = await supabase.rpc('reset_stuck_ai_queue')
+  if (resetError) throw new Error('Stale claim recovery unavailable')
 
   // [STABILIZATION] No TTL expiry. Retries are scheduled with exponential
   // backoff via next_retry_at; nothing is ever silently dropped.
@@ -449,16 +440,19 @@ export async function processAIQueue(
   }
   } // end opt-in maintenance; recovery runs do not heal or requeue unrelated jobs
   const nowIso = new Date().toISOString()
+  // PostgREST cannot compare two columns. Recheck the attempt ceiling and
+  // fence both counter values on UPDATE, alongside the current retry window.
+  const due = `and(status.eq.pending,next_retry_at.is.null),and(status.in.(pending,failed),next_retry_at.lte.${nowIso})`
   let queueQuery = supabase
     .from("ai_processing_queue")
     .select("id, job_id, attempts, max_attempts, next_retry_at")
-    .eq("status", "pending")
-    .or(`next_retry_at.is.null,next_retry_at.lte.${nowIso}`)
+    .or(due)
     .order("priority", { ascending: false })
     .order("created_at", { ascending: true })
     .limit(batchSize)
   if(options.jobIds) queueQuery=queueQuery.in("job_id",options.jobIds)
-  const {data:queueItems,error:queueError}=await queueQuery
+  const {data:candidates,error:queueError}=await queueQuery
+  const queueItems = candidates?.filter(item => item.attempts < (item.max_attempts ?? 4))
   if(queueError)throw new Error("Queue selection failed")
 
   if (!queueItems || queueItems.length === 0) {
@@ -495,20 +489,29 @@ export async function processAIQueue(
     // still pending, so chained invocations or an overlapping cron can
     // never double-process the same job.
     const lease = new Date().toISOString()
-    const { data: claimed } = await supabase
+    const { data: claimed, error: claimError } = await supabase
       .from("ai_processing_queue")
-      .update({ status: "processing", started_at: lease, last_attempt_at:new Date().toISOString(), outcome:"processing", attempts: item.attempts + 1 })
+      .update({ status: "processing", started_at: lease, next_retry_at: null, last_attempt_at:new Date().toISOString(), outcome:"processing", attempts: item.attempts + 1 })
       .eq("id", item.id)
-      .eq("status", "pending")
+      .or(due)
+      .eq("job_id", item.job_id)
+      .or(item.max_attempts == null ? "max_attempts.is.null" : `max_attempts.eq.${item.max_attempts}`)
       .eq("attempts", item.attempts)
       .select("id")
+    if (claimError) throw new Error("Queue claim failed")
     if (!claimed || claimed.length === 0) { skippedClaim++; return }
+    class LeaseError extends Error {}
+    async function finish(patch: Record<string, unknown>) {
+      const { data, error } = await supabase.from("ai_processing_queue").update(patch)
+        .eq("id", item.id).eq("status", "processing").eq("started_at", lease).select("id")
+      if (error || data?.length !== 1) throw new LeaseError("Queue completion failed or claim superseded")
+    }
     await traceEvent(supabase, item.job_id, "claimed", { attempt: item.attempts + 1 })
 
     try {
       const { data: job } = await supabase.from("jobs").select("*").eq("id", item.job_id).maybeSingle()
       if (!job) {
-        await supabase.from("ai_processing_queue").update({ status: "failed", error: "Job not found", completed_at: new Date().toISOString() }).eq("id", item.id).eq("status", "processing").eq("started_at", lease)
+        await finish({ status: "failed", error: "Job not found", completed_at: new Date().toISOString() })
         await traceEvent(supabase, item.job_id, "failed", { reason: "Job not found", attempt: item.attempts + 1 })
         failed++
         return
@@ -520,11 +523,11 @@ export async function processAIQueue(
         const { admit } = await import("./admission")
         const decision = admit(job as any)
         if (!decision.admitted) {
-          await supabase.from("ai_processing_queue").update({
+          await finish({
             status: "completed", outcome:"rejected", next_retry_at:null,
             completed_at: new Date().toISOString(),
             error: `Rejected: ${decision.reason} [${decision.gate}]`
-          }).eq("id", item.id).eq("status", "processing").eq("started_at", lease)
+          })
           // [M3] Write the admission verdict back to the jobs row so rejected
           // jobs stop looking eligible in public lists: Africa/work-auth
           // rejections become restricted (mirrors the region-lock gate and
@@ -735,14 +738,14 @@ export async function processAIQueue(
           console.log(JSON.stringify({ scope:"ai_engine", event:"upsert_failed", jobId:(job as any).id?.slice(0,8)||"",
             code: (upsertErr as any).code, message: upsertErr.message?.slice(0,200), details: (upsertErr as any).details?.slice(0,200) }))
           const attempts = item.attempts + 1
-          const exhausted = attempts >= item.max_attempts
+          const exhausted = attempts >= (item.max_attempts ?? 4)
           const retryAt = new Date(Date.now() + backoffMs(attempts)).toISOString()
-          await supabase.from("ai_processing_queue").update({
+          await finish({
             status: exhausted ? "failed" : "pending",
             error: exhausted ? `Rejected: JAI upsert failed after ${attempts} attempts (${upsertErr.message?.slice(0,200)})` : `JAI upsert failed (${upsertErr.message?.slice(0,200)}). Retry #${attempts} scheduled.`,
             completed_at: exhausted ? new Date().toISOString() : null,
             next_retry_at: exhausted ? null : retryAt,
-          }).eq("id", item.id).eq("status", "processing").eq("started_at", lease)
+          })
           await traceEvent(supabase, item.job_id, exhausted ? "failed" : "retried", {
             reason: `JAI upsert failed (${upsertErr.message?.slice(0,120)})`,
             attempt: attempts,
@@ -790,8 +793,7 @@ export async function processAIQueue(
       // Ungrounded second-opinion overwrites are disabled. A source-backed review must be separately audited.
 
       // ── Mark queue item as completed ──────────────────────────────────
-      const {error:completeError}=await supabase.from("ai_processing_queue").update({ status: "completed", outcome:"persisted", error:null, next_retry_at:null, completed_at: new Date().toISOString() }).eq("id", item.id).eq("status", "processing").eq("started_at", lease)
-      if(completeError)throw new Error("Could not persist completion")
+      await finish({ status: "completed", outcome:"persisted", error:null, next_retry_at:null, completed_at: new Date().toISOString() })
       await traceEvent(supabase, item.job_id, "completed", {
         provider: (intelligence as any).modelVersion?.split(":")[0] || null,
         model: (intelligence as any).modelVersion || null,
@@ -801,6 +803,7 @@ export async function processAIQueue(
       processed++
       consecutiveItemFailures = 0
     } catch (e) {
+      if (e instanceof LeaseError) throw e
       // A provider-budget refusal is not a job failure and must not be retried
       // later: retrying is exactly what the budget forbids. Release the claim
       // back to `pending` (so the work is not lost), stop the pool, and let the
@@ -809,14 +812,14 @@ export async function processAIQueue(
         ['ProviderBudgetError','PilotBudgetError'].includes((e as any)?.name) ||
         (options.budget !== undefined && options.budget.spent >= options.budget.cap)
       if (budgetExhausted) {
-        await supabase.from("ai_processing_queue").update({
+        await finish({
           status: "pending",
           started_at: null,
           attempts: item.attempts,
           last_attempt_at: null,
           next_retry_at: null,
           error: "Deferred: provider request budget exhausted or unavailable",
-        }).eq("id", item.id).eq("status", "processing").eq("started_at", lease)
+        })
         await traceEvent(supabase, item.job_id, "deferred", {
           reason: "Provider request budget unavailable or exhausted",
           attempt: (item as any).attempts + 1,
@@ -827,15 +830,15 @@ export async function processAIQueue(
       }
       const error = e instanceof Error ? e.message : String(e)
       const attempts = (item as any).attempts + 1
-      const exhausted = attempts >= (item as any).max_attempts
+      const exhausted = attempts >= (item.max_attempts ?? 4)
       const retryAt = new Date(Date.now() + backoffMs(attempts)).toISOString()
-      await supabase.from("ai_processing_queue").update({
+      await finish({
         status: exhausted ? "failed" : "pending",
         error: exhausted ? `Rejected: ${error.slice(0, 250)} (after ${attempts} attempts)` : `Retry #${attempts} scheduled: ${error.slice(0, 200)}`,
         attempts,
         completed_at: exhausted ? new Date().toISOString() : null,
         next_retry_at: exhausted ? null : retryAt,
-      }).eq("id", item.id).eq("status", "processing").eq("started_at", lease)
+      })
       await traceEvent(supabase, item.job_id, exhausted ? "failed" : "retried", { reason: error.slice(0, 200), attempt: attempts })
       failed++
       consecutiveItemFailures++

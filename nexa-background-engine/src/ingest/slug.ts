@@ -77,9 +77,12 @@ export interface SlugIdentity {
 }
 
 /** Collision-resolving slug. Deterministic for a given job identity. */
-export function buildUniqueJobSlug(job: SlugIdentity): string {
+export function buildUniqueJobSlug(job: SlugIdentity & Partial<SlugOwnershipKey>): string {
   const base = buildJobSlug(job.title, job.company, job.country)
-  return `${base}-${slugSuffix([job.title, job.company, job.country, job.apply_url])}`
+  // The same URL can arrive from independent sources on different days.
+  const identity = [job.title, job.company, job.country, job.apply_url]
+  if (job.source && job.source_id) identity.push(job.source, job.source_id)
+  return `${base || 'job'}-${slugSuffix(identity)}`
 }
 
 /** Identity of a job for slug-ownership purposes: what makes two rows "the same row". */
@@ -132,7 +135,7 @@ export function resolveSlugs(
     const taken = (slug: string) => claimed.has(slug) && claimed.get(slug) !== key
     let slug = base && !taken(base) ? base : buildUniqueJobSlug(job)
     // Distinct source IDs can even share the same apply URL.
-    if (taken(slug)) slug += `-${slugSuffix([job.source, job.source_id])}`
+    for (let n = 0; taken(slug); n++) slug = `${buildUniqueJobSlug(job)}-${n + 1}`
     claimed.set(slug, key)
     out.set(i, slug)
   })

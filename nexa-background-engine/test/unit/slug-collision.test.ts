@@ -159,3 +159,11 @@ describe("resolveSlugs", () => {
     expect(got[1]).toMatch(/^staff-engineer-cloudflare-[0-9a-z]{6}$/);
   });
 });
+
+it("separates identical application URLs observed in independent batches", () => {
+  const base = buildJobSlug("Staff Engineer", "Cloudflare", "Worldwide");
+  const owners = new Map([[base, "other"]]);
+  const first = resolveSlugs([job({ source_id: "one" })], owners).get(0);
+  const second = resolveSlugs([job({ source_id: "two" })], owners).get(0);
+  expect(first).not.toBe(second);
+});

@@ -56,3 +56,8 @@ class ReplayTests(unittest.TestCase):
         with patch.object(validator, 'apply_all_migrations', return_value=(60, [])), \
              patch.object(validator, 'psql', return_value='f'):
             self.blocked('telemetry')
+
+    def test_exposed_or_unfenced_queue_blocks_release(self):
+        with patch.object(validator, 'apply_all_migrations', return_value=(62, [])), \
+             patch.object(validator, 'psql', side_effect=['t', 'f']):
+            self.blocked('fenced service-only queue')

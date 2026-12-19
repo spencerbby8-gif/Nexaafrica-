@@ -60,7 +60,9 @@ name = "nexa-background-engine-staging"
 workers_dev = true
 # Staging is pinned to the separate nexa-staging project. Credentials are secrets.
 # Production uses wrangler.release.toml only; the default production target is inert.
-vars = { ENVIRONMENT = "staging", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000", INGEST_MAX_RECORDS_PER_SOURCE = "400", BUILD_ID = "staging-2026-12-19-ledger-1", PERSIST_TO_SUPABASE = "on", ALLOWED_SUPABASE_PROJECT_REFS = "kvqldixbjdtrdfsxbdgz", INGEST_DB_BATCH_SIZE = "50", INGEST_DB_MAX_REQUESTS = "400" }
+vars = { ENVIRONMENT = "staging", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000", INGEST_MAX_RECORDS_PER_SOURCE = "400", BUILD_ID = "staging-2026-12-19-fenced-2", PERSIST_TO_SUPABASE = "on", ALLOWED_SUPABASE_PROJECT_REFS = "kvqldixbjdtrdfsxbdgz", INGEST_DB_BATCH_SIZE = "50", INGEST_DB_MAX_REQUESTS = "400" }
+[env.staging.triggers]
+crons = ["41 8 * * *"]
 [[env.staging.r2_buckets]]
 binding = "NEXA_OBJECTS"
 bucket_name = "nexa-dev-objects"

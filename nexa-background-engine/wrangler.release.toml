@@ -8,6 +8,7 @@ preview_urls = false
 enabled = true
 [vars]
 ENVIRONMENT = "production"
+BUILD_ID = "production-2026-12-19-fenced-2"
 SERVICE_NAME = "nexa-background-engine"
 LOG_LEVEL = "info"
 MAX_CONCURRENCY = "3"

@@ -115,7 +115,7 @@ vi.mock('@/lib/supabase/service', () => {
             const claiming = table === 'ai_processing_queue' && patch?.status === 'processing'
             if (!claiming) {
               state.updates.push({ table, id: idFilter ?? '', patch })
-              return { data: null, error: null }
+              return { data: [{ id: idFilter }], error: null }
             }
             const row = queue().find((r) => r.id === idFilter)
             if (!row) return { data: [], error: null }

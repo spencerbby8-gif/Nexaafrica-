@@ -661,6 +661,7 @@ describe.skipIf(!stackUp)("jobs.slug uniqueness against the real constraint", ()
     expect(got[0].slug).toBe(
       buildUniqueJobSlug({
         title: clone.title, company: clone.company, country: clone.country, apply_url: clone.apply_url,
+        source: FAMILY, source_id: clone.source_id,
       }),
     );
   });

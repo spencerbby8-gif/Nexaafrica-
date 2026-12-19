@@ -186,7 +186,7 @@ async function callProviderTransport(providerId: ProviderId, req: AIRequest, ret
   try {
     if (providerId.startsWith('gemini')) {
       const { GoogleGenAI } = await import("@google/genai")
-      const ai = new GoogleGenAI({ apiKey })
+      const ai = new GoogleGenAI({ apiKey, httpOptions: { retryOptions: { attempts: 1 } } })
       const geminiTimeoutMs = cfg.timeoutMs ?? 15000
       const result = await Promise.race([
         ai.models.generateContent({
@@ -257,6 +257,7 @@ async function callProviderTransport(providerId: ProviderId, req: AIRequest, ret
         headers["api-version"] = "2024-05-01-preview"
       }
       const res = await fetch(urls[providerId], {
+        redirect: "error",
         method: "POST",
         headers,
         body: JSON.stringify(body),
@@ -292,6 +293,7 @@ async function callProviderTransport(providerId: ProviderId, req: AIRequest, ret
       const accountId = process.env.CLOUDFLARE_ACCOUNT_ID
       if (!accountId) throw new Error("Missing CLOUDFLARE_ACCOUNT_ID for Cloudflare provider")
       const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${cfg.model}`, {
+        redirect: "error",
         method: "POST",
         headers: { "Authorization":`Bearer ${apiKey}`, "Content-Type":"application/json" },
         body: JSON.stringify({
@@ -328,6 +330,7 @@ async function callProviderTransport(providerId: ProviderId, req: AIRequest, ret
       }
       if (req.responseSchema) body.response_format = { type: "json_object", schema: req.responseSchema }
       const res = await fetch("https://api.cohere.com/v2/chat", {
+        redirect: "error",
         method: "POST",
         headers: { "Content-Type":"application/json", "Authorization":`Bearer ${apiKey}` },
         body: JSON.stringify(body),
@@ -355,6 +358,7 @@ async function callProviderTransport(providerId: ProviderId, req: AIRequest, ret
     if (providerId === "huggingface") {
       const hfMessages: any[] = [...(req.systemInstruction?[{role:"system",content:req.systemInstruction}]:[]), {role:"user",content:req.prompt}]
       const res = await fetch(`https://router.huggingface.co/v1/chat/completions`, {
+        redirect: "error",
         method: "POST",
         headers: { "Authorization":`Bearer ${apiKey}`, "Content-Type":"application/json" },
         body: JSON.stringify({ model: cfg.model, messages: hfMessages, max_tokens: req.maxTokens||512, temperature: req.temperature||0.3 }),

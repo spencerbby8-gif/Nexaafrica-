@@ -111,7 +111,7 @@ vi.mock('@/lib/supabase/service', () => {
           select: async () => {
             state.queueUpdates.push({ table, patch })
             const claimed =
-              table === 'ai_processing_queue' && patch?.status === 'processing'
+              table === 'ai_processing_queue'
                 ? [{ id: 'claimed' }]
                 : null
             return { data: claimed, error: null }

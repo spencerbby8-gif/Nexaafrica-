@@ -15,6 +15,7 @@ export async function truthVeto(ids: string[]) {
     )
     .eq("scope->>method", "truth-v1")
     .in("job_id", ids)
+    .order("created_at", { ascending: false })
     .overrideTypes<
       Array<{
         job_id: string;
@@ -28,7 +29,10 @@ export async function truthVeto(ids: string[]) {
       { merge: false }
     >();
   if (error) throw Error("Staging truth check unavailable");
+  const seen = new Set<string>();
   for (const row of data || []) {
+    if (seen.has(row.job_id)) continue;
+    seen.add(row.job_id);
     const job = Array.isArray(row.jobs) ? row.jobs[0] : row.jobs;
     if (
       row.status !== "reviewed" ||

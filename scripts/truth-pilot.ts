@@ -59,127 +59,168 @@ async function collect() {
       domains[j.company].length > 4
     )
       throw Error("Unreviewed input");
-  let calls = 0;
-  async function read(url: string, kind: string): Promise<Source> {
-    if (++calls > 100) throw Error("Source ceiling");
-    await new Promise((r) => setTimeout(r, 750));
-    const s = await fetchResearchSource({ url, kind });
-    const date =
-      kind === "ats"
-        ? s.content.match(/"first_published":"([^"]+)"/)?.[1]
-        : s.published_at;
-    return {
-      ...s,
-      id: randomUUID(),
-      published_at:
-        date && Number.isFinite(Date.parse(date))
-          ? new Date(date).toISOString()
-          : null,
-      fetched_at: new Date().toISOString(),
-    };
-  }
-  const key = (j: JobSnapshot) =>
-    normalized(j.company) + "/" + normalized(j.title);
-  for (const j of jobs) {
-    const plan = domains[j.company],
-      profile = hash([j.company, plan]),
-      version = hash([
-        j.content_hash,
-        j.apply_url,
-        profile,
-        Math.floor(Date.now() / 86400000),
-      ]);
-    const { data: old, error } = await db
-      .from("company_investigations")
-      .select("id,scope,run_id")
-      .eq("job_id", j.id)
-      .eq("scope->>method", "truth-v1")
-      .eq("scope->>version", version)
-      .maybeSingle();
-    if (error) throw error;
-    if (old?.scope.ready) {
-      if (old.run_id !== run) throw Error("Already investigated");
-      continue;
+  // The one active truth pilot owns the collector. A crash is recoverable
+  // after expiry; compare-and-set release never clears another owner's lease.
+  const until = new Date(Date.now() + 30 * 60000).toISOString();
+  const { data: lease } = await db
+    .from("ai_pilot_runs")
+    .update({ truth_lease_until: until })
+    .eq("id", run)
+    .eq("status", "active")
+    .or(
+      `truth_lease_until.is.null,truth_lease_until.lt.${new Date().toISOString()}`,
+    )
+    .select("id")
+    .maybeSingle()
+    .throwOnError();
+  if (!lease) throw Error("Pilot already collecting or closed");
+  try {
+    let calls = 0;
+    async function read(url: string, kind: string): Promise<Source> {
+      if (Date.now() + 60000 >= Date.parse(until) || ++calls > 100)
+        throw Error("Source ceiling");
+      await new Promise((r) => setTimeout(r, 750));
+      const s = await fetchResearchSource({ url, kind });
+      const date =
+        kind === "ats"
+          ? s.content.match(/"first_published":"([^"]+)"/)?.[1]
+          : s.published_at;
+      return {
+        ...s,
+        id: randomUUID(),
+        published_at:
+          date && Number.isFinite(Date.parse(date))
+            ? new Date(date).toISOString()
+            : null,
+        fetched_at: new Date().toISOString(),
+      };
     }
-    const scope = {
-      method: "truth-v1",
-      hash: j.content_hash,
-      version,
-      profile,
-      ready: false,
-    };
-    const id = old?.id || randomUUID();
-    if (old && old.run_id !== run) throw Error("Existing investigation");
-    if (!old)
+    const key = (j: JobSnapshot) =>
+      normalized(j.company) + "/" + normalized(j.title);
+    for (const j of jobs) {
+      const plan = domains[j.company],
+        profile = hash([j.company, plan]),
+        version = hash([
+          j.content_hash,
+          j.apply_url,
+          profile,
+          Math.floor(Date.parse(pilot.created_at) / 86400000),
+        ]);
+      const { data: old, error } = await db
+        .from("company_investigations")
+        .select("id,scope,run_id")
+        .eq("job_id", j.id)
+        .eq("scope->>method", "truth-v1")
+        .eq("scope->>version", version)
+        .maybeSingle();
+      if (error) throw error;
+      if (old?.scope.ready) {
+        if (old.run_id !== run) throw Error("Already investigated");
+        continue;
+      }
+      const scope = {
+        method: "truth-v1",
+        hash: j.content_hash,
+        version,
+        profile,
+        ready: false,
+      };
+      const id = old?.id || randomUUID();
+      if (old && old.run_id !== run) throw Error("Existing investigation");
+      if (!old)
+        await db
+          .from("company_investigations")
+          .insert({ id, scope, job_id: j.id, company: j.company, run_id: run })
+          .throwOnError();
+      const { data: recent } = await db
+        .from("company_investigations")
+        .select("id")
+        .eq("scope->>profile", profile)
+        .eq("scope->>owner", "true")
+        .eq("scope->>ready", "true")
+        .gte("created_at", new Date(Date.now() - 86400000 * 7).toISOString())
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      const { data: retained } = await db
+        .from("company_research_sources")
+        .select("*")
+        .eq("investigation_id", recent?.id || id)
+        .throwOnError();
+      const company: Source[] = (retained || []).filter((s) =>
+        ["official", "independent"].includes(s.source_kind),
+      );
+      const { data: saved } = await db
+        .from("company_research_sources")
+        .select("*")
+        .eq("investigation_id", id)
+        .in("source_kind", ["job_listing", "ats"])
+        .throwOnError();
+      const local: Source[] = saved || [];
+      for (const [i, host] of plan.entries())
+        if (!company.some((x) => x.url === "https://" + host)) {
+          const s = await read(
+            "https://" + host,
+            i ? "independent" : "official",
+          );
+          local.push(s);
+          company.push(s);
+        }
+      const page =
+        local.find((x) => x.source_kind === "job_listing") ||
+        (await read(j.apply_url, "job_listing"));
+      if (!local.includes(page)) local.push(page);
+      if (
+        !local.some((x) => x.source_kind === "ats") &&
+        /^greenhouse:cloudflare:\d+$/.test(j.source_id)
+      )
+        local.push(
+          await read(
+            "https://boards-api.greenhouse.io/v1/boards/cloudflare/jobs/" +
+              j.source_id.split(":").pop(),
+            "ats",
+          ),
+        );
+      const pending = local.filter((s) => !saved?.some((x) => x.id === s.id));
+      if (pending.length)
+        await db
+          .from("company_research_sources")
+          .insert(pending.map((s) => ({ ...s, investigation_id: id })))
+          .throwOnError();
+      const result = report(
+        j,
+        [
+          ...local.filter(
+            (s) => s.source_kind === "job_listing" || s.source_kind === "ats",
+          ),
+          ...company,
+        ],
+        jobs.filter((o) => o.id !== j.id && key(j) === key(o)).map((o) => o.id),
+      );
       await db
         .from("company_investigations")
-        .insert({ id, scope, job_id: j.id, company: j.company, run_id: run })
+        .update({
+          scope: { ...scope, owner: !recent, ready: true, report: result },
+        })
+        .eq("id", id)
+        .eq("status", "researching")
         .throwOnError();
-    const { data: recent } = await db
-      .from("company_investigations")
-      .select("id")
-      .eq("scope->>profile", profile)
-      .eq("scope->>owner", "true")
-      .eq("scope->>ready", "true")
-      .gte("created_at", new Date(Date.now() - 86400000 * 7).toISOString())
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    const { data: retained } = await db
-      .from("company_research_sources")
-      .select("*")
-      .eq("investigation_id", recent?.id || id)
-      .throwOnError();
-    const company: Source[] = (retained || []).filter((s) =>
-      ["official", "independent"].includes(s.source_kind),
-    );
-    const local: Source[] = [];
-    for (const [i, host] of plan.entries())
-      if (!company.some((x) => x.url === "https://" + host)) {
-        const s = await read("https://" + host, i ? "independent" : "official");
-        local.push(s);
-        company.push(s);
-      }
-    const page = await read(j.apply_url, "job_listing");
-    local.push(page);
-    if (/^greenhouse:cloudflare:\d+$/.test(j.source_id))
-      local.push(
-        await read(
-          "https://boards-api.greenhouse.io/v1/boards/cloudflare/jobs/" +
-            j.source_id.split(":").pop(),
-          "ats",
-        ),
+      console.log(
+        j.company,
+        page.status,
+        result.geo.outcome,
+        result.evidence.length,
       );
+    }
+    console.log({ calls });
+  } finally {
     await db
-      .from("company_research_sources")
-      .insert(local.map((s) => ({ ...s, investigation_id: id })))
+      .from("ai_pilot_runs")
+      .update({ truth_lease_until: null })
+      .eq("id", run)
+      .eq("truth_lease_until", until)
       .throwOnError();
-    const result = report(
-      j,
-      [
-        ...local.filter(
-          (s) => s.source_kind === "job_listing" || s.source_kind === "ats",
-        ),
-        ...company,
-      ],
-      jobs.filter((o) => o.id !== j.id && key(j) === key(o)).map((o) => o.id),
-    );
-    await db
-      .from("company_investigations")
-      .update({
-        scope: { ...scope, owner: !recent, ready: true, report: result },
-      })
-      .eq("id", id)
-      .eq("status", "researching")
-      .throwOnError();
-    console.log(
-      j.company,
-      page.status,
-      result.geo.outcome,
-      result.evidence.length,
-    );
   }
-  console.log({ calls });
 }
 collect().catch((e) => {
   console.error(e.message);

@@ -1,5 +1,11 @@
 -- Private pilot extension. One existing investigation and one model reservation
 -- per job/version. No queue mutation, no changes to the public research gate.
+-- Only the new truth namespace is affected. One operator, one job slot.
+create unique index if not exists truth_active_pilot on public.ai_pilot_runs ((1))
+ where label like 'truth-v1:%' and status='active';
+create unique index if not exists truth_pilot_job on public.company_investigations(run_id,job_id)
+ where scope->>'method'='truth-v1';
+alter table public.ai_pilot_runs add column if not exists truth_lease_until timestamptz;
 create unique index if not exists truth_one_version on public.company_investigations(job_id,(scope->>'version')) where scope->>'method'='truth-v1';
 create or replace function public.finish_truth_pilot(p_id uuid,p_result jsonb,p_error text)
 returns text language plpgsql security invoker set search_path=pg_catalog,public as $$

@@ -16,6 +16,9 @@ it("requires explicit, linked, uncontradicted permission", () => {
     "We do not hire from Kenya.",
   ])
     expect(eligibility(text, true).outcome).toBe("uncertain");
+  expect(
+    eligibility(positive + " We cannot hire in Kenya.", true).outcome,
+  ).toBe("uncertain");
   expect(eligibility(positive, false).outcome).toBe("uncertain");
   expect(
     eligibility(positive + " Must reside in Mexico only.", true).outcome,

@@ -55,8 +55,14 @@ export function eligibility(text: string, employerLinked: boolean) {
   const condition = text.match(
     /(?:authorized to work in|work authori[sz]ation required|must (?:reside|live|be based)|time ?zone overlap|hybrid schedule|on-site required)[^.!?]{0,95}/i,
   )?.[0];
+  const exclusion = explicit
+    ? text.match(
+        /(?:cannot hire|unable to hire|not (?:eligible|accepting|available)|except (?:for )?(?:candidates|applicants)|excluded countries|do not (?:hire|accept))[^.!?]{0,100}/i,
+      )?.[0]
+    : null;
   const conflict =
-    !!(explicit && restriction) || /USA Only\s*,\s*Canada/i.test(text);
+    !!(explicit && (restriction || exclusion)) ||
+    /USA Only\s*,\s*Canada/i.test(text);
   const outcome =
     !employerLinked || conflict
       ? "uncertain"
@@ -71,6 +77,7 @@ export function eligibility(text: string, employerLinked: boolean) {
     outcome,
     countries: explicit && employerLinked && !conflict ? countries : [],
     permission: explicit ? permission : null,
+    exclusion,
     restriction,
     condition,
     conflict,
@@ -198,6 +205,7 @@ export function report(
   citeRole("location", geo.restriction);
   citeRole("permission", geo.permission);
   citeRole("conditions", geo.condition);
+  citeRole("exclusion", geo.exclusion);
   citeRole("deadline", deadline?.[0]);
   citeRole("closure", closed);
   citeRole("check channel", warning);

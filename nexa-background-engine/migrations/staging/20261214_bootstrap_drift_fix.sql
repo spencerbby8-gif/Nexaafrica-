@@ -96,20 +96,11 @@ $function$;
 create unique index if not exists jobs_source_source_id_unique
   on public.jobs (source, source_id) nulls not distinct;
 
--- Grants: reproduced from production's pg_proc.proacl, read 2026-12-15:
---   claim_ai_queue_items : {=X/postgres, postgres=X, anon=X, authenticated=X, service_role=X}
---   reset_stuck_ai_queue : {=X/postgres, postgres=X, anon=X, authenticated=X, service_role=X}
--- i.e. BOTH are executable by PUBLIC and by anon/authenticated, not just by
--- service_role. That is a pre-existing exposure (an anonymous PostgREST caller
--- can claim queue rows and reset stuck ones), but this file's only job is to make
--- a rebuilt staging database FAITHFUL to production. Silently tightening it here
--- would make staging stricter than the database it is supposed to model, and
--- tests would pass that production would not. Raise the exposure separately as a
--- hardening item; do not fix it inside a bootstrap.
-grant execute on function public.claim_ai_queue_items(integer)
-  to public, anon, authenticated, service_role;
-grant execute on function public.reset_stuck_ai_queue()
-  to public, anon, authenticated, service_role;
+-- Deliberate exception to live parity: never reproduce public queue RPC access.
+revoke execute on function public.claim_ai_queue_items(integer), public.reset_stuck_ai_queue()
+  from public, anon, authenticated;
+grant execute on function public.claim_ai_queue_items(integer), public.reset_stuck_ai_queue()
+  to service_role;
 
 -- ---------------------------------------------------------------------------
 -- 4. Seed/column drift, both verified against the live database on 2026-12-15

@@ -242,29 +242,6 @@ def install_instrumentation() -> None:
 
 # ── the scratch database ────────────────────────────────────────────────────
 #
-# WHY NOT `supabase migration up`:
-#
-#   Enumerating supabase/migrations/ and pushing it fails immediately, because TWO
-#   pairs of files share a version prefix:
-#
-#       20260727000000_job_intelligence_system.sql
-#       20260727000000_truth_intelligence_cleanup.sql
-#       20260728000000_orch_health_and_analytics.sql
-#       20260728000000_pipeline_metadata.sql
-#
-#   The CLI inserts (version) into supabase_migrations.schema_migrations, so the
-#   second file of each pair hits a primary-key violation:
-#
-#       duplicate key value violates unique constraint "schema_migrations_pkey"
-#       Key (version)=(20260727000000) already exists.
-#
-#   That is a real, pre-existing defect in the repository (it would break
-#   `supabase db push` against any fresh database), but renaming those files here
-#   would change the ledger identity of migrations that already ran in production.
-#   So this validator builds its own database and applies the SQL in filename
-#   order without recording versions. The defect is reported, not papered over.
-
-
 # ── where migrations are applied ─────────────────────────────────────────────
 #
 # APPLIED IN PLACE, to the local stack's own `postgres` database.
@@ -286,7 +263,7 @@ def install_instrumentation() -> None:
 # This run therefore applies the migrations where the services actually look. The
 # local stack is a disposable CI container that `supabase stop --no-backup` destroys
 # at the end of the job; nothing here is persistent, and no hosted project is
-# involved. A file that fails is recorded as a finding and the run continues.
+# involved. Replay failures block the subsequent signup probes.
 
 
 # ── seeding ─────────────────────────────────────────────────────────────────
@@ -435,24 +412,6 @@ def duplicate_versions() -> dict[str, list[str]]:
     return {v: f for v, f in seen.items() if len(f) > 1}
 
 
-# Applied out of alphabetical order, deliberately.
-#
-# 20260728000000_orch_health_and_analytics.sql defines a view over
-# public.ai_provider_log, but that table is only created by
-# 20260803010000_add_ai_provider_log.sql. Alphabetically the view comes first and
-# fails. Pulling the table's creation forward lets the rest of the set apply, so the
-# validator can test against a schema that resembles production instead of stopping
-# at the first pre-existing defect. The file is skipped in its normal slot.
-# EMPTY, deliberately. An earlier attempt pulled 20260803010000_add_ai_provider_log
-# forward so the orphan view would resolve. That made things WORSE: that file
-# references public.jobs, which is created earlier in alphabetical order, so
-# applying it first cascaded into 11 failures instead of 1. Plain filename order is
-# the correct order; a handful of later files fail on pre-existing dependencies and
-# are recorded as findings. Crucially, 20260526091749_004_profiles_schema.sql is
-# early and applies, so the schema this validation needs is present.
-PREREQUISITE_FILES: list[str] = []
-
-
 def apply_all_migrations() -> tuple[int, list[str]]:
     """
     Apply every migration SQL file in filename order.
@@ -464,20 +423,15 @@ def apply_all_migrations() -> tuple[int, list[str]]:
     """
     failures: list[str] = []
     applied = 0
-    ordered = list(PREREQUISITE_FILES) + [
-        n for n in sorted(os.listdir(MIGRATIONS_DIR))
-        if n.endswith(".sql") and n not in PREREQUISITE_FILES
-    ]
+    ordered = sorted(n for n in os.listdir(MIGRATIONS_DIR) if n.endswith(".sql"))
     for name in ordered:
-        if not os.path.exists(os.path.join(MIGRATIONS_DIR, name)):
-            continue
         proc = subprocess.run(
-            ["psql", DB_URL, "-v", "ON_ERROR_STOP=1", "-q", "-f",
+            ["psql", DB_URL, "-X", "--single-transaction", "-v", "ON_ERROR_STOP=1", "-q", "-f",
              os.path.join(MIGRATIONS_DIR, name)],
             capture_output=True, text=True, timeout=TIMEOUT * 4,
         )
         if proc.returncode != 0:
-            failures.append(f"{name}: {proc.stderr.strip().splitlines()[0][:300] if proc.stderr.strip() else 'unknown'}")
+            failures.append(f"{name}: {proc.stderr.strip()[-600:] if proc.stderr.strip() else 'unknown'}")
         else:
             applied += 1
     return applied, failures
@@ -532,8 +486,24 @@ def extract_user_id(payload: dict[str, Any]) -> str | None:
     return None
 
 
+def local_targets_only() -> bool:
+    # libpq query arguments (host/hostaddr/service) override a URL authority.
+    # Accept only the exact CLI loopback DSNs; never send test credentials remotely.
+    import re
+    if API not in ("http://127.0.0.1:54321", "http://localhost:54321"):
+        return False
+    if any(os.getenv(k) for k in ("PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE")):
+        return False
+    return all(re.fullmatch(r"postgres(?:ql)?://postgres:[A-Za-z0-9._~-]+@(?:127\.0\.0\.1|localhost):54322/postgres", dsn)
+               for dsn in (DB_URL, ADMIN_URL))
+
+
 def main() -> int:
     os.makedirs(ARTIFACT_DIR, exist_ok=True)
+
+    if not local_targets_only():
+        check("local targets only", False, "refusing non-local or ambiguous Supabase connection")
+        return report(1)
 
     if not ANON_KEY:
         check("SUPABASE_ANON_KEY is available", False,
@@ -545,31 +515,57 @@ def main() -> int:
         check("local stack reachable", False, f"no response from {AUTH}/health or psql")
         return report(1)
 
-    # Report the duplicate-version defect rather than failing silently on it.
     dups = duplicate_versions()
     evidence["duplicate_migration_versions"] = dups
-    finding("0. no duplicate migration versions (blocks `supabase db push`)",
-            not dups, f"duplicate version prefixes: {json.dumps(dups) if dups else 'none'}",
-            dups or None)
-
-    try:
-        evidence["migration_target"] = DB_URL.rsplit("/", 1)[-1]
-        applied, apply_failures = apply_all_migrations()
-    except RuntimeError as e:
-        check("0b. could not apply migrations", False, str(e)[:500])
+    check("0. unique migration versions", not dups, f"duplicates: {dups}")
+    if dups:
         return report(1)
 
-    finding("0c. every migration file applies cleanly to a fresh database",
-            not apply_failures,
-            f"{applied} migration file(s) applied, {len(apply_failures)} failed "
-            f"(pre-existing ordering defects, not caused by the migration under test)",
-            apply_failures or None)
-    evidence["migration_apply_failures"] = apply_failures
-    if apply_failures:
-        # Continue anyway, deliberately: the profile/trigger checks are the point,
-        # and a partial schema may still contain them. Their own assertions fail
-        # loudly if it does not.
-        print(f"NOTE  {len(apply_failures)} migration file(s) failed; continuing")
+    evidence["migration_target"] = DB_URL.rsplit("/", 1)[-1]
+    applied, failures = apply_all_migrations()
+    evidence["migration_apply_failures"] = failures
+    check("0c. clean nonempty migration replay", applied > 0 and not failures,
+          f"{applied} applied, {len(failures)} failed", failures or None)
+    if not applied or failures:
+        return report(1)
+
+    ready = psql("""
+        select to_regclass('public.ai_provider_log') is not null
+           and to_regclass('public.ai_provider_analytics') is not null
+           and exists (select 1 from information_schema.columns
+                       where table_schema='public' and table_name='ingest_runs'
+                         and column_name='ran_at' and is_nullable='NO'
+                         and data_type='timestamp with time zone' and column_default is not null);
+    """) == "t"
+    check("0d. telemetry and provider analytics schema", ready, f"ready={ready}")
+    if not ready:
+        return report(1)
+
+    # Test effective grants (including inherited PUBLIC), not just explicit ACLs.
+    private_queue = psql("""
+        with queue as (
+          select proname, pronargs,
+                 has_function_privilege('anon', oid, 'EXECUTE') or
+                 has_function_privilege('authenticated', oid, 'EXECUTE') exposed,
+                 has_function_privilege('service_role', oid, 'EXECUTE') worker
+          from pg_proc where pronamespace = 'public'::regnamespace
+            and proname in ('claim_ai_queue_items_v2','finish_ai_queue_item',
+                            'reserve_queue_request','reserve_pilot_request',
+                            'claim_ai_queue_items','reset_stuck_ai_queue',
+                            'requeue_stale_ai','requeue_orphan_ai')
+        )
+        select not bool_or(exposed)
+          and count(*) filter (where worker and proname='claim_ai_queue_items_v2' and pronargs=1)=1
+          and count(*) filter (where worker and proname='finish_ai_queue_item' and pronargs=6)=1
+          and count(*) filter (where worker and proname='finish_ai_queue_item' and pronargs<>6)=0
+          and count(*) filter (where worker and proname='reserve_queue_request' and pronargs=6)=1
+          and not has_table_privilege('anon','public.ai_queue_daily_budget','UPDATE')
+          and not has_table_privilege('authenticated','public.ai_queue_daily_budget','UPDATE')
+        from queue;
+    """) == "t"
+    check("0e. fenced service-only queue and spend RPCs", private_queue, f"private={private_queue}")
+    if not private_queue:
+        return report(1)
 
     # Preconditions, checked in the database the migrations were applied to. An
     # earlier version ran this against `postgres` (which intentionally has no

@@ -1,0 +1,46 @@
+import 'server-only'
+import { createServiceClient } from '@/lib/supabase/service'
+import { stagingTruth } from '@/lib/research/truth-query'
+
+type Row = {
+  slot: number; title: string; company: string; geography: string; current: boolean
+  status: string | null; version: string; origin: string; channel: string | null
+  editorial: { heading: string; text: string; citations: number[] }[] | null
+  scores: Record<string, {points: number | null; reason: string; citations: number[]}>
+  refs: {text: string; sources: (number | 'snapshot')[]}[]
+}
+type Batch = { run: string; asOf: string; items: Row[]; sources: Record<number, {url: string; status: string; at: string; published: string | null}> }
+
+// Render only inside the existing admin gate. No client component, public query or publish action.
+export async function InvestigationReview() {
+  if (!stagingTruth) return null
+  const { data, error } = await createServiceClient().rpc('truth2_review')
+  if (error || !data) return <p>Private v2 pilot unavailable.</p>
+  const batch = data as Batch
+  return <section className="my-8 space-y-3">
+    <h2 className="text-xl font-semibold">Applicant briefing previews · private staging</h2>
+    <p className="text-sm text-muted-foreground">Snapshot {batch.asOf} · {batch.run}. Scores measure evidence, not probabilities. Higher review risk means more checks needed. Nothing here is published.</p>
+    {batch.items.map(row => {
+      const anchor = `pilot-${row.slot}-`
+      const cite = (refs:number[]) => refs.map(n => <a key={n} href={`#${anchor}${n}`} className="ml-1 underline">[{n}]</a>)
+      return <details key={row.slot} className="rounded-xl border p-4">
+        <summary className="cursor-pointer font-medium">{row.company} · {row.title} — {row.current ? row.geography : 'stale — recheck required'}</summary>
+        <div className="mt-4 space-y-4 text-sm">
+          <p>{row.version} · Model: {row.status ?? 'pending'}</p>
+          {row.current && row.editorial ? row.editorial.map(p => <div key={p.heading}><strong>{p.heading}</strong><p>{p.text} {cite(p.citations)}</p></div>) : <p>No current reviewed briefing. Do not infer permission to apply.</p>}
+          {row.current && row.channel && <a className="block underline" href={row.channel} target="_blank" rel="noopener noreferrer">Inspect employer channel</a>}
+          <dl className="grid gap-3 sm:grid-cols-2">{Object.entries(row.scores).map(([key,s]) => <div key={key} className="rounded-lg border p-3"><dt className="font-medium">{key} · {s.points === null ? 'unknown' : `${s.points}/100`}</dt><dd>{s.reason} {cite(s.citations)}</dd></div>)}</dl>
+          <h3 className="font-semibold">Evidence ledger</h3>
+          {row.refs.map((r,i) => <div className="break-words" key={i} id={anchor+(i+1)}><p>[{i+1}] {r.text}</p>
+            {r.sources.map(id => {
+              if(id==='snapshot') return <a className="underline" key={id} href={row.origin} rel="noreferrer" target="_blank">Ingest snapshot · board link</a>
+              const s=batch.sources[id]
+              if(!s || !s.url.startsWith('https://')) return null
+              return <p key={id} className="text-xs text-muted-foreground"><a className="underline" href={s.url} target="_blank" rel="noreferrer">{s.url}</a> · {s.status} · {s.at}{s.published && ` · source date ${s.published}`}</p>
+            })}
+          </div>)}
+        </div>
+      </details>
+    })}
+  </section>
+}

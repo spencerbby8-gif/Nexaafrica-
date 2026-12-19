@@ -1,3 +1,4 @@
+import { investigate } from "./investigate";
 import { selection } from "../lib/selection";
 import {
   WorkflowEntrypoint,
@@ -29,13 +30,13 @@ const policy = {
   retries: { limit: 2, delay: "5 seconds", backoff: "exponential" },
   timeout: "30 seconds",
 } as const;
-export class TruthPilot extends WorkflowEntrypoint<Bindings, { run: string }> {
-  async run(event: WorkflowEvent<{ run: string }>, step: WorkflowStep) {
+export class TruthPilot extends WorkflowEntrypoint<Bindings, { run: string; slot?: number }> {
+  async run(event: WorkflowEvent<{ run: string; slot?: number }>, step: WorkflowStep) {
     const run = event.payload.run;
     const env = this.env;
     if (
       !/^[a-f0-9-]{36}$/.test(run) ||
-      event.instanceId !== `truth-${run}` ||
+      event.instanceId !== (event.payload.slot === undefined ? `truth-${run}` : `v2-${run}-${event.payload.slot}`) ||
       env.ENVIRONMENT !== "staging" ||
       env.SUPABASE_URL !== "https://kvqldixbjdtrdfsxbdgz.supabase.co" ||
       !decidePersistence(env).enabled
@@ -57,6 +58,7 @@ export class TruthPilot extends WorkflowEntrypoint<Bindings, { run: string }> {
       if (!res.ok) throw Error(`database ${res.status}`);
       return res.json<T>();
     }
+    if (event.payload.slot !== undefined) return investigate(run,event.payload.slot,step,env.AI,db);
     const items = await step.do("pilot", policy, async () => {
       const [pilot] = await db<{ job_ids: string[]; max_requests: number }[]>(
         `ai_pilot_runs?id=eq.${run}&status=eq.active&label=like.truth-v1:*&select=job_ids,max_requests`,

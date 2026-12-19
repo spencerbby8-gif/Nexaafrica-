@@ -1,3 +1,4 @@
+import { InvestigationReview } from "@/components/investigation-review"
 import { TruthReview, type Review } from "@/components/truth-review"
 import { stagingTruth } from "@/lib/research/truth-query"
 import { requireAdmin } from "@/lib/server/admin"
@@ -31,6 +32,7 @@ export default async function TrustAdminPage() {
         <h1 className="text-2xl font-semibold tracking-tight">Trust Intelligence — Admin</h1>
         <p className="mt-2 text-sm text-muted-foreground">Moderation workflow for flagged, low-trust, and reported jobs. Evidence-based, no AI black boxes.</p>
 
+        {stagingTruth && <InvestigationReview />}
         {truth?.error ? <p>Staging evidence unavailable</p> : <TruthReview rows={(truth?.data || []) as Review[]} />}
         <div className="mt-8 grid gap-8 lg:grid-cols-3">
           <section className="rounded-2xl border border-red-500/20 bg-red-500/[0.05] p-5">

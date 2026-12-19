@@ -1,0 +1,53 @@
+{
+  "Cloudflare": [
+    "www.cloudflare.com/our-story/",
+    "reference.jrank.org/histories/Cloudflare_Inc.html",
+    "en.wikipedia.org/wiki/Cloudflare"
+  ],
+  "GitLab": [
+    "about.gitlab.com/",
+    "en.wikipedia.org/wiki/GitLab"
+  ],
+  "Mercor": [
+    "mercor.com/",
+    "en.wikipedia.org/wiki/Mercor"
+  ],
+  "POSEIDON": [],
+  "ReWorks Solutions": [
+    "reworkssolutions.com/"
+  ],
+  "EVERSANA": [
+    "www.eversana.com/"
+  ],
+  "garden3d": [
+    "garden3d.com/"
+  ],
+  "Salsify": [
+    "www.salsify.com/about-us",
+    "en.wikipedia.org/wiki/Salsify_(company)"
+  ],
+  "Coalition Technologies": [
+    "coalitiontechnologies.com/"
+  ],
+  "Mitre Media": [
+    "mitremedia.com/"
+  ],
+  "ShyftOff": [
+    "www.shyftoff.com/"
+  ],
+  "YNAB": [
+    "www.ynab.com/about-us",
+    "en.wikipedia.org/wiki/YNAB"
+  ],
+  "Kit": [
+    "kit.com/about"
+  ],
+  "Samsara": [
+    "www.samsara.com/",
+    "en.wikipedia.org/wiki/Samsara_(company)"
+  ],
+  "Tailscale": [
+    "tailscale.com/company",
+    "en.wikipedia.org/wiki/Tailscale"
+  ]
+}

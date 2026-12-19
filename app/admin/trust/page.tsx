@@ -1,3 +1,5 @@
+import { TruthReview, type Review } from "@/components/truth-review"
+import { stagingTruth } from "@/lib/research/truth-query"
 import { requireAdmin } from "@/lib/server/admin"
 import { createServiceClient } from "@/lib/supabase/service"
 import { SiteShell } from "@/components/site-shell"
@@ -15,6 +17,7 @@ export default async function TrustAdminPage() {
 
   const supabase = createServiceClient()
 
+  const truth = stagingTruth ? await supabase.from("company_investigations").select("id,status,error_type,report,scope").eq("scope->>method","truth-v1").order("created_at",{ascending:false}).limit(20) : null
   const [flaggedRes, lowTrustRes, reportsRes, recentRes] = await Promise.all([
     supabase.from("jobs").select("id, slug, title, company, trust_score, is_flagged, flagged_reason").eq("is_flagged", true).order("trust_score", { ascending: true }).limit(20),
     supabase.from("jobs").select("id, slug, title, company, trust_score").eq("is_active", true).lt("trust_score", 40).order("trust_score", { ascending: true }).limit(20),
@@ -28,6 +31,7 @@ export default async function TrustAdminPage() {
         <h1 className="text-2xl font-semibold tracking-tight">Trust Intelligence — Admin</h1>
         <p className="mt-2 text-sm text-muted-foreground">Moderation workflow for flagged, low-trust, and reported jobs. Evidence-based, no AI black boxes.</p>
 
+        {truth?.error ? <p>Staging evidence unavailable</p> : <TruthReview rows={(truth?.data || []) as Review[]} />}
         <div className="mt-8 grid gap-8 lg:grid-cols-3">
           <section className="rounded-2xl border border-red-500/20 bg-red-500/[0.05] p-5">
             <h2 className="text-[13px] font-semibold uppercase tracking-wider text-red-300">Flagged Jobs ({flaggedRes.data?.length || 0})</h2>

@@ -1,4 +1,5 @@
 import 'server-only'
+import { truthVeto } from '@/lib/research/truth-query'
 import { createClient } from '@/lib/supabase/server'
 import { getAIIntelligenceWithQueueStatus, type JobWithAI } from '@/lib/ai/queries'
 import type { Job, JobFilters } from '@/lib/types'
@@ -36,6 +37,7 @@ export async function getPublicJobsPage(filters: JobFilters = {}, cursor: string
     const rows = (data || []) as unknown as Job[]
     if (!rows.length) {hasMore=false;break}
     const {aiMap,queueStatus,queueError} = await getAIIntelligenceWithQueueStatus(rows.map(j=>j.id))
+    const veto = filters.verifiedOnly ? await truthVeto(rows.map(j=>j.id)) : null
     for (let i=0;i<rows.length;i++) {
       const row=rows[i]
       anchor = {posted_at:row.posted_at,id:row.id}
@@ -46,7 +48,7 @@ export async function getPublicJobsPage(filters: JobFilters = {}, cursor: string
         _queueError: queueError.get(row.id) || null,
         is_stale: isStaleListing(row.last_seen_at),
       }
-      if (isPublicJob(job,filters.verifiedOnly)) jobs.push(job)
+      if (!veto?.has(row.id) && isPublicJob(job,filters.verifiedOnly)) jobs.push(job)
       hasMore = i < rows.length-1 || rows.length===100
       if (jobs.length===limit) break
     }

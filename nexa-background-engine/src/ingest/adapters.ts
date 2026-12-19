@@ -21,7 +21,7 @@ import {
   detectRemote,
   extractSalary,
   isOpenToAfrica,
-  parsePostedDate,
+  parsePostedDate, parseExpiry, providerContract,
   resolveCountry,
   validateJobData,
   type NormalizedJob,
@@ -116,14 +116,14 @@ export function mapRemoteOkJob(j: RemoteOKJob): NormalizedJob | null {
   const applyUrl = j.apply_url || j.url
   if (!applyUrl) return null
 
-  const eligibility = classifyEligibility(j.location || 'Worldwide', j.position, description_md)
+  const eligibility = classifyEligibility(j.location || 'Location not stated', j.position, description_md)
   const salaryRange =
     j.salary_min && j.salary_max
       ? `$${j.salary_min / 1000}k - $${j.salary_max / 1000}k`
       : extractSalary(description_md)
 
   // Africa friendliness: RemoteOK is global, many worldwide
-  const location = j.location || 'Worldwide'
+  const location = j.location || 'Location not stated'
 
   return {
     title: j.position.trim(),
@@ -165,8 +165,9 @@ export interface HimalayasJob {
   currency: string | null
   employmentType: string
   seniority: string
-  pubDate: string
-  expiryDate: string | null
+  pubDate: string | number
+  salaryPeriod?: string
+  expiryDate: string | number | null
 }
 
 export function mapHimalayasJob(j: HimalayasJob): NormalizedJob | null {
@@ -181,7 +182,7 @@ export function mapHimalayasJob(j: HimalayasJob): NormalizedJob | null {
   const description_md = htmlToMarkdownAuto(j.description || j.excerpt)
   if (description_md.length < 60) return null
 
-  const location = j.locationRestrictions?.length ? j.locationRestrictions.join(', ') : 'Worldwide'
+  const location = j.locationRestrictions?.length ? j.locationRestrictions.join(', ') : 'Location not stated'
   const eligibility = classifyEligibility(location, j.title, description_md)
 
   const salaryRange =
@@ -199,7 +200,7 @@ export function mapHimalayasJob(j: HimalayasJob): NormalizedJob | null {
     location,
     country: resolveCountry(location),
     salary_range: salaryRange,
-    employment_type: detectEmploymentType(j.employmentType, j.title, description_md),
+    employment_type: providerContract(j.employmentType),
     tags: [...(j.categories || []), ...(j.parentCategories || [])].slice(0, 10),
     is_remote: true,
     is_open_to_africa: isOpenToAfrica(eligibility),
@@ -207,7 +208,7 @@ export function mapHimalayasJob(j: HimalayasJob): NormalizedJob | null {
     posted_at: parsePostedDate(j.pubDate),
     source: 'himalayas',
     source_id: `himalayas:${j.guid}`,
-    expires_at: j.expiryDate ? parsePostedDate(j.expiryDate) : null,
+    expires_at: j.expiryDate ? parseExpiry(j.expiryDate) : null,
   }
 }
 
@@ -247,7 +248,11 @@ export function parseWwrItem(itemXml: string, category: string): NormalizedJob |
   if (description_md.length < 60) return null
 
   const pubDate = pubDateMatch ? pubDateMatch[1] : null
-  const eligibility = classifyEligibility('Worldwide', title, description_md)
+  const region = /<region>([^<]+)<\/region>/i.exec(itemXml)?.[1].trim()
+    const location = region === 'Anywhere in the World' ? 'Worldwide' : region || 'Location not stated'
+    const contract = /<type>([^<]+)<\/type>/i.exec(itemXml)?.[1]
+    const expiry = /<expires_at>([^<]+)<\/expires_at>/i.exec(itemXml)?.[1]
+    const eligibility = classifyEligibility(location, title, description_md)
 
   // Extract category from URL or use passed category
   const cat = category.replace('remote-', '').replace('-jobs', '') || 'other'
@@ -259,10 +264,10 @@ export function parseWwrItem(itemXml: string, category: string): NormalizedJob |
     description_md,
     apply_url: link,
     category: categorizeTitle(title, cat),
-    location: 'Worldwide',
-    country: 'Worldwide',
+    location,
+    country: location,
     salary_range: extractSalary(description_md),
-    employment_type: detectEmploymentType(title, description_md),
+    employment_type: providerContract(contract),
     tags: [cat],
     is_remote: true,
     is_open_to_africa: isOpenToAfrica(eligibility),
@@ -270,7 +275,7 @@ export function parseWwrItem(itemXml: string, category: string): NormalizedJob |
     posted_at: parsePostedDate(pubDate),
     source: 'weworkremotely',
     source_id: stableSourceId('weworkremotely', link),
-    expires_at: null,
+    expires_at: parseExpiry(expiry),
   }
 }
 

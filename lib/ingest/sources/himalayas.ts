@@ -5,7 +5,7 @@ import {
   extractSalary,
   htmlToMarkdown,
   isOpenToAfrica,
-  parsePostedDate,
+  parsePostedDate, parseExpiry, providerContract,
   resolveCountry,
   validateJobData,
   type NormalizedJob,
@@ -27,8 +27,9 @@ interface HimalayasJob {
   currency: string | null
   employmentType: string
   seniority: string
-  pubDate: string
-  expiryDate: string | null
+  pubDate: string | number
+  salaryPeriod?: string
+  expiryDate: string | number | null
 }
 
 export async function fetchHimalayas(limit = 100): Promise<NormalizedJob[]> {
@@ -76,11 +77,11 @@ export async function fetchHimalayas(limit = 100): Promise<NormalizedJob[]> {
     const description_md = htmlToMarkdown(j.description || j.excerpt)
     if (description_md.length < 60) continue
     
-    const location = j.locationRestrictions?.length ? j.locationRestrictions.join(', ') : 'Worldwide'
+    const location = j.locationRestrictions?.length ? j.locationRestrictions.join(', ') : 'Location not stated'
     const eligibility = classifyEligibility(location, j.title, description_md)
     
-    const salaryRange = j.minSalary && j.maxSalary 
-      ? `${j.currency || '$'}${j.minSalary/1000}k - ${j.currency || '$'}${j.maxSalary/1000}k`
+    const salaryRange = j.minSalary && j.maxSalary && j.currency
+      ? `${j.currency} ${j.minSalary} – ${j.maxSalary}${j.salaryPeriod ? ` (${j.salaryPeriod})` : ''}`
       : extractSalary(description_md)
     
     out.push({
@@ -93,7 +94,7 @@ export async function fetchHimalayas(limit = 100): Promise<NormalizedJob[]> {
       location,
       country: resolveCountry(location),
       salary_range: salaryRange,
-      employment_type: detectEmploymentType(j.employmentType, j.title, description_md),
+      employment_type: providerContract(j.employmentType),
       tags: [...(j.categories||[]), ...(j.parentCategories||[])].slice(0,10),
       is_remote: true,
       is_open_to_africa: isOpenToAfrica(eligibility),
@@ -101,7 +102,7 @@ export async function fetchHimalayas(limit = 100): Promise<NormalizedJob[]> {
       posted_at: parsePostedDate(j.pubDate),
       source: 'himalayas',
       source_id: `himalayas:${j.guid}`,
-      expires_at: j.expiryDate ? parsePostedDate(j.expiryDate) : null,
+      expires_at: j.expiryDate ? parseExpiry(j.expiryDate) : null,
     })
   }
   

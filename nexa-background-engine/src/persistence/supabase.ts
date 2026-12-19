@@ -110,6 +110,9 @@ export interface ExistingJobRow {
   slug?: string;
   /** Needed to re-emit created_at unchanged: see the PGRST102 note in buildJobWritePlan. */
   created_at?: string | null;
+  posted_at?: string | null;
+  expires_at?: string | null;
+  materially_changed_at?: string | null;
   id: string;
   source_id: string;
   first_seen_at: string | null;
@@ -169,7 +172,8 @@ export function buildJobWritePlan(
     salary_max: s?.max ?? null,
     salary_currency: s?.currency ?? null,
     salary_period: s?.period ?? null,
-    employment_type: intelligence.employment_type,
+    employment_type: job.source === 'himalayas' || job.source === 'weworkremotely'
+      ? job.employment_type : intelligence.employment_type,
     intelligence,
     tags: job.tags,
     is_remote: job.is_remote,
@@ -180,7 +184,7 @@ export function buildJobWritePlan(
     eligibility: job.eligibility,
     source: job.source,
     source_id: job.source_id,
-    expires_at: job.expires_at,
+    expires_at: job.expires_at ?? existing?.expires_at ?? null,
     is_active: true,
     last_seen_at: nowIso,
     last_refreshed_at: nowIso,
@@ -188,14 +192,15 @@ export function buildJobWritePlan(
     first_seen_at: existing?.first_seen_at || nowIso,
     content_hash,
     materially_changed_at:
-      existing?.content_hash && existing.content_hash !== content_hash ? nowIso : null,
+      existing?.content_hash && existing.content_hash !== content_hash ? nowIso : existing?.materially_changed_at ?? null,
     // POSTED_AT and CREATED_AT must always be present. PostgREST rejects a JSON
     // array whose objects do not all carry the same keys (PGRST102 'All object keys
     // must match'), so a conditional key makes an upsert fail for the WHOLE batch —
     // including the rows that had it. Found by running the real path against a real
     // PostgREST, invisible to the mock client. created_at keeps the existing value so
     // merge-duplicates cannot reset a job's original date; it is not omitted.
-    posted_at: job.posted_at ?? null,
+    posted_at: existing?.posted_at && existing.posted_at !== existing.created_at
+      ? existing.posted_at : job.posted_at ?? existing?.posted_at ?? null,
     created_at: existing?.created_at ?? nowIso,
   };
   // Only include trust when a provider actually computed it. Never invent it.
@@ -592,7 +597,7 @@ export async function persistJobs(
   const ids = inputs.map((i) => i.job.source_id);
   const family = jobsSourceFor(inputs);
   const existingRows = await client.select<ExistingJobRow>("jobs", {
-    select: "id,slug,source_id,first_seen_at,refresh_count,content_hash,created_at",
+    select: "id,slug,source_id,first_seen_at,refresh_count,content_hash,created_at,posted_at,expires_at,materially_changed_at",
     filters: { source: `eq.${family}` },
     in: { column: "source_id", values: ids },
   });

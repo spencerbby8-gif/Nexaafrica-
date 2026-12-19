@@ -63,7 +63,7 @@ vi.mock('@/lib/supabase/service', () => {
 
 import { processAIQueue } from '@/lib/ai/engine'
 
-const MAINTENANCE_RPCS = ['requeue_orphan_ai', 'requeue_stale_ai']
+const MAINTENANCE_RPCS = ['reset_stuck_ai_queue', 'requeue_orphan_ai', 'requeue_stale_ai']
 
 beforeEach(() => {
   state.rpcCalls.length = 0

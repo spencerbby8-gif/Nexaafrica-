@@ -1,3 +1,4 @@
+import { dueQueueFilter, hasAttemptsLeft } from './queue-eligibility'
 import { withQueueLedger } from './request-budget'
 import { runWithProviderBudget } from "./provider-budget"
 import { isProviderResult, shouldDeferReverification, retryOutcome } from './queue-policy'
@@ -439,10 +440,9 @@ export async function processAIQueue(
     }
   }
   } // end opt-in maintenance; recovery runs do not heal or requeue unrelated jobs
-  const nowIso = new Date().toISOString()
   // PostgREST cannot compare two columns. Recheck the attempt ceiling and
   // fence both counter values on UPDATE, alongside the current retry window.
-  const due = `and(status.eq.pending,next_retry_at.is.null),and(status.in.(pending,failed),next_retry_at.lte.${nowIso})`
+  const due = dueQueueFilter()
   let queueQuery = supabase
     .from("ai_processing_queue")
     .select("id, job_id, attempts, max_attempts, next_retry_at")
@@ -452,7 +452,7 @@ export async function processAIQueue(
     .limit(batchSize)
   if(options.jobIds) queueQuery=queueQuery.in("job_id",options.jobIds)
   const {data:candidates,error:queueError}=await queueQuery
-  const queueItems = candidates?.filter(item => item.attempts < (item.max_attempts ?? 4))
+  const queueItems = candidates?.filter(hasAttemptsLeft)
   if(queueError)throw new Error("Queue selection failed")
 
   if (!queueItems || queueItems.length === 0) {

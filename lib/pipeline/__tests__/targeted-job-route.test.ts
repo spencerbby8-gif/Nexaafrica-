@@ -21,7 +21,7 @@ const OTHER = '11111111-1111-4111-8111-111111111111'
 
 const state = vi.hoisted(() => ({
   engineCalls: [] as Array<{ batch: number; options: any }>,
-  pendingRows: [] as Array<{ job_id: string }>,
+  pendingRows: [] as Array<{ job_id: string; attempts?: number; max_attempts?: number }>,
   maintenanceRuns: 0,
   staleRuns: 0,
   modelSyncRuns: 0,
@@ -88,10 +88,11 @@ vi.mock('@/lib/supabase/service', () => {
         return q
       },
       eq: () => q,
+      or: () => q,
       in: async (_col: string, ids: string[]) => {
         // targeted preflight: which of the requested ids have a pending row
         const pending = state.pendingRows.filter((r) => ids.includes(r.job_id))
-        return { data: pending, error: null }
+        return { data: pending.map(row => ({ attempts: 0, max_attempts: 4, ...row })), error: null }
       },
       then: (resolve: any) => resolve({ data: [], error: null, count: 0 }),
     }
@@ -240,6 +241,13 @@ describe('an unusable target is refused, never substituted', () => {
     expect(res.status).toBe(400)
     expect((await res.json()).error).toBe('too_many_job_ids')
     expect(state.engineCalls).toHaveLength(0)
+  })
+
+  it('does not start a provider run for an exhausted queue row', async () => {
+    state.pendingRows = [{ job_id: TARGET, attempts: 4, max_attempts: 4 }]
+    expect((await call(`jobId=${TARGET}`)).status).toBe(409)
+    expect(state.engineCalls).toHaveLength(0)
+    expect(state.modelSyncRuns).toBe(0)
   })
 
   it('returns 409 when the target has no pending queue row', async () => {

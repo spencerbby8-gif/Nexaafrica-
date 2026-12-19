@@ -16,7 +16,7 @@ import { EvidencePanel } from '@/components/evidence-panel'
 import { TrustCard } from '@/components/trust/trust-card'
 import { ReportButton } from '@/components/trust/report-button'
 import { calculateTrustScore, unifiedTrustScore, unifiedCapNote } from '@/lib/trust/engine'
-import { employmentLabel, isFresh, postedLabel } from '@/lib/format'
+import { employmentLabel, isFresh } from '@/lib/format'
 import { cleanDescription, getCleanMarkdownForRender } from '@/lib/cleanDescription'
 import type { Job } from '@/lib/types'
 import { OpportunityIntelligencePanel } from '@/components/opportunity-intelligence'
@@ -410,7 +410,7 @@ export function JobDetailLayout({ companyJobCount,
           const evState = (job as any).evidence_state ?? null
           if (!evState) return null
           const tone = evState === 'blocked' ? 'text-red-400' : evState === 'verified' || evState === 'fetched' ? 'text-green-400' : evState === 'failed' ? 'text-red-400' : 'text-amber-400'
-          const label = evState === 'blocked' ? 'Page blocked — evidence unavailable, retrying later' : `Evidence: ${evState}`
+          const label = evState === 'blocked' ? 'Page inaccessible — availability unknown' : `Evidence: ${evState}`
           return (
             <div className="mt-1 text-[11px]">
               <span className="font-medium text-foreground/70">Crawler:</span>{' '}
@@ -483,7 +483,7 @@ export function JobDetailLayout({ companyJobCount,
               href="/jobs?africa=1"
               className="rounded-md border border-border/70 bg-secondary px-3 py-1.5 text-xs text-foreground/80 transition-colors hover:border-foreground/30 hover:text-foreground"
             >
-              Roles open to African applicants
+              Roles with Africa hiring signals
             </Link>
           )}
         </div>

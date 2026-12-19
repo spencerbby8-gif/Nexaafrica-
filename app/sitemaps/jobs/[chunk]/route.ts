@@ -1,6 +1,4 @@
-import { jobChunkEntries, urlsetXml, sitemapResponse, SITEMAP_REVALIDATE_SECONDS } from '@/app/sitemaps/shared'
-import { jobChunkCount } from '@/lib/sitemapPolicy'
-import { countIndexableJobs } from '@/app/sitemaps/shared'
+import { jobChunkEntries, urlsetXml, sitemapResponse } from '@/app/sitemaps/shared'
 
 /**
  * [PHASE-3] Job sitemap chunk — /sitemaps/jobs/[chunk]

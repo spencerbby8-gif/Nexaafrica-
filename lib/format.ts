@@ -1,4 +1,5 @@
 export function relativeTime(iso: string): string {
+  if (!iso || !Number.isFinite(Date.parse(iso)) || Date.parse(iso) > Date.now()) return 'Date unknown'
   const then = new Date(iso).getTime()
   const now = Date.now()
   const diff = Math.max(0, now - then)
@@ -18,6 +19,7 @@ export function relativeTime(iso: string): string {
 }
 
 export function postedLabel(iso: string): string {
+  if (!iso || !Number.isFinite(Date.parse(iso)) || Date.parse(iso) > Date.now()) return 'Posting date unknown'
   const then = new Date(iso).getTime()
   const now = Date.now()
   const diff = Math.max(0, now - then)
@@ -39,7 +41,7 @@ export function postedLabel(iso: string): string {
 
 export function isFresh(iso: string, days = 7): boolean {
   const then = new Date(iso).getTime()
-  return Date.now() - then < days * 24 * 60 * 60 * 1000
+  return !!iso && then <= Date.now() && Date.now() - then < days * 24 * 60 * 60 * 1000
 }
 
 const monthFormatter =

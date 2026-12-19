@@ -185,10 +185,9 @@ export function mapHimalayasJob(j: HimalayasJob): NormalizedJob | null {
   const location = j.locationRestrictions?.length ? j.locationRestrictions.join(', ') : 'Location not stated'
   const eligibility = classifyEligibility(location, j.title, description_md)
 
-  const salaryRange =
-    j.minSalary && j.maxSalary
-      ? `${j.currency || '$'}${j.minSalary / 1000}k - ${j.currency || '$'}${j.maxSalary / 1000}k`
-      : extractSalary(description_md)
+  const salaryRange = j.minSalary && j.maxSalary && j.currency
+    ? `${j.currency} ${j.minSalary} – ${j.maxSalary}${j.salaryPeriod ? ` (${j.salaryPeriod})` : ''}`
+    : extractSalary(description_md)
 
   return {
     title: j.title.trim(),

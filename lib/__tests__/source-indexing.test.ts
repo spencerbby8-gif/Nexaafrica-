@@ -1,4 +1,5 @@
 import {describe,it,expect} from 'vitest'
+import { readFileSync } from 'node:fs'
 import {indexable,jobPosting,contentDate} from '@/lib/jobs/indexing'
 import {publication,observationLabel} from '@/lib/jobs/dates'
 import {isPublicJob} from '@/lib/jobs/public-policy'
@@ -11,6 +12,18 @@ const role = {title:'Support',company:'Example',source:'himalayas',source_id:'hi
   employment_type:'unknown',apply_url:'https://example.org/jobs/1'} as Job
 
 describe('source evidence and indexing',()=>{
+  it('bounds sitemap staleness and forbids request-time job lastmod',()=>{
+    for(const file of ['app/sitemaps/shared.ts','app/sitemaps.xml/route.ts']) {
+      const code=readFileSync(file,'utf8')
+      expect(code).toContain('must-revalidate')
+      expect(code).not.toContain('stale-while-revalidate')
+    }
+    expect(readFileSync('app/sitemaps/shared.ts','utf8')).toContain('SITEMAP_REVALIDATE_SECONDS = 300')
+    const changed={...role, materially_changed_at:role.created_at}
+    expect(contentDate(changed,now)).toEqual(contentDate({...changed,last_seen_at:role.posted_at},now))
+    expect(jobPosting({...changed,expires_at:new Date(now).toISOString()},now)).toBeNull()
+    expect(jobPosting({...role,duplicate_of:'parent'},now)).toBeNull()
+  })
   it('never invents salary, type, dates, or applicant countries',()=>{
     const schema=jobPosting(role,now)!
     expect(schema.description.length).toBeGreaterThan(300)

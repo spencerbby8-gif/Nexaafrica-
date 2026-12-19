@@ -5,7 +5,7 @@ import { getCleanMarkdownForRender } from '@/lib/cleanDescription'
 import { siteUrl } from '@/lib/site'
 
 export function indexable(job: Job, now = Date.now()) {
-  return job.is_active === true && !job.is_flagged && !job.duplicate_of &&
+  return !/^(rejected|suppressed|removed|closed|blocked)$/i.test(job.moderation_status || '') && job.is_active === true && !job.is_flagged && !job.duplicate_of &&
     !!job.slug && !!job.title?.trim() && !!job.company?.trim() && !/^(unknown|confidential|n\/a)$/i.test(job.company.trim()) &&
     /^https?:\/\/[^/\s]+\//i.test(job.apply_url) && (job.description_md?.trim().length || 0) >= 120 &&
     (!job.expires_at || Date.parse(job.expires_at) > now) &&

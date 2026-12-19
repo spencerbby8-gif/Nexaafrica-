@@ -1,3 +1,4 @@
+import { publication } from '@/lib/jobs/dates'
 import { NextRequest, NextResponse } from 'next/server'
 import { getPublicJobsPage } from '@/lib/jobs/public-feed'
 import { decodeJobCursor } from '@/lib/jobs/cursor'
@@ -26,7 +27,9 @@ export async function GET(request: NextRequest) {
       { status: 400 },
     )
   try {
-    return NextResponse.json(await getPublicJobsPage(filters, cursor), {headers: {'Cache-Control': 'private, max-age=0, must-revalidate'}})
+    const page = await getPublicJobsPage(filters, cursor)
+    const jobs = page.jobs.map(job => ({ ...job, posted_at: publication(job) }))
+    return NextResponse.json({...page,jobs}, {headers: {'Cache-Control': 'private, max-age=0, must-revalidate'}})
   } catch {
     return NextResponse.json({ error: 'Unable to load jobs' }, { status: 503 })
   }

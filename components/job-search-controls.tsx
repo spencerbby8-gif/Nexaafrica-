@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import Link from 'next/link'
 import { levels } from '@/lib/jobs/filters'
 import { Search } from 'lucide-react'
@@ -19,8 +20,25 @@ function SubmitSearch() {
 
 export function JobSearchControls({ categories }: { categories: Category[] }) {
   const params = useSearchParams()
+  const [offline, setOffline] = useState(false)
   return (
-    <Form action="/jobs" role="search" className="mt-6 space-y-3 border-b pb-4">
+    <Form
+      onSubmit={(e) => {
+        if (!navigator.onLine) {
+          e.preventDefault()
+          setOffline(true)
+        } else setOffline(false)
+      }}
+      action="/jobs"
+      role="search"
+      className="mt-6 space-y-3 border-b pb-4"
+    >
+      {offline && (
+        <p className="text-sm" role="alert">
+          You’re offline. Your filters are still here. Reconnect and press
+          Search again.
+        </p>
+      )}
       {['remote', 'africa'].map((key) =>
         params.get(key) === '1' ? (
           <input key={key} type="hidden" name={key} value="1" />

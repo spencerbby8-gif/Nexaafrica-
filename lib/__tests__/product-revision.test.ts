@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { splitCV, documentHTML, tailor } from '../profile/tailor'
+import { splitCV, documentHTML, documentRTF, tailor } from '../profile/tailor'
 import { jobFilterParams, parseSearch } from '../jobs/filters'
 import { cleanSearch } from '../workspace'
 it('keeps countries, sorts and salary but not pages in saved searches', () => {
@@ -22,4 +22,9 @@ it('ranks existing skills only, preserves dates, escapes markup', () => {
   expect(result.Experience).toBe(cv.Experience)
   expect(documentHTML(result)).not.toContain('<script>')
   expect(documentHTML(result)).not.toContain('SQL')
+})
+it('escapes RTF controls and preserves Unicode', () => {
+  const doc = documentRTF(splitCV('Zoë {\\field}\nEducation\nMBA'))
+  expect(doc).toContain('Zo\\u235? \\{\\\\field\\}')
+  expect(doc).toContain('EDUCATION')
 })

@@ -104,3 +104,34 @@ export function documentHTML(cv: CV) {
     .map((k) => `<h2>${k}</h2><p>${escape(cv[k])}</p>`)
     .join('')}</body></html>`
 }
+
+/** Static document only. Encode each UTF-16 code unit as signed RTF Unicode;
+ * user-provided braces and backslashes must never become control words. */
+export function documentRTF(cv: CV) {
+  function literal(text: string) {
+    return text
+      .replace(/\r\n?/g, '\n')
+      .split('')
+      .map((c) => {
+        if (c === '\n') return '\\line '
+        if (c === '\\' || c === '{' || c === '}') return '\\' + c
+        const unit = c.charCodeAt(0)
+        if (unit < 32) return ' '
+        return unit < 127 ? c : `\\u${unit > 32767 ? unit - 65536 : unit}?`
+      })
+      .join('')
+  }
+  const [name, ...details] = cv.Contact.split('\n')
+  const lines = [
+    String.raw`{\rtf1\ansi\ansicpg1252\deff0\uc1{\fonttbl{\f0\fswiss Arial;}}\paperw11907\paperh16840\margl1050\margr1050\margt1000\margb1000\widowctrl`,
+    `\\pard\\keepn\\f0\\fs38\\b ${literal(name)}\\b0\\par`,
+    `\\pard\\f0\\fs21 ${literal(details.join('\n'))}\\par`,
+  ]
+  for (const k of sections.slice(1))
+    if (cv[k].trim())
+      lines.push(
+        `\\pard\\keepn\\sb250\\sa80\\fs24\\b ${k.toUpperCase()}\\b0\\par`,
+        `\\pard\\fs22\\sl280\\slmult1 ${literal(cv[k])}\\par`,
+      )
+  return lines.join('\n') + '}'
+}

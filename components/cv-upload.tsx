@@ -11,6 +11,7 @@ import {
   splitCV,
   tailor,
   documentHTML,
+  documentRTF,
   type CV,
 } from '@/lib/profile/tailor'
 const endpoint = '/api/profile/cv/versions'
@@ -28,13 +29,15 @@ async function store(name = '', method = 'GET', data?: object) {
   if (!res.ok) throw Error(body.error || 'Storage unavailable. Please retry.')
   return body
 }
-function download(cv: CV) {
+function download(cv: CV, rtf = false) {
   const url = URL.createObjectURL(
-    new Blob([documentHTML(cv)], { type: 'text/html;charset=utf-8' }),
+    rtf
+      ? new Blob([documentRTF(cv)], { type: 'application/rtf' })
+      : new Blob([documentHTML(cv)], { type: 'text/html;charset=utf-8' }),
   )
   const a = document.createElement('a')
   a.href = url
-  a.download = 'Nexa-CV.html'
+  a.download = rtf ? 'Nexa-CV.rtf' : 'Nexa-CV.html'
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 30000)
 }
@@ -438,8 +441,14 @@ export function CvUpload({
               </section>
             ))}
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" onClick={() => go(1)}>
-              Change target
+            <Button
+              variant="outline"
+              onClick={() => {
+                setOriginal(edited)
+                go(1)
+              }}
+            >
+              Retarget current version
             </Button>
             <Button onClick={() => go(3)}>Accept and preview</Button>
           </div>
@@ -454,13 +463,18 @@ export function CvUpload({
             <Button disabled={busy} onClick={() => version('POST')}>
               Save version
             </Button>
-            <Button onClick={() => download(edited)}>
+            <Button onClick={() => download(edited, true)}>
+              <FileText />
+              Download RTF
+            </Button>
+            <Button variant="outline" onClick={() => download(edited)}>
               <FileText />
               Download HTML
             </Button>
           </div>
           <p className="text-muted-foreground">
-            Open the downloaded document in a browser to print or save as PDF.
+            Choose RTF for a word processor, or open the HTML in a browser to
+            print or save as PDF.
           </p>
           <iframe
             title="CV preview"

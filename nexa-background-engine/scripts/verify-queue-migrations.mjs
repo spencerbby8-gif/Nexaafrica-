@@ -46,6 +46,9 @@ const q = async (sql, params) => (await db.query(sql, params)).rows;
 
 check(`connected to ${info.engine.split(",")[0]}`, true, `${info.database}@127.0.0.1:${info.pgPort}`);
 
+// Every claim (including legacy claims and crash recovery) runs inside this
+// disposable transaction. A lost connection also rolls it back.
+await q("begin");
 // Idempotent: a previous aborted run must not leave fixture rows behind, because the
 // integration tests claim pending queue rows by batch and leftovers would skew them.
 await q("delete from public.jobs where source = '__vq'"); // queue rows cascade
@@ -99,12 +102,12 @@ const snapBefore = (await q(`select
     (select count(*) from public.jobs) as jobs`))[0];
 let st;
 try {
-  await db.query("begin");
+  await db.query("savepoint self_test");
   st = (await db.query("select public.assert_claim_function_v2() as r")).rows[0].r;
 } finally {
   // Always roll back, including when the function raised: its writes (and its fixture rows)
   // must not survive the verification either way.
-  await db.query("rollback").catch(() => {});
+  await db.query("rollback to self_test");
 }
 check("assert_claim_function_v2() executes and reports PASS", String(st).startsWith("PASS"), st);
 const snapAfter = (await q(`select
@@ -148,7 +151,8 @@ const parkedId = jobs[0].id;
 const dueId = jobs[1].id;
 const freeId = jobs[2].id;
 
-const c1 = await q("select job_id from public.claim_ai_queue_items_v2(10)");
+const c1 = await q("select job_id, started_at::text as lease from public.claim_ai_queue_items_v2(10)");
+const lease = (id) => c1.find((r) => r.job_id === id)?.lease;
 const ids1 = c1.map((r) => r.job_id);
 check(
   "v2 skips the row parked by next_retry_at, claims the due and unset rows",
@@ -164,16 +168,16 @@ check(
 );
 
 // ── 3. finish_ai_queue_item contract + ownership ───────────────────────────
-const f1 = (await q("select * from public.finish_ai_queue_item($1,'completed','processed',null,null)", [dueId]))[0];
+const f1 = (await q("select * from public.finish_ai_queue_item($1,'completed','processed',null,null,$2)", [dueId, lease(dueId)]))[0];
 check(
   "finish returns {claimed:true,new_status:'completed'} exactly as ai-queue.ts reads it",
   f1?.claimed === true && f1?.new_status === "completed",
   JSON.stringify(f1),
 );
-const f2 = (await q("select * from public.finish_ai_queue_item($1,'failed',null,'x',60)", [dueId]))[0];
+const f2 = (await q("select * from public.finish_ai_queue_item($1,'failed',null,'x',60,$2)", [dueId, lease(dueId)]))[0];
 check("finish refuses to rewrite a row it no longer owns", f2?.claimed === false && f2?.new_status === null);
 
-const f3 = (await q("select * from public.finish_ai_queue_item($1,'failed',null,'transient',600)", [freeId]))[0];
+const f3 = (await q("select * from public.finish_ai_queue_item($1,'failed',null,'transient',600,$2)", [freeId, lease(freeId)]))[0];
 const qrow = (await q(
   "select status, next_retry_at, error, completed_at, last_attempt_at from public.ai_processing_queue where job_id=$1",
   [freeId],
@@ -184,15 +188,21 @@ check(
     qrow.completed_at === null && qrow.last_attempt_at !== null,
   JSON.stringify(qrow),
 );
-const c3 = await q("select job_id from public.claim_ai_queue_items_v2(10)");
+const c3 = await q("select job_id, started_at::text as lease from public.claim_ai_queue_items_v2(10)");
 check("a row just parked by a failure cannot be re-claimed", !c3.map((r) => r.job_id).includes(freeId));
+
+await q("update public.ai_processing_queue set next_retry_at=now()-interval '1 minute' where job_id=$1", [freeId]);
+const retry = (await q("select job_id,started_at::text as lease from public.claim_ai_queue_items_v2(10)")).find((r) => r.job_id === freeId);
+check("a failed job becomes claimable after backoff", !!retry && retry.lease !== lease(freeId));
+const stale = (await q("select * from public.finish_ai_queue_item($1,'completed',null,null,null,$2)", [freeId, lease(freeId)]))[0];
+check("old claimant cannot complete a newer processing attempt", stale?.claimed === false);
 
 // ── 4. Attempt ceiling stops the cycle ────────────────────────────────────
 await q(
   `update public.ai_processing_queue set status='processing', attempts=max_attempts, next_retry_at=null
    where job_id=$1`, [freeId],
 );
-await q("select * from public.finish_ai_queue_item($1,'failed',null,'final',600)", [freeId]);
+await q("select * from public.finish_ai_queue_item($1,'failed',null,'final',600,$2)", [freeId, retry?.lease]);
 const q2 = (await q("select status, next_retry_at from public.ai_processing_queue where job_id=$1", [freeId]))[0];
 check(
   "at max_attempts a failure is recorded WITHOUT re-parking, so the job stops cycling",
@@ -221,23 +231,27 @@ check("the clamp test claimed ONLY its own fixtures (no foreign queue row was to
   foreign.length === 0, foreign.length ? `${foreign.length} foreign rows claimed` : "0 foreign");
 
 // ── 6. Invalid status rejected ────────────────────────────────────────────
+await q("savepoint invalid_status");
 let rejected = false;
 try { await q("select * from public.finish_ai_queue_item($1,'bogus',null,null,null)", [parkedId]); }
 catch (e) { rejected = /invalid status/.test(String(e.message)); }
+await q("rollback to invalid_status");
 check("finish rejects a status outside completed|failed|skipped", rejected);
 
 // ── 7. Grants, including the PUBLIC trap ─────────────────────────────────
 const priv = (await q(
   `select has_function_privilege('anon','public.claim_ai_queue_items_v2(integer)','execute') as v2,
-          has_function_privilege('anon','public.finish_ai_queue_item(uuid,text,text,text,integer)','execute') as fin,
+          has_function_privilege('anon','public.finish_ai_queue_item(uuid,text,text,text,integer,timestamptz)','execute') as fin,
           has_function_privilege('anon','public.assert_claim_function_v2()','execute') as asrt,
           has_function_privilege('service_role','public.claim_ai_queue_items_v2(integer)','execute') as svc,
+          has_function_privilege('service_role','public.assert_claim_function_v2()','execute') as helper,
+          has_function_privilege('service_role','public.finish_ai_queue_item(uuid,text,text,text,integer,timestamptz)','execute') as finish,
           has_function_privilege('anon','public.claim_ai_queue_items(integer)','execute') as appv2,
           has_function_privilege('anon','public.reset_stuck_ai_queue()','execute') as apprs`,
 ))[0];
 check("new functions are not callable by anon (PUBLIC revoked explicitly, not just the two roles)",
   !priv.v2 && !priv.fin && !priv.asrt, JSON.stringify(priv));
-check("new functions are callable by service_role (the Worker's role)", priv.svc === true);
+check("Worker can claim and finish but not run destructive fixtures", priv.svc && priv.finish && !priv.helper);
 check(
   "app functions keep production's ACL (anon callable) — faithful reproduction, not silent tightening",
   priv.appv2 === true && priv.apprs === true,
@@ -269,7 +283,7 @@ check(
   `contype=${con?.contype ?? "absent"}`,
 );
 
-await q("delete from public.jobs where source in ('__vq')"); // queue rows cascade
+await q("rollback");
 await db.end();
 
 const failed = results.filter((r) => !r.ok);

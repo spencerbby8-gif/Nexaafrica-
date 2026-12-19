@@ -17,7 +17,7 @@
  */
 
 import { createRestClient, persistJobs, recordIngestRun } from "./supabase";
-import type { IngestRunCounts, RestClient } from "./supabase";
+import type { IngestRunCounts } from "./supabase";
 import { buildIngestRunRow } from "./supabase";
 import { enrichIntelligence } from "../ingest/enrich";
 import type { ShadowJobResult } from "../types";
@@ -86,8 +86,9 @@ const empty = (requests = 0): SliceCounters => ({
 export interface PersistenceSink {
   readonly enabled: boolean;
   readonly reason: string;
+  restoreRequests(n: number): void;
   persist(items: ShadowJobResult[]): Promise<SliceCounters>;
-  finish(counts: IngestRunCounts, startedAtIso: string, error: string | null): Promise<{ created: boolean; requests: number }>;
+  finish(counts: IngestRunCounts, startedAtIso: string, error: string | null, instanceId?: string): Promise<{ created: boolean; recorded: boolean; requests: number }>;
   readonly totalRequests: () => number;
 }
 
@@ -124,7 +125,7 @@ export function createPersistenceSink(
   // finite, so a typo cannot produce an unbounded write loop either.
   const maxRequests = Math.max(1, Math.min(2000, Number.parseInt(env.INGEST_DB_MAX_REQUESTS ?? "40", 10) || 40));
   const batchSize = Math.max(1, Math.min(100, Number.parseInt(env.INGEST_DB_BATCH_SIZE ?? "50", 10) || 50));
-  const client: RestClient = createRestClient({
+  const client = createRestClient({
     url,
     serviceRoleKey: key,
     maxRequests,
@@ -135,6 +136,10 @@ export function createPersistenceSink(
   return {
     enabled: true,
     reason: "enabled",
+    restoreRequests(n) {
+      client.restoreRequests(n);
+      requests = client.requests;
+    },
     totalRequests: () => requests,
 
     async persist(items) {
@@ -196,21 +201,21 @@ export function createPersistenceSink(
       }
     },
 
-    async finish(counts, startedAtIso, error) {
+    async finish(counts, startedAtIso, error, instanceId) {
       try {
         // The audit row is the run's only durable outcome, so it is exempt from the
         // write budget. Without this a budget-exhausted run is invisible in
         // ingest_runs — verified by the first real staging run, whose greenhouse and
         // wwr-sales rows were missing for exactly this reason.
-        client.reserve(2);
-        const row = buildIngestRunRow(label, `${label}@${startedAtIso}`, counts, startedAtIso, error);
+        client.reserve(1);
+        const row = buildIngestRunRow(label, instanceId ?? `${label}@${startedAtIso}`, counts, startedAtIso, error);
         const r = await recordIngestRun(client, row);
         requests = client.requests;
-        return { created: r.created, requests };
+        return { created: r.created, recorded: true, requests };
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         log("ingest_runs write failed", { source: label, error: msg.slice(0, 200) });
-        return { created: false, requests: client.requests };
+        return { created: false, recorded: false, requests: client.requests };
       }
     },
   };
@@ -227,8 +232,9 @@ function disabled(reason: string, detail = ""): PersistenceSink {
       return noop;
     },
     async finish() {
-      return { created: false, requests: 0 };
+      return { created: false, recorded: false, requests: 0 };
     },
+    restoreRequests() {},
     totalRequests: () => 0,
   };
 }

@@ -85,13 +85,10 @@ describe("detectEmploymentType vs production's jobs_employment_type_check", () =
     expect(declared).toEqual(["explicit", "likely", "restricted", "unknown"]);
 
     const queue = readFileSync(join(here, "..", "..", "src", "persistence", "ai-queue.ts"), "utf8");
-    const statuses = [...queue.matchAll(/'(pending|processing|completed|failed|skipped)'/g)].map((m) => m[1]);
-    const unique = [...new Set(statuses)];
-    // every status the persistence layer can name must be one the constraint allows
-    for (const st of unique) {
-      expect(["pending", "processing", "completed", "failed", "skipped"]).toContain(st);
-    }
-    expect(unique.length).toBeGreaterThan(0);
+    const declaration = queue.match(/export type QueueStatus = ([^;]+);/);
+    expect(declaration).not.toBeNull();
+    const statuses = [...(declaration?.[1].matchAll(/["']([^"']+)["']/g) ?? [])].map((m) => m[1]);
+    expect(statuses.sort()).toEqual(["completed", "failed", "pending", "processing", "skipped"]);
   });
 
   it("the exported EmploymentType union matches the database constraint exactly", () => {

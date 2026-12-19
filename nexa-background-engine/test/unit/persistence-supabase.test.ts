@@ -283,13 +283,20 @@ describe("createRestClient — budget and secret hygiene", () => {
     expect(calls[1].url).toContain("on_conflict=source%2Csource_id");
   });
 
+  it("uses the Supabase gateway prefix and rejects an empty HTTP error", async () => {
+    const { fetchImpl, calls } = stubFetch(() => ({ status: 404, body: "" }));
+    await expect(createRestClient(cfg(fetchImpl)).rpc("claim_ai_queue_items_v2", {})).rejects.toThrow(/404/);
+    expect(calls[0].url).toContain("/rest/v1/rpc/claim_ai_queue_items_v2");
+  });
+
   it("escapes the in.() list so a source_id cannot inject filter syntax", async () => {
     const { fetchImpl, calls } = stubFetch(() => ({ status: 200, body: [] }));
     await createRestClient(cfg(fetchImpl)).select("jobs", {
       select: "id",
       in: { column: "source_id", values: ["a,b", "c.d", "e&f"] },
     });
-    expect(calls[0].url).toContain("source_id=in.%28a%2Cb%2Cc.d%2Ce%26f%29");
+    expect(new URL(calls[0].url, "https://local.test").searchParams.get("source_id"))
+      .toBe('in.("a,b","c.d","e&f")');
     // Double-encoding regression: a pre-escaped comma must not become %252C.
     expect(calls[0].url).not.toContain("%25");
   });

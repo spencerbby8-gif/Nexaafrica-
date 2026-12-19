@@ -363,7 +363,7 @@ function preferHeader(o: WriteOptions): string {
   return parts.join(",");
 }
 
-export function createRestClient(cfg: SupabasePersistenceConfig): RestClient {
+export function createRestClient(cfg: SupabasePersistenceConfig): RestClient & { restoreRequests(n: number): void } {
   if (!cfg.url) throw new PersistenceError("SUPABASE_URL is not configured");
   if (!cfg.serviceRoleKey) throw new PersistenceError("SUPABASE_SERVICE_ROLE_KEY is not configured");
   const base = cfg.url.replace(/\/+$/, "");
@@ -389,6 +389,7 @@ export function createRestClient(cfg: SupabasePersistenceConfig): RestClient {
       const res = await doFetch(`${base}${path}`, {
         ...init,
         signal: ctrl.signal,
+        redirect: "error",
         headers: {
           apikey: cfg.serviceRoleKey,
           Authorization: `Bearer ${cfg.serviceRoleKey}`,
@@ -398,7 +399,7 @@ export function createRestClient(cfg: SupabasePersistenceConfig): RestClient {
       });
       const text = await res.text();
       if (!res.ok) {
-        return { data: text as unknown as T, status: res.status, errorText: sanitizeErrorBody(text) };
+        return { data: text as unknown as T, status: res.status, errorText: sanitizeErrorBody(text) || `HTTP ${res.status}` };
       }
       return { data: (text ? JSON.parse(text) : null) as T, status: res.status, errorText: null };
     } catch (e) {
@@ -414,6 +415,11 @@ export function createRestClient(cfg: SupabasePersistenceConfig): RestClient {
       return requests;
     },
 
+    restoreRequests(n: number) {
+      // Replayed Cloudflare steps return cached results without calling this client.
+      requests = Math.max(requests, n);
+    },
+
     reserve(n: number) {
       ceiling = Math.max(ceiling, requests + Math.max(1, n));
     },
@@ -422,7 +428,13 @@ export function createRestClient(cfg: SupabasePersistenceConfig): RestClient {
       const params = new URLSearchParams();
       if (q.select) params.set("select", q.select);
       for (const [k, v] of Object.entries(q.filters ?? {})) params.set(k, v);
-      if (q.in) params.set(q.in.column, `in.(${q.in.values.join(",")})`);
+      if (q.in) {
+        if (!q.in.values.length) return [];
+        // URL decoding happens before PostgREST parses list separators.
+        const values = q.in.values.map((v) => /^[a-zA-Z0-9_-]+$/.test(v)
+          ? v : `"${v.replace(/["\\]/g, "\\$&")}"`);
+        params.set(q.in.column, `in.(${values.join(",")})`);
+      }
       if (q.order) params.set("order", q.order);
       if (q.limit) params.set("limit", String(q.limit));
       const qs = params.toString();
@@ -458,7 +470,7 @@ export function createRestClient(cfg: SupabasePersistenceConfig): RestClient {
     },
 
     async rpc<T>(fn: string, args: Record<string, unknown>) {
-      const r = await call<T>(`/rpc/${fn}`, { method: "POST", body: JSON.stringify(args) });
+      const r = await call<T>(`/rest/v1/rpc/${fn}`, { method: "POST", body: JSON.stringify(args) });
       if (r.errorText) throw new PersistenceError(`rpc ${fn} → ${r.errorText}`, r.status);
       return r.data;
     },
@@ -698,7 +710,8 @@ export async function persistJobs(
         if (c.plan.outcome === "inserted") out.inserted += 1;
         else if (c.plan.outcome === "materially_changed") out.materiallyChanged += 1;
         else out.refreshed += 1;
-      }      landed.push(...chunk);
+      }
+      landed.push(...chunk);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (chunk.length > 1 && isConflict(msg)) {

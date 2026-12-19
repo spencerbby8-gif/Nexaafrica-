@@ -128,18 +128,10 @@ describe("claimQueueBatch — backoff must be honoured", () => {
     expect(rpcs[0].args).toEqual({ batch_size: 10 });
   });
 
-  it("falls back to the app's existing function but REPORTS that backoff is unenforced", async () => {
-    const { client, rpcs } = fakeClient({
-      rpcError: MISSING_V2,
-      rpcImpl: (fn) => (fn === "claim_ai_queue_items" ? [{ id: "b", job_id: "j2" }] : []),
-    });
-    const r = await claimQueueBatch(client, 5);
-    expect(r.via).toBe("claim_ai_queue_items");
-    expect(r.backoffUnenforced).toBe(true);
-    expect(rpcs.map((c) => c.fn)).toEqual([
-      "claim_ai_queue_items_v2",
-      "claim_ai_queue_items",
-    ]);
+  it("never bypasses backoff if v2 is missing", async () => {
+    const { client, rpcs } = fakeClient({ rpcError: MISSING_V2 });
+    await expect(claimQueueBatch(client, 5)).rejects.toThrow();
+    expect(rpcs.map((c) => c.fn)).toEqual(["claim_ai_queue_items_v2"]);
   });
 
   it("does NOT swallow a real database error into a silent fallback", async () => {
@@ -166,26 +158,23 @@ describe("claimQueueBatch — backoff must be honoured", () => {
 describe("finishQueueItem", () => {
   it("routes through the guarded RPC so a stale worker cannot rewrite a row", async () => {
     const { client, rpcs } = fakeClient({ rpcImpl: () => [{ claimed: true, new_status: "completed" }] });
-    const r = await finishQueueItem(client, { job_id: "j1", status: "completed", outcome: "ok" });
+    const r = await finishQueueItem(client, { started_at: "2026-01-01T12:00:00.123456Z", job_id: "j1", status: "completed", outcome: "ok" });
     expect(r).toEqual({ applied: true, newStatus: "completed" });
     expect(rpcs[0].fn).toBe("finish_ai_queue_item");
+    expect(rpcs[0].args.p_started_at).toBe("2026-01-01T12:00:00.123456Z");
     expect(rpcs[0].args.p_job_id).toBe("j1");
   });
 
   it("reports applied=false when the row is no longer ours", async () => {
     const { client } = fakeClient({ rpcImpl: () => [{ claimed: false, new_status: null }] });
-    const r = await finishQueueItem(client, { job_id: "j1", status: "failed", error: "x" });
+    const r = await finishQueueItem(client, { started_at: "2026-01-01T12:00:00.123456Z", job_id: "j1", status: "failed", error: "x" });
     expect(r.applied).toBe(false);
   });
 
-  it("with no RPC installed, still completes but refuses to fake a retry write", async () => {
-    const { client, upserts } = fakeClient({ rpcError: MISSING_V2, rpcImpl: () => [] });
-    const ok = await finishQueueItem(client, { job_id: "j1", status: "completed" });
-    expect(ok.applied).toBe(true);
-    expect(upserts[0][0]).toMatchObject({ job_id: "j1", status: "completed" });
-
-    const failed = await finishQueueItem(client, { job_id: "j1", status: "failed", error: "boom" });
-    expect(failed.applied).toBe(false); // never guess backoff columns
+  it("never writes an unguarded completion when the RPC is missing", async () => {
+    const { client, upserts } = fakeClient({ rpcError: MISSING_V2 });
+    await expect(finishQueueItem(client, { started_at: "2026-01-01T12:00:00.123456Z", job_id: "j1", status: "completed" })).rejects.toThrow();
+    expect(upserts).toEqual([]);
   });
 });
 

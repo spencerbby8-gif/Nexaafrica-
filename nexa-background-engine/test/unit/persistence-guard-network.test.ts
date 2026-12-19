@@ -343,6 +343,23 @@ describe("guard refusal ⇒ zero Supabase requests, measured", () => {
 });
 
 describe("positive controls: the recorder really sees traffic when persistence IS authorised", () => {
+  it("restores cached usage without recounting jobs and still records an idempotent audit", async () => {
+    startRecorder(200, "[]");
+    const sink = createPersistenceSink({
+      ENVIRONMENT: "staging", PERSIST_TO_SUPABASE: "on", INGEST_DB_MAX_REQUESTS: "10",
+      SUPABASE_URL: `https://${STAGING_REF}.supabase.co`, SUPABASE_SERVICE_ROLE_KEY: DUMMY_KEY,
+      ALLOWED_SUPABASE_PROJECT_REFS: STAGING_REF,
+    }, ENTRY, () => {});
+    sink.restoreRequests(10);
+    sink.restoreRequests(2);
+    const { p, f } = await drive(sink);
+    expect(p.error).toMatch(/budget exhausted/);
+    expect(p.persisted).toBe(0);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toContain("/rest/v1/ingest_runs");
+    expect(f).toEqual({ created: false, recorded: true, requests: 11 });
+  });
+
   it("an explicitly allowlisted staging ref reaches the network, and only that host", async () => {
     startRecorder();
     const sink = createPersistenceSink(

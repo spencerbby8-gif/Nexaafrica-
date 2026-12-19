@@ -156,6 +156,17 @@ describe.skipIf(!stackUp)("isolated staging: live feed → PostgREST → Postgre
       if (job) mapped.push(job);
     }
     expect(mapped.length).toBeGreaterThanOrEqual(20);
+    // A live sample may contain zero Africa-eligible roles. Run a positive control
+    // through the same adapter, persistence path and visibility checks as the feed.
+    const control = mapRemoteOkJob({
+      id: "visibility-control", slug: "visibility-control", epoch: 0, date: new Date().toISOString(),
+      company: "Acacia Systems", position: "Senior Backend Engineer", location: "Worldwide",
+      description: "We are hiring worldwide. We welcome applicants from Africa to work from anywhere on our engineering team.",
+      url: "https://example.invalid/control", apply_url: "https://example.invalid/control",
+      tags: ["engineering"], salary_min: 0, salary_max: 0, company_logo: "",
+    });
+    if (!control) throw new Error("RemoteOK adapter rejected visibility control");
+    mapped.push(control);
     items = mapped.map((job) => ({
       job,
       content_hash: hashOf(job),
@@ -163,7 +174,7 @@ describe.skipIf(!stackUp)("isolated staging: live feed → PostgREST → Postgre
     }));
 
     // Start clean — inside THIS scratch database only.
-    const del = await fetch(`${REST_URL}/jobs?source=eq.${FAMILY}`, {
+    const del = await fetch(`${REST_URL}/rest/v1/jobs?source=eq.${FAMILY}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${SERVICE_KEY}` },
     });
@@ -297,8 +308,11 @@ describe.skipIf(!stackUp)("isolated staging: live feed → PostgREST → Postgre
     const claimed = await claimQueueBatch(c, 1);
     expect(claimed.items.length).toBe(1);
     const jobId = claimed.items[0].job_id;
+    const started_at = claimed.items[0].started_at;
+    if (!started_at) throw new Error("Claim did not return a lease");
 
     const fin = await finishQueueItem(c, {
+      started_at,
       job_id: jobId,
       status: "failed",
       error: "injected integration failure",
@@ -310,7 +324,7 @@ describe.skipIf(!stackUp)("isolated staging: live feed → PostgREST → Postgre
     const again = await claimQueueBatch(c, 50);
     expect(again.items.some((i) => i.job_id === jobId), "backoff must keep it out of circulation").toBe(false);
 
-    const steal = await finishQueueItem(c, { job_id: jobId, status: "completed" });
+    const steal = await finishQueueItem(c, { started_at, job_id: jobId, status: "completed" });
     expect(steal.applied, "a caller that no longer owns the row must not overwrite it").toBe(false);
   });
 
@@ -321,6 +335,8 @@ describe.skipIf(!stackUp)("isolated staging: live feed → PostgREST → Postgre
     const claimed = await claimQueueBatch(c, 1);
     expect(claimed.items.length, "a seeded pending row must be claimable").toBe(1);
     const jobId = claimed.items[0].job_id;
+    const started_at = claimed.items[0].started_at;
+    if (!started_at) throw new Error("Claim did not return a lease");
     await c.upsert(
       "ai_processing_queue",
       [{ job_id: jobId, status: "processing", started_at: new Date(Date.now() - 45 * 60_000).toISOString() }],
@@ -353,7 +369,7 @@ describe.skipIf(!stackUp)("isolated staging: live feed → PostgREST → Postgre
     expect(second.length, "a retried step must not add a second audit row").toBe(0);
 
     const rows = await c.select<{ source: string; ok: boolean; fetched: number }>("ingest_runs", {
-      select: "source,ok,fetched", filters: { source: `eq.${FAMILY}:rss` },
+      select: "source,ok,fetched", filters: { id: `eq.${row().id}` },
     });
     expect(rows.length).toBeGreaterThanOrEqual(1);
     expect(rows[0].ok).toBe(true);
@@ -363,7 +379,7 @@ describe.skipIf(!stackUp)("isolated staging: live feed → PostgREST → Postgre
   it("leaves rows the app's visibility predicate can accept", async () => {
     const c = client();
     const rows = await c.select<{
-      title: string; location: string; country: string; description_md: string;
+      source_id: string; title: string; location: string; country: string; description_md: string;
       is_active: boolean; is_remote: boolean; is_flagged: boolean; is_open_to_africa: boolean;
       eligibility: string; expires_at: string | null; last_seen_at: string;
       intelligence: Record<string, unknown> | null;
@@ -373,7 +389,7 @@ describe.skipIf(!stackUp)("isolated staging: live feed → PostgREST → Postgre
     // Mirrors lib/jobs/public-policy.ts#isPublicJob on the data side: those checks
     // read exactly these columns, so a failure here means the app would hide the
     // row for a reason the Worker caused.
-    const cutoff = Date.now() - 60 * 86_400_000; // app window is 30d; 60 is generous
+    const cutoff = Date.now() - 30 * 86_400_000;
     const visible = rows.filter((j) =>
       j.is_active === true &&
       j.is_remote === true &&
@@ -384,10 +400,10 @@ describe.skipIf(!stackUp)("isolated staging: live feed → PostgREST → Postgre
       new Date(j.last_seen_at).getTime() >= cutoff &&
       (["explicit", "likely"] as string[]).includes(classifyEligibility(j.location, j.title, j.description_md)),
     );
-    // Not all rows need to qualify — remoteok carries US-only roles the app
-    // legitimately hides. What must hold is that the Worker is not hiding
-    // everything through a bad enum or a missing field.
-    expect(visible.length, "no persisted job would be visible to the app").toBeGreaterThan(0);
+    expect(visible.map((j) => j.source_id)).toContain("remoteok:visibility-control");
+    for (const item of items.filter((i) => i.job.eligibility === "restricted")) {
+      expect(rows.find((j) => j.source_id === item.job.source_id)?.is_open_to_africa).toBe(false);
+    }
     for (const j of rows.slice(0, 25)) {
       expect(j.intelligence, `intelligence missing on '${j.title}'`).toBeTruthy();
       expect(typeof j.intelligence).toBe("object");
@@ -525,7 +541,7 @@ describe.skipIf(!stackUp)("jobs.slug uniqueness against the real constraint", ()
   });
 
   const post = async (body: unknown[], headers: Record<string, string> = {}) =>
-    fetch(`${REST_URL}/jobs`, {
+    fetch(`${REST_URL}/rest/v1/jobs`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${SERVICE_KEY}`,
@@ -559,13 +575,13 @@ describe.skipIf(!stackUp)("jobs.slug uniqueness against the real constraint", ()
   };
 
   const mine = () =>
-    fetch(`${REST_URL}/jobs?source_id=in.(${marker}-p1,${marker}-p2)&select=slug,id,apply_url`, {
+    fetch(`${REST_URL}/rest/v1/jobs?source_id=in.(${marker}-p1,${marker}-p2)&select=slug,id,apply_url`, {
       headers: { Authorization: `Bearer ${SERVICE_KEY}` },
     }).then((r) => r.json() as Promise<Array<{ slug: string; id: string; apply_url: string }>>);
 
   afterAll(async () => {
     if (!stackUp) return;
-    await fetch(`${REST_URL}/jobs?company=eq.${encodeURIComponent(`${marker} Ltd`)}`, {
+    await fetch(`${REST_URL}/rest/v1/jobs?company=eq.${encodeURIComponent(`${marker} Ltd`)}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${SERVICE_KEY}` },
     });
@@ -635,7 +651,7 @@ describe.skipIf(!stackUp)("jobs.slug uniqueness against the real constraint", ()
     expect(r.conflicts, `conflicts=${r.conflicts} rejected=${r.rejected}`).toBe(0);
     expect(r.persisted).toBe(1);
     expect(r.slugsDisambiguated).toBe(1);
-    const q = await fetch(`${REST_URL}/jobs?source_id=eq.${marker}-xrun&select=slug`, {
+    const q = await fetch(`${REST_URL}/rest/v1/jobs?source_id=eq.${marker}-xrun&select=slug`, {
       headers: { Authorization: `Bearer ${SERVICE_KEY}` },
     });
     const got = (await q.json()) as Array<{ slug: string }>;

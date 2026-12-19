@@ -1,7 +1,7 @@
 // B1 Shadow Ingest Workflow.
 //
 // Manual-only authenticated shadow pipeline that runs the Worker's ingestion
-// port against real feeds WITHOUT writing to Supabase. It:
+// port against real feeds with database writes disabled by default. It:
 //
 //   1. fetch-feed       — fetches the feed URL(s) (1 external subrequest per
 //                         page), stores the raw payload in R2, and locates the
@@ -16,7 +16,7 @@
 //
 // Strict boundaries (enforced by design):
 //   - Manual authenticated triggers only (no cron, no schedules).
-//   - Zero Supabase writes — results go to the dev R2 bucket only.
+//   - R2 only unless the persistence guard explicitly authorizes a Supabase project.
 //   - No AI processing, no provider calls, no CV migration.
 //   - ≤ 10 ms CPU per step (sized via limits.ts cost model).
 //   - ≤ 50 external subrequests per instance (only the fetch step uses them).
@@ -308,10 +308,6 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     const sink = createPersistenceSink(env, entry, (msg, extra) =>
       logger.warn(msg, { instanceId, ...extra }),
     );
-    const dbMaxRequests = Math.max(
-      1,
-      Math.min(500, Number.parseInt(env.INGEST_DB_MAX_REQUESTS ?? "400", 10) || 400),
-    );
     // Persistence happens INSIDE the slice step. On a resumed instance the loop
     // replays and every step.do returns its cached result, so a slice reaches
     // Postgres at most once per successful step — no double write, no double count.
@@ -331,9 +327,9 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       items: ShadowJobResult[],
     ): Promise<{ dbRequests?: number; db?: SliceDbCounters }> {
       if (!sink.enabled || items.length === 0) return {};
-      if (dbRequests >= dbMaxRequests) {
-        return { db: { ...dbTotals, error: `db request ceiling reached (${dbMaxRequests})` } };
-      }
+      // The client enforces the configured ceiling and returns zero new counts
+      // when exhausted. Never add accumulated totals back into themselves.
+      sink.restoreRequests(dbRequests);
       const r = await sink.persist(items);
       return {
         dbRequests: r.requests,
@@ -643,16 +639,14 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     };
 
     const summaryStepStart = Date.now();
-    await step.do("write-summary", async () => {
-      cfSubrequestsPhysical++;
-      await env.NEXA_OBJECTS!.put(summary.summaryR2Key, JSON.stringify(summary), {
-        httpMetadata: { contentType: "application/json" },
-      });
+    const audit = await step.do("write-summary", async () => {
+      let result = { runRecorded: false, requests: dbRequests, error: dbTotals.error };
       // Audit row inside the same durable step: it is retried with the summary and
       // replayed from cache, so a resumed instance cannot write a second row (the
       // deterministic pkey makes even a genuine re-write a no-op).
       // `ok` reflects the WHOLE run — R2 success with a failed DB write is not ok.
       if (sink.enabled && summary.supabase) {
+        sink.restoreRequests(dbRequests);
         const rec = await sink.finish(
           {
             fetched: totalItems,
@@ -662,13 +656,26 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
             truncated: 0,
             cap: limits.maxRecordsPerSource,
           },
-          new Date(startMs).toISOString(),
+          event.timestamp.toISOString(),
           dbTotals.error,
+          instanceId,
         );
-        summary.supabase = { ...summary.supabase, runRecorded: rec.created };
-        dbRequests = rec.requests;
+        result = {
+          runRecorded: rec.recorded,
+          requests: rec.requests,
+          error: rec.recorded ? dbTotals.error : dbTotals.error ?? "ingest_runs audit write failed",
+        };
       }
+      // Save the actual audit outcome, not the pre-write placeholder. Return it
+      // too: when the step is cached none of the callback's mutations replay.
+      cfSubrequestsPhysical++;
+      const supabase = summary.supabase && { ...summary.supabase, ...result };
+      await env.NEXA_OBJECTS!.put(summary.summaryR2Key, JSON.stringify({ ...summary, supabase }), {
+        httpMetadata: { contentType: "application/json" },
+      });
+      return result;
     });
+    if (summary.supabase && audit) Object.assign(summary.supabase, audit);
     stepTimings.push({ name: "write-summary", wallMs: Date.now() - summaryStepStart });
 
     logger.info("shadow ingest complete", {

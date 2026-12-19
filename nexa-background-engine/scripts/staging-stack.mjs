@@ -102,6 +102,10 @@ const PROXY_PID = "/tmp/nexa-pgrst-proxy.pid";
 /** Strip /rest/v1 the way Kong does on a real Supabase project. */
 function runProxy() {
   createServer((req, res) => {
+    if (!req.url?.startsWith("/rest/v1/")) {
+      res.writeHead(404).end();
+      return;
+    }
     const target = (req.url ?? "").replace(/^\/rest\/v1/, "") || "/";
     const preq = httpRequest(
       { host: "127.0.0.1", port: PGRST_INTERNAL, path: target, method: req.method, headers: req.headers },

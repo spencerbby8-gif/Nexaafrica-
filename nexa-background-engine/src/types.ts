@@ -34,6 +34,7 @@ export type ShadowSource =
   | "greenhouse-cloudflare";
 
 export interface ShadowIngestParams {
+  continueFrom?: string;
   /** Source identifier — selects the default feed URL and mapper. */
   source: ShadowSource;
   /** Greenhouse board slug (optional, greenhouse sources only). */
@@ -125,6 +126,7 @@ export interface RunDbSummary {
 }
 
 export interface ShadowIngestResult {
+  continuation?: {cursor:number; bytes:number; fetchedAt:number};
   source: ShadowSource;
   feedUrl: string;
   feedKind: "json" | "rss";

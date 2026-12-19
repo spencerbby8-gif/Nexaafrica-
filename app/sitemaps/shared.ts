@@ -58,7 +58,7 @@ async function catalogue() {
   const db = createServiceClient()
   const now = Date.now()
   const cutoff = new Date(now - 7*86400000).toISOString()
-  const urls = new Map<string, {slug:string; company:string; category:string; location:string; published:string|null; expires:string|null; modified?:Date}>()
+  const urls = new Map<string, {slug:string; verified:boolean; company:string; category:string; location:string; published:string|null; expires:string|null; modified?:Date}>()
   let cursor = ''
   for (;;) {
     let query = db.from('jobs').select(JOB_COLUMNS).eq('is_active',true).eq('is_remote',true)
@@ -69,17 +69,19 @@ async function catalogue() {
     if (!data.length) break
     const rows = data as unknown as Job[]
     const ids = rows.map(j=>j.id)
-    const [ai,queue] = await Promise.all([
+    const [ai,queue,evidence] = await Promise.all([
       db.from('job_ai_intelligence').select('job_id').in('job_id',ids).or(AI_DISQUALIFICATION_PREDICATE),
       db.from('ai_processing_queue').select('job_id,status,error').in('job_id',ids),
+      db.from('job_ai_intelligence').select('job_id,model_version,quality_score,overall_confidence,africa_eligibility,africa_confidence,africa_evidence').in('job_id',ids),
     ])
-    if (ai.error || queue.error) throw new Error('Sitemap admission check unavailable')
+    if (ai.error || queue.error || evidence.error) throw new Error('Sitemap admission check unavailable')
+    const byJob = new Map(evidence.data.map(row=>[row.job_id,row]))
     const veto = new Set(ai.data.map(r=>r.job_id))
     for (const r of queue.data) if (r.status === 'rejected' || /^Rejected:/i.test(r.error || '')) veto.add(r.job_id)
     for (const row of rows) {
       const j = sourceRecord(row)
       if (veto.has(j.id) || !isPublicJob(j,false,now) || !indexable(j,now)) continue
-      urls.set(j.slug,{slug:j.slug,company:j.company,category:j.category,location:j.location || '',published:publication(j,now),expires:j.expires_at ?? null,modified:contentDate(j,now)})
+      urls.set(j.slug,{slug:j.slug,verified:isPublicJob({...j,aiIntelligence:byJob.get(j.id)},true,now),company:j.company,category:j.category,location:j.location || '',published:publication(j,now),expires:j.expires_at ?? null,modified:contentDate(j,now)})
     }
     cursor = rows[rows.length-1].id
     if (rows.length < 100) break
@@ -94,6 +96,8 @@ export async function sitemapDiagnostics() {
   const recent = (days: number) => rows.filter(r => r.published && Date.parse(r.published) >= now - days * 86400000).length
   return {
     count: rows.length,
+    verified: rows.filter(row=>row.verified).length,
+    countries: listedCountries(rows),
     companies: new Set(rows.map(r => companyToSlug(r.company)).filter(Boolean)).size,
     samples: rows.slice(0, 3).map(r => siteUrl(`/role/${r.slug}`)),
     freshness: {
@@ -115,13 +119,16 @@ export async function jobChunkEntries(index: number): Promise<MetadataRoute.Site
   }))
 }
 
+const named = (location:string,name:string) => location.split(',').some(part => part.trim() === name)
+function listedCountries(rows:{location:string}[]) {
+  return COUNTRIES.filter(c=>rows.some(r=>c.slug==='worldwide'||named(r.location,c.name)))
+}
 export async function coreEntries(): Promise<MetadataRoute.Sitemap> {
   const base = siteUrl()
   const now = new Date()
   const rows = await catalogue()
   const companies = Array.from(new Set(rows.map(r=>companyToSlug(r.company)).filter(Boolean)))
   const categories = Array.from(new Set(rows.map(r=>r.category).filter(Boolean)))
-  const named = (location:string, name:string) => location.split(',').some(part => part.trim() === name)
   const safeDate = (value: string | null | undefined, fallback: Date): Date => {
     if (!value) return fallback
     const d = new Date(value)
@@ -150,8 +157,8 @@ export async function coreEntries(): Promise<MetadataRoute.Sitemap> {
 
   const countryUrls: MetadataRoute.Sitemap = []
   const categoryCountryUrls: MetadataRoute.Sitemap = []
-  for (const c of COUNTRIES) {
-    if (rows.some(r=>c.slug === 'worldwide' || named(r.location,c.name))) countryUrls.push({url:`${base}/remote-jobs/${c.slug}`})
+  for (const c of listedCountries(rows)) {
+    countryUrls.push({url:`${base}/remote-jobs/${c.slug}`})
     for (const cat of categories) {
       if (rows.some(r=>r.category === cat && (c.slug === 'worldwide' || named(r.location,c.name)))) {
         categoryCountryUrls.push({url:`${base}/jobs/${cat}/${c.slug}`})

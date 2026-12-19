@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { sitemapDiagnostics } from '@/app/sitemaps/shared'
-import { COUNTRIES } from '@/lib/countries'
 import { GUIDES } from '@/lib/guides'
 import { INTENTS } from '@/lib/intents'
 import { siteUrl } from '@/lib/site'
@@ -34,9 +33,9 @@ export async function GET() {
       counts: {
         roles: inventory.count,
         rolesIndexable: inventory.count,
-        rolesOpenToAfrica: inventory.count,
+        rolesOpenToAfrica: inventory.verified,
         companies: inventory.companies,
-        countries: COUNTRIES.length,
+        countries: inventory.countries.length,
         guides: GUIDES.length,
         intents: INTENTS.length,
       },
@@ -45,7 +44,7 @@ export async function GET() {
         // First few canonical URLs of each kind — useful for visually
         // confirming the sitemap is producing the URLs you expect.
         intents: INTENTS.slice(0, 3).map((i) => `${base}/remote-jobs/search/${i.slug}`),
-        countries: COUNTRIES.slice(0, 3).map((c) => `${base}/remote-jobs/${c.slug}`),
+        countries: inventory.countries.slice(0, 3).map((c) => `${base}/remote-jobs/${c.slug}`),
         roles: inventory.samples,
       },
     },

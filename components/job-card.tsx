@@ -1,3 +1,4 @@
+import { displayRange } from '@/lib/jobs/listing-labels'
 import Link from 'next/link'
 import { TrustBadge } from '@/components/trust-badge'
 import { CompanyAvatar } from '@/components/company-avatar'
@@ -25,7 +26,7 @@ export function JobCard({
   showOpportunityIntelligence?: boolean
 }) {
   const fresh = isFresh(job.posted_at, 3)
-  const salary = salaryDisplay(job.salary_range, { openToAfrica: job.is_open_to_africa })
+  const salary = salaryDisplay(displayRange(job.salary_range))
   const excerpt = getJobCardExcerpt(job.description_md)
   return (
     <Link
@@ -107,8 +108,8 @@ export function JobCard({
             // never show an open-to-Africa badge, even when the AI found Africa
             // language — the system's own flag wins.
             if (job.is_open_to_africa === false) return null
-            if (effective === 'explicit') return <TrustBadge variant="verified" label="Open to Africa" />
-            if (effective === 'likely') return <TrustBadge variant="verified" label="Likely open" />
+            if (effective === 'explicit') return <TrustBadge variant="verified" label="Africa signal" />
+            if (effective === 'likely') return <TrustBadge variant="verified" label="Likely open · check" />
             return null
           })()}
           {employmentLabel(job.employment_type) && (
@@ -125,7 +126,7 @@ export function JobCard({
         </div>
 
         {/* Opportunity Intelligence – real fix for Home feed, uses same cleaned AI path, fallback to job when AI missing */}
-        {showOpportunityIntelligence && (
+        {showOpportunityIntelligence && aiIntelligence && (
           <div className="mt-1">
             <OpportunityIntelligenceSummary intelligence={aiIntelligence} job={job} matchReasons={matchReasons} />
           </div>

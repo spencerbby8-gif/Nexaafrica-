@@ -1,3 +1,4 @@
+import { displayRange } from '@/lib/jobs/listing-labels'
 import { TrackRole } from '@/components/workspace'
 import { LocationList } from '@/components/location-list'
 import { companyToSlug } from '@/lib/companies'
@@ -280,14 +281,14 @@ export function JobDetailLayout({ companyJobCount,
 
         <div className="flex flex-wrap items-center gap-1.5">
           {job.is_remote && <TrustBadge variant="remote" />}
-          {job.salary_range && <TrustBadge variant="usd" label={job.salary_range} />}
+          {job.salary_range && <TrustBadge variant="usd" label={displayRange(job.salary_range) || job.salary_range} />}
           {(() => {
             const aiElig = (aiIntelligence as any)?.africa_eligibility
             const effective = resolveAfricaEligibility(aiElig, job.eligibility)
             // [REGION-LOCK] Jobs the system marks as not-open-to-Africa never
             // display an open-to-Africa badge, even if AI found Africa language.
             if (job.is_open_to_africa === false) return null
-            if (effective === 'explicit') return <TrustBadge variant="verified" label="Open to Africa" />
+            if (effective === 'explicit') return <TrustBadge variant="verified" label="Africa hiring signal" />
             if (effective === 'likely') return <TrustBadge variant="verified" label="Likely open to Africa" />
             return null
           })()}
@@ -371,7 +372,7 @@ export function JobDetailLayout({ companyJobCount,
             // [V1-HONESTY] No AI evidence -> say so explicitly instead of a
             // bare low score with no reason (2026-08-12 deep audit F6).
             if (!capNote && aiConf == null && trust.score < 60) {
-              capNote = 'No AI evidence yet — this score reflects listing legitimacy only. Nexa Intelligence will verify the role.'
+              capNote = 'No AI evidence yet. This score is based on listing signals, not independent employer verification.'
             }
             return (
               <>

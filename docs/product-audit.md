@@ -91,3 +91,12 @@ Read-only review of PR 73 at `3465ed1b2a`. **I** implemented with at least the s
 |`/sitemaps.xml`|GET|U|Not invoked directly|
 |`/terms`|Page|I|Rendered on both widths; see feature matrix|
 |`/trust-and-safety`|Page|I|Rendered on both widths; see feature matrix|
+
+## Upgrade delta · review boundaries
+
+- New page `/workspace` (device-local, no indexing, no backend). Tracking is explicit. Notes are **not** account-private and persist after sign-out. Saved searches rerun an allowlisted query, never send email. No recent-view tracking, remote sync, reminders or notifications.
+- The baseline customer-support hub showed 21 active roles and 0 visible. Use the same displayed rows rather than broader `countJobs`. Country hubs previously described a general Africa pool as hiring in one country. Literal country mentions now appear separately; never treat these as approvals. Name normalization, translation and multiple-country adjudication remain open.
+- Job sorting is for loaded records only. Freshness, USD, category, type, text and intelligence use existing server filters. No new schema or AI operations. Home uses screened jobs only when verified selection is empty. No intelligence badge upgrade.
+- Company pages use only recent **published** reports, exact name match is not identity resolution. Staging index was empty. No evidence or allegations are released by this change.
+- Admin-only stale-first review, counts and keyboard-accessible navigation; same `requireAdmin`, staging RPC and V3 prose suppression. Not authenticated in walkthrough. No new approval, budget or execution controls.
+- Follow-up: test authenticated bookmarks, private CV/profile, editorial review and operator controls with approved accounts; validate citations against an approved public record; improve structured salary periods and experience sources before adding filters. Confirm cross-source duplicates, slow-connection behavior and pagination with larger approved fixtures. Keep V3 on staging.

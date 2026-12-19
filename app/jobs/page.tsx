@@ -69,7 +69,7 @@ export default async function JobsPage({
           <Link href="/workspace" className="nx-link">My searches →</Link>
         </div>
         <p className="mt-2 text-sm text-muted-foreground">These listings show Africa hiring signals. Check your country and work authorization on each role.</p>
-        <JobSearchControls key={query} categories={categories} />
+        <JobSearchControls key={JSON.stringify(sp)} categories={categories} />
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
           <p role="status" className="text-sm text-muted-foreground">{jobs.length}{page.hasMore ? '+' : ''} {jobs.length === 1 && !page.hasMore ? 'role' : 'roles'}{filters.q ? ` for “${filters.q}”` : ''}</p>
           {hasFilters && <SaveSearch query={query} />}

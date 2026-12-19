@@ -8,7 +8,6 @@ import { EmptyState } from '@/components/empty-state'
 import { TrustStrip } from '@/components/trust-strip'
 import { FAQ } from '@/components/faq'
 import {
-  countJobs,
   getCategories,
   getCategory,
   getDistinctCountriesForCategory,
@@ -78,9 +77,8 @@ export default async function CategoryCountryPage({
     limit: 100,
   }
 
-  const [jobs, total, allCategories, distinctCountries] = await Promise.all([
+  const [jobs, allCategories, distinctCountries] = await Promise.all([
     getJobsWithAI(filters),
-    countJobs({ category, country: countryFilter(country) }),
     getCategories(),
     getDistinctCountriesForCategory(category),
   ])
@@ -93,7 +91,7 @@ export default async function CategoryCountryPage({
 
   // Smart suggestions for the empty state.
   const emptySuggestions = [
-    { label: `All remote ${cat.title.toLowerCase()} jobs`, href: `/jobs/${category}/worldwide` },
+    { label: 'Browse all roles', href: '/jobs' },
     { label: 'Roles open to Africa', href: '/jobs?africa=1' },
     ...relatedCategories.slice(0, 2).map((rc) => ({
       label: `Remote ${rc.title.toLowerCase()}`,
@@ -149,20 +147,10 @@ export default async function CategoryCountryPage({
 
         <header className="mt-4 max-w-2xl">
           <h1 className="text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
-            {cat.title} jobs in {region}
+            {cat.title} jobs {country === 'worldwide' ? '· All regions' : `in ${region}`}
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-            {total > 0 ? (
-              <>
-                {total} active {cat.title.toLowerCase()} role
-                {total === 1 ? '' : 's'} hiring remote in {region}.
-              </>
-            ) : (
-              <>
-                We&apos;re tracking {cat.title.toLowerCase()} hiring globally.
-                New roles are added throughout the week.
-              </>
-            )}
+            Confirm country and work authorization requirements with the employer.
             {cat.description ? ` ${cat.description}` : null}
           </p>
         </header>
@@ -173,7 +161,7 @@ export default async function CategoryCountryPage({
 
         <div className="mt-6 flex items-center justify-between gap-3">
           <p className="text-sm text-muted-foreground">
-            Showing {jobs.length} of {total}
+            Showing {jobs.length} {jobs.length === 1 ? 'role' : 'roles'}
           </p>
           <JobFilters categories={allCategories} />
         </div>
@@ -181,7 +169,7 @@ export default async function CategoryCountryPage({
         <div className="mt-4">
           {jobs.length === 0 ? (
             <EmptyState
-              title={`No ${cat.title.toLowerCase()} roles open in ${region} right now.`}
+              title={`No ${cat.title.toLowerCase()} roles match this view.`}
               body="New roles are added throughout the week. Try a wider region or a related category below."
               suggestions={emptySuggestions}
             />

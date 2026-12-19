@@ -1,0 +1,446 @@
+{
+  "inventory": [
+    "fundraising-specialist-fully-remote-upto-120-hr-mercor-africa",
+    "healthcare-operations-specialist-fully-remote-upto-120-hr-mercor-africa",
+    "influencer-management-influencer-marketing-coordinator-poseidon-africa",
+    "student-recruitment-advisor-global-university-systems-gus-morocco",
+    "project-manager-spiralyze-morocco",
+    "b2b-appointment-setter-reworks-solutions-africa",
+    "ppc-marketing-specialist-remote-sweat-pants-agency-worldwide"
+  ],
+  "sitemap": [
+    "https://v0-nexaafrica.vercel.app/role/student-recruitment-advisor-global-university-systems-gus-morocco",
+    "https://v0-nexaafrica.vercel.app/role/b2b-appointment-setter-reworks-solutions-africa",
+    "https://v0-nexaafrica.vercel.app/role/project-manager-spiralyze-morocco",
+    "https://v0-nexaafrica.vercel.app/role/influencer-management-influencer-marketing-coordinator-poseidon-africa",
+    "https://v0-nexaafrica.vercel.app/role/healthcare-operations-specialist-fully-remote-upto-120-hr-mercor-africa",
+    "https://v0-nexaafrica.vercel.app/role/fundraising-specialist-fully-remote-upto-120-hr-mercor-africa",
+    "https://v0-nexaafrica.vercel.app/role/ppc-marketing-specialist-remote-sweat-pants-agency-worldwide"
+  ],
+  "network": {
+    "/sitemaps.xml": {
+      "status": 200,
+      "cache": "public, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "application/xml; charset=utf-8"
+    },
+    "/sitemaps/jobs/0": {
+      "status": 200,
+      "cache": "public, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "application/xml; charset=utf-8"
+    },
+    "/robots.txt": {
+      "status": 200,
+      "cache": "public, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "text/plain; charset=utf-8"
+    },
+    "/api/jobs?limit=100": {
+      "status": 200,
+      "cache": "private, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "application/json"
+    },
+    "/role/fundraising-specialist-fully-remote-upto-120-hr-mercor-africa": {
+      "status": 200,
+      "cache": "private, no-cache, no-store, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "text/html; charset=utf-8",
+      "title": [
+        "Fundraising Specialist - Fully Remote | Upto $120/hr at Mercor \u00b7 Remote \u00b7 Nexa"
+      ],
+      "canonical": [
+        "https://v0-nexaafrica.vercel.app/role/fundraising-specialist-fully-remote-upto-120-hr-mercor-africa"
+      ],
+      "description": [
+        "Fundraising Specialist - Fully Remote | Upto $120/hr at Mercor. About the job Mercor connects elite creative and technical talent with leading AI research labs. Headquartered in San Francisco, ou"
+      ],
+      "robotsMeta": [
+        "index, follow"
+      ],
+      "inSitemap": true,
+      "heading": [
+        "Fundraising Specialist - Fully Remote | Upto $120/hr"
+      ],
+      "markup": 0
+    },
+    "/role/influencer-management-influencer-marketing-coordinator-poseidon-africa": {
+      "status": 200,
+      "cache": "private, no-cache, no-store, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "text/html; charset=utf-8",
+      "title": [
+        "Influencer Management &amp; Influencer Marketing Coordinator at POSEIDON \u00b7 Remote \u00b7 Nexa"
+      ],
+      "canonical": [
+        "https://v0-nexaafrica.vercel.app/role/influencer-management-influencer-marketing-coordinator-poseidon-africa"
+      ],
+      "description": [
+        "Influencer Management &amp; Influencer Marketing Coordinator at POSEIDON. About POSEIDON POSEIDON is an independent international communications and influencer management company operating at the int"
+      ],
+      "robotsMeta": [
+        "index, follow"
+      ],
+      "inSitemap": true,
+      "heading": [
+        "Influencer Management &amp; Influencer Marketing Coordinator"
+      ],
+      "markup": 0
+    },
+    "/role/healthcare-operations-specialist-fully-remote-upto-120-hr-mercor-africa": {
+      "status": 200,
+      "cache": "private, no-cache, no-store, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "text/html; charset=utf-8",
+      "title": [
+        "Healthcare Operations Specialist - Fully Remote | Upto $120/hr at Mercor \u00b7 Remote \u00b7 Nexa"
+      ],
+      "canonical": [
+        "https://v0-nexaafrica.vercel.app/role/healthcare-operations-specialist-fully-remote-upto-120-hr-mercor-africa"
+      ],
+      "description": [
+        "Healthcare Operations Specialist - Fully Remote | Upto $120/hr at Mercor. About the job Mercor connects elite creative and technical talent with leading AI research labs. Headquartered in San Fra"
+      ],
+      "robotsMeta": [
+        "index, follow"
+      ],
+      "inSitemap": true,
+      "heading": [
+        "Healthcare Operations Specialist - Fully Remote | Upto $120/hr"
+      ],
+      "markup": 0
+    },
+    "/role/student-recruitment-advisor-global-university-systems-gus-morocco": {
+      "status": 200,
+      "cache": "private, no-cache, no-store, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "text/html; charset=utf-8",
+      "title": [
+        "Student Recruitment Advisor at Global University Systems (GUS) \u00b7 Remote \u00b7 Nexa"
+      ],
+      "canonical": [
+        "https://v0-nexaafrica.vercel.app/role/student-recruitment-advisor-global-university-systems-gus-morocco"
+      ],
+      "description": [
+        "Student Recruitment Advisor at Global University Systems (GUS). About Global University Systems (GUS) Global University Systems (GUS) is an international education group that empowers students to"
+      ],
+      "robotsMeta": [
+        "index, follow"
+      ],
+      "inSitemap": true,
+      "heading": [
+        "Student Recruitment Advisor"
+      ],
+      "markup": 1,
+      "schema": {
+        "@context": "https://schema.org",
+        "@type": "JobPosting",
+        "title": "Student Recruitment Advisor",
+        "datePosted": "2026-12-19T05:55:44.000Z",
+        "url": "https://v0-nexaafrica.vercel.app/role/student-recruitment-advisor-global-university-systems-gus-morocco",
+        "validThrough": "2027-02-17T05:55:44.000Z",
+        "employmentType": "CONTRACTOR",
+        "hiringOrganization": {
+          "@type": "Organization",
+          "name": "Global University Systems (GUS)"
+        },
+        "jobLocationType": "TELECOMMUTE",
+        "directApply": false,
+        "applicantLocationRequirements": [
+          {
+            "@type": "Country",
+            "name": "Morocco"
+          }
+        ]
+      },
+      "descriptionLength": 5436,
+      "issues": []
+    },
+    "/role/b2b-appointment-setter-reworks-solutions-africa": {
+      "status": 200,
+      "cache": "private, no-cache, no-store, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "text/html; charset=utf-8",
+      "title": [
+        "B2B Appointment Setter at ReWorks Solutions \u00b7 Remote \u00b7 Nexa"
+      ],
+      "canonical": [
+        "https://v0-nexaafrica.vercel.app/role/b2b-appointment-setter-reworks-solutions-africa"
+      ],
+      "description": [
+        "B2B Appointment Setter at ReWorks Solutions. About the Role Can you get a busy decision-maker on the phone, handle an objection and turn the conversation into a booked meeting?"
+      ],
+      "robotsMeta": [
+        "index, follow"
+      ],
+      "inSitemap": true,
+      "heading": [
+        "B2B Appointment Setter"
+      ],
+      "markup": 1,
+      "schema": {
+        "@context": "https://schema.org",
+        "@type": "JobPosting",
+        "title": "B2B Appointment Setter",
+        "datePosted": "2026-12-19T06:02:39.000Z",
+        "url": "https://v0-nexaafrica.vercel.app/role/b2b-appointment-setter-reworks-solutions-africa",
+        "validThrough": "2027-02-17T06:02:39.000Z",
+        "employmentType": "FULL_TIME",
+        "hiringOrganization": {
+          "@type": "Organization",
+          "name": "ReWorks Solutions"
+        },
+        "jobLocationType": "TELECOMMUTE",
+        "directApply": false,
+        "applicantLocationRequirements": [
+          {
+            "@type": "Country",
+            "name": "South Africa"
+          }
+        ]
+      },
+      "descriptionLength": 2803,
+      "issues": []
+    },
+    "/role/project-manager-spiralyze-morocco": {
+      "status": 200,
+      "cache": "private, no-cache, no-store, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "text/html; charset=utf-8",
+      "title": [
+        "Project Manager at Spiralyze \u00b7 Remote \u00b7 Nexa"
+      ],
+      "canonical": [
+        "https://v0-nexaafrica.vercel.app/role/project-manager-spiralyze-morocco"
+      ],
+      "description": [
+        "Project Manager at Spiralyze. The Project Manager is a client-facing role at the center of everything we do. Running high-impact A/B tests requires coordination across many disciplines\u2014research, "
+      ],
+      "robotsMeta": [
+        "index, follow"
+      ],
+      "inSitemap": true,
+      "heading": [
+        "Project Manager"
+      ],
+      "markup": 1,
+      "schema": {
+        "@context": "https://schema.org",
+        "@type": "JobPosting",
+        "title": "Project Manager",
+        "datePosted": "2026-12-19T06:03:37.000Z",
+        "url": "https://v0-nexaafrica.vercel.app/role/project-manager-spiralyze-morocco",
+        "validThrough": "2027-02-17T06:03:36.000Z",
+        "employmentType": "FULL_TIME",
+        "baseSalary": {
+          "@type": "MonetaryAmount",
+          "currency": "USD",
+          "value": {
+            "@type": "QuantitativeValue",
+            "minValue": 1500,
+            "maxValue": 3000,
+            "unitText": "MONTH"
+          }
+        },
+        "hiringOrganization": {
+          "@type": "Organization",
+          "name": "Spiralyze"
+        },
+        "jobLocationType": "TELECOMMUTE",
+        "directApply": false,
+        "applicantLocationRequirements": [
+          {
+            "@type": "Country",
+            "name": "Morocco"
+          }
+        ]
+      },
+      "descriptionLength": 3317,
+      "issues": []
+    },
+    "/role/ppc-marketing-specialist-remote-sweat-pants-agency-worldwide": {
+      "status": 200,
+      "cache": "private, no-cache, no-store, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "text/html; charset=utf-8",
+      "title": [
+        "PPC Marketing Specialist (Remote) at Sweat Pants Agency \u00b7 Remote \u00b7 Nexa"
+      ],
+      "canonical": [
+        "https://v0-nexaafrica.vercel.app/role/ppc-marketing-specialist-remote-sweat-pants-agency-worldwide"
+      ],
+      "description": [
+        "PPC Marketing Specialist (Remote) at Sweat Pants Agency. Headquarters: Montreal, Quebec, Canada URL: https://www.sweatpantsagency.com/ Everyone can run a search campaign. Almost nobody can tell y"
+      ],
+      "robotsMeta": [
+        "index, follow"
+      ],
+      "inSitemap": true,
+      "heading": [
+        "PPC Marketing Specialist (Remote)"
+      ],
+      "markup": 0
+    },
+    "/role/sales-executive-government-risk-amp-fraud-thomson-reuters-worldwide": {
+      "status": 404,
+      "cache": "private, no-cache, no-store, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "text/html; charset=utf-8",
+      "title": [
+        "Page not found \u00b7 Nexa"
+      ],
+      "canonical": [],
+      "description": [
+        "The page you were looking for is no longer available."
+      ],
+      "robotsMeta": [
+        "noindex",
+        "noindex, nofollow"
+      ],
+      "inSitemap": false,
+      "heading": [],
+      "markup": 0
+    },
+    "/role/partner-sales-manager-thomson-reuters-worldwide": {
+      "status": 404,
+      "cache": "private, no-cache, no-store, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "text/html; charset=utf-8",
+      "title": [
+        "Page not found \u00b7 Nexa"
+      ],
+      "canonical": [],
+      "description": [
+        "The page you were looking for is no longer available."
+      ],
+      "robotsMeta": [
+        "noindex",
+        "noindex, nofollow"
+      ],
+      "inSitemap": false,
+      "heading": [],
+      "markup": 0
+    },
+    "/role/staff-product-designer-ai-agents-oscilar-worldwide": {
+      "status": 404,
+      "cache": "private, no-cache, no-store, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "text/html; charset=utf-8",
+      "title": [
+        "Page not found \u00b7 Nexa"
+      ],
+      "canonical": [],
+      "description": [
+        "The page you were looking for is no longer available."
+      ],
+      "robotsMeta": [
+        "noindex",
+        "noindex, nofollow"
+      ],
+      "inSitemap": false,
+      "heading": [],
+      "markup": 0
+    },
+    "/role/entry-level-leadership-fisher-agencies-american-income-united-states": {
+      "status": 404,
+      "cache": "private, no-cache, no-store, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "text/html; charset=utf-8",
+      "title": [
+        "Page not found \u00b7 Nexa"
+      ],
+      "canonical": [],
+      "description": [
+        "The page you were looking for is no longer available."
+      ],
+      "robotsMeta": [
+        "noindex",
+        "noindex, nofollow"
+      ],
+      "inSitemap": false,
+      "heading": [],
+      "markup": 0
+    },
+    "/role/business-utility-sales-consultant-navigate-power-amp-verde-solutions-worldwide": {
+      "status": 404,
+      "cache": "private, no-cache, no-store, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "text/html; charset=utf-8",
+      "title": [
+        "Page not found \u00b7 Nexa"
+      ],
+      "canonical": [],
+      "description": [
+        "The page you were looking for is no longer available."
+      ],
+      "robotsMeta": [
+        "noindex",
+        "noindex, nofollow"
+      ],
+      "inSitemap": false,
+      "heading": [],
+      "markup": 0
+    },
+    "/role/regional-marketing-associate-east-or-central-us-remote-grafana-labs-worldwide": {
+      "status": 404,
+      "cache": "private, no-cache, no-store, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "text/html; charset=utf-8",
+      "title": [
+        "Page not found \u00b7 Nexa"
+      ],
+      "canonical": [],
+      "description": [
+        "The page you were looking for is no longer available."
+      ],
+      "robotsMeta": [
+        "noindex",
+        "noindex, nofollow"
+      ],
+      "inSitemap": false,
+      "heading": [],
+      "markup": 0
+    },
+    "/role/associate-content-compliance-us-hours-third-bridge-worldwide": {
+      "status": 404,
+      "cache": "private, no-cache, no-store, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "text/html; charset=utf-8",
+      "title": [
+        "Page not found \u00b7 Nexa"
+      ],
+      "canonical": [],
+      "description": [
+        "The page you were looking for is no longer available."
+      ],
+      "robotsMeta": [
+        "noindex",
+        "noindex, nofollow"
+      ],
+      "inSitemap": false,
+      "heading": [],
+      "markup": 0
+    },
+    "/role/regional-sales-director-growth-germany-grafana-labs-worldwide": {
+      "status": 404,
+      "cache": "private, no-cache, no-store, max-age=0, must-revalidate",
+      "robots": "noindex",
+      "type": "text/html; charset=utf-8",
+      "title": [
+        "Page not found \u00b7 Nexa"
+      ],
+      "canonical": [],
+      "description": [
+        "The page you were looking for is no longer available."
+      ],
+      "robotsMeta": [
+        "noindex",
+        "noindex, nofollow"
+      ],
+      "inSitemap": false,
+      "heading": [],
+      "markup": 0
+    }
+  }
+}

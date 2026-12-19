@@ -1,0 +1,738 @@
+{
+  "host": "v0-nexaafrica.vercel.app",
+  "width": 390,
+  "network": [
+    [
+      200,
+      "/",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/_next/static/immutable/chunks/3cr80bpt8x12l.css",
+      "public,max-age=31536000,immutable"
+    ],
+    [
+      200,
+      "/_next/static/immutable/chunks/32w8evuhkdyl6.css",
+      "public,max-age=31536000,immutable"
+    ],
+    [
+      200,
+      "/_next/static/immutable/media/07a39a8a4660cc7c-s.p.1v5bejj26fx9h.woff2",
+      "public,max-age=31536000,immutable"
+    ],
+    [
+      200,
+      "/_next/static/immutable/media/5f7025a340c0f0da-s.p.3w8xekxek_6pc.woff2",
+      "public,max-age=31536000,immutable"
+    ],
+    [
+      200,
+      "/_next/image",
+      "public, max-age=2678400, must-revalidate"
+    ],
+    [
+      200,
+      "/_next/image",
+      "public, max-age=2678400, must-revalidate"
+    ],
+    [
+      200,
+      "/_next/image",
+      "public, max-age=2678400, must-revalidate"
+    ],
+    [
+      200,
+      "/_next/image",
+      "public, max-age=2678400, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/data/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/design/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/role/language-associate-dutch-avaaz-netherlands",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/customer-support/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/data/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/customer-support/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/design/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/engineering/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/finance/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/marketing/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/role/language-associate-dutch-avaaz-netherlands",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/_next/image",
+      "public, max-age=2678400, must-revalidate"
+    ],
+    [
+      200,
+      "/role/healthcare-recruiter-us-aba-therapy-est-hours-remote-ista-personnel-solutions-africa",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/_next/image",
+      "public, max-age=2678400, must-revalidate"
+    ],
+    [
+      200,
+      "/_next/image",
+      "public, max-age=2678400, must-revalidate"
+    ],
+    [
+      200,
+      "/_next/image",
+      "public, max-age=2678400, must-revalidate"
+    ],
+    [
+      200,
+      "/_next/image",
+      "public, max-age=2678400, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/other/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/people/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/operations/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/product/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/sales/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/virtual-assistant/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/role/data-governance-disa-dia-saicondg-jhb-1002-decision-inc-africa",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/role/full-stack-developer-disa-dia-wsconfsd-jhb-1006-decision-inc-africa",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/role/data-governance-disa-dia-saicondg-jhb-1002-decision-inc-africa",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/_next/image",
+      "public, max-age=2678400, must-revalidate"
+    ]
+  ],
+  "homeStatus": 200,
+  "homeLinks": 8,
+  "home": {
+    "text": "Language Associate (Dutch)\n\nAvaaz \u00b7 Netherlands\n\n1mo ago\nNexa Intelligence\n\nAbout Avaaz Avaaz is an international campaigning and advocacy organisation that provides its global membership of almost 70 million people with opportunities to make our world a better place.\n\nTrust 59\nRemote\nSalary varies by region\nLikely open\nFreelance\n\nOpportunity Intelligence\n\n55% confidence \u2022 12/13/2026\nLikely open to Africa \u2022 100%\nFully remote \u2022 100%\nSalary not disclosed\nCompany legitimacy unknown \u2022 22%\nSenior level \u2022 Skills: Excellent written and oral communication, and translation skills in Dutch, Excellent communication skills in English, Professionalism, efficiency, and results-oriented delivery on short timelines, Flexibility and ability to adapt to varying weekly workloads\n\nEVIDENCE\n\nSOURCE QUOTE \u00b7 \u201cFor this position, the candidate would ideally be based in the European/Middle East/African time zones.\u201d source verified",
+    "style": [
+      [
+        "A",
+        "group block w-full max-w-full overflow-hidden rounded-lg border border-border/70 bg-card p-4 transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5",
+        358,
+        577.5625,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "16px",
+        "400",
+        "24px",
+        "lab(96.5044 -0.267208 -1.87215)",
+        "lab(4.42321 -0.178501 -1.59367)",
+        "1px solid oklab(0.259999 -0.00139176 -0.00787202 / 0.7)",
+        "10px",
+        "16px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "ARTICLE",
+        "flex flex-col gap-3.5",
+        324,
+        543.5625,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "16px",
+        "400",
+        "24px",
+        "lab(96.5044 -0.267208 -1.87215)",
+        "rgba(0, 0, 0, 0)",
+        "0px solid lab(14.1316 -0.36554 -2.96236)",
+        "0px",
+        "0px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "14px"
+      ],
+      [
+        "IMG",
+        "object-cover",
+        38,
+        38,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "11px",
+        "500",
+        "16.5px",
+        "rgba(0, 0, 0, 0)",
+        "rgba(0, 0, 0, 0)",
+        "0px solid lab(14.1316 -0.36554 -2.96236)",
+        "0px",
+        "0px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "H3",
+        "text-[15px] font-medium leading-snug text-foreground",
+        130,
+        41.25,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "15px",
+        "500",
+        "20.625px",
+        "lab(96.5044 -0.267208 -1.87215)",
+        "rgba(0, 0, 0, 0)",
+        "0px solid lab(14.1316 -0.36554 -2.96236)",
+        "0px",
+        "0px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "P",
+        "mt-1 truncate text-sm text-muted-foreground",
+        130,
+        20,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "14px",
+        "400",
+        "20px",
+        "lab(59.3671 -0.503778 -3.72702)",
+        "rgba(0, 0, 0, 0)",
+        "0px solid lab(14.1316 -0.36554 -2.96236)",
+        "0px",
+        "0px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "SPAN",
+        "shrink-0 text-xs text-muted-foreground",
+        50,
+        16,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "12px",
+        "400",
+        "16px",
+        "lab(59.3671 -0.503778 -3.72702)",
+        "rgba(0, 0, 0, 0)",
+        "0px solid lab(14.1316 -0.36554 -2.96236)",
+        "0px",
+        "0px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "SPAN",
+        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium border-green-500/30 bg-green-500/10 text-green-400",
+        130,
+        22.5,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "11px",
+        "500",
+        "16.5px",
+        "lab(78.503 -64.9265 39.7492)",
+        "oklab(0.722997 -0.18884 0.110898 / 0.1)",
+        "1px solid oklab(0.722997 -0.18884 0.110898 / 0.3)",
+        "3.35544e+07px",
+        "2px 8px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "4px"
+      ],
+      [
+        "P",
+        "line-clamp-2 text-sm leading-relaxed text-muted-foreground",
+        324,
+        45.5,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "14px",
+        "400",
+        "22.75px",
+        "lab(59.3671 -0.503778 -3.72702)",
+        "rgba(0, 0, 0, 0)",
+        "0px solid lab(14.1316 -0.36554 -2.96236)",
+        "0px",
+        "0px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "SPAN",
+        "inline-flex items-center gap-1 rounded-full border border-yellow-500/20 bg-yellow-500/10 px-2 py-0.5 text-[11px] text-yellow-300",
+        64,
+        22.5,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "11px",
+        "400",
+        "16.5px",
+        "lab(89.7033 -0.480294 84.4917)",
+        "oklab(0.795004 0.0126784 0.183566 / 0.1)",
+        "1px solid oklab(0.795004 0.0126784 0.183566 / 0.2)",
+        "3.35544e+07px",
+        "2px 8px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "4px"
+      ],
+      [
+        "SPAN",
+        "inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium leading-none border-border text-foreground/80 bg-secondary",
+        75,
+        18,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "11px",
+        "500",
+        "11px",
+        "oklab(0.969998 -0.000877649 -0.00490105 / 0.8)",
+        "lab(9.49083 -0.351779 -2.95578)",
+        "1px solid lab(14.1316 -0.36554 -2.96236)",
+        "8px",
+        "2px 8px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "4px"
+      ],
+      [
+        "SPAN",
+        "rounded-md border border-border/70 bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground",
+        144,
+        22.5,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "11px",
+        "500",
+        "16.5px",
+        "lab(59.3671 -0.503778 -3.72702)",
+        "lab(9.49083 -0.351779 -2.95578)",
+        "1px solid oklab(0.259999 -0.00139176 -0.00787202 / 0.7)",
+        "8px",
+        "2px 8px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "SPAN",
+        "inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium leading-none border-accent/30 text-accent bg-accent/5",
+        96,
+        18,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "11px",
+        "500",
+        "11px",
+        "lab(86.3883 -63.5824 42.1245)",
+        "oklab(0.859997 -0.181857 0.105011 / 0.05)",
+        "1px solid oklab(0.859997 -0.181857 0.105011 / 0.3)",
+        "8px",
+        "2px 8px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "4px"
+      ]
+    ],
+    "href": "/role/language-associate-dutch-avaaz-netherlands",
+    "hover": [
+      "A",
+      "group block w-full max-w-full overflow-hidden rounded-lg border border-border/70 bg-card p-4 transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5",
+      358,
+      577.5625,
+      "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+      "16px",
+      "400",
+      "24px",
+      "lab(96.5044 -0.267208 -1.87215)",
+      "lab(4.42321 -0.178501 -1.59367)",
+      "1px solid oklab(0.259999 -0.00139176 -0.00787202 / 0.7)",
+      "10px",
+      "16px",
+      "none",
+      "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+      "normal"
+    ],
+    "keyboardFocus": true,
+    "focus": [
+      "A",
+      "group block w-full max-w-full overflow-hidden rounded-lg border border-border/70 bg-card p-4 transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5",
+      358,
+      577.5625,
+      "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+      "16px",
+      "400",
+      "24px",
+      "lab(96.5044 -0.267208 -1.87215)",
+      "lab(4.42321 -0.178501 -1.59367)",
+      "1px solid oklab(0.259999 -0.00139176 -0.00787202 / 0.7)",
+      "10px",
+      "16px",
+      "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(86.3883 -63.5824 42.1245) 0px 0px 0px 2px, rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+      "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+      "normal"
+    ]
+  },
+  "discoveryLinks": 20,
+  "jobs": {
+    "text": "Data Governance - DISA -DIA-SAICONDG-JHB-1002\n\nDecision Inc. \u00b7 South Africa\n\n2h ago\nQueued\n\nWe are looking for a highly driven, commercially astute Data Governance Specialist to lead the governance workstream on an engagement with a professional membership body in the financial and professional services sector.\n\nLow 32\nRemote\nSalary varies by region\nOpen to Africa\nNew\n\nOpportunity Intelligence\n\nQueued\nExplicitly open to Africa\nFully remote (from feed)\nSalary intelligence pending\nCompany legitimacy unknown\nMid level (from title) \u2022 Data-Governance-Specialist, Data-Governance-Consultant, Data-Management-Consultant, Data-Governance-Lead\n\nIntelligence pending \u2014 our verifier is checking this role",
+    "style": [
+      [
+        "A",
+        "group block w-full max-w-full overflow-hidden rounded-lg border border-border/70 bg-card p-4 transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5",
+        358,
+        488.25,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "16px",
+        "400",
+        "24px",
+        "lab(96.5044 -0.267208 -1.87215)",
+        "lab(4.42321 -0.178501 -1.59367)",
+        "1px solid oklab(0.259999 -0.00139176 -0.00787202 / 0.7)",
+        "10px",
+        "16px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "ARTICLE",
+        "flex flex-col gap-3.5",
+        324,
+        454.25,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "16px",
+        "400",
+        "24px",
+        "lab(96.5044 -0.267208 -1.87215)",
+        "rgba(0, 0, 0, 0)",
+        "0px solid lab(14.1316 -0.36554 -2.96236)",
+        "0px",
+        "0px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "14px"
+      ],
+      [
+        "IMG",
+        "object-cover",
+        38,
+        38,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "11px",
+        "500",
+        "16.5px",
+        "rgba(0, 0, 0, 0)",
+        "rgba(0, 0, 0, 0)",
+        "0px solid lab(14.1316 -0.36554 -2.96236)",
+        "0px",
+        "0px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "H3",
+        "text-[15px] font-medium leading-snug text-foreground",
+        182,
+        61.875,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "15px",
+        "500",
+        "20.625px",
+        "lab(96.5044 -0.267208 -1.87215)",
+        "rgba(0, 0, 0, 0)",
+        "0px solid lab(14.1316 -0.36554 -2.96236)",
+        "0px",
+        "0px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "P",
+        "mt-1 truncate text-sm text-muted-foreground",
+        182,
+        20,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "14px",
+        "400",
+        "20px",
+        "lab(59.3671 -0.503778 -3.72702)",
+        "rgba(0, 0, 0, 0)",
+        "0px solid lab(14.1316 -0.36554 -2.96236)",
+        "0px",
+        "0px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "SPAN",
+        "shrink-0 text-xs text-muted-foreground",
+        40,
+        16,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "12px",
+        "400",
+        "16px",
+        "lab(59.3671 -0.503778 -3.72702)",
+        "rgba(0, 0, 0, 0)",
+        "0px solid lab(14.1316 -0.36554 -2.96236)",
+        "0px",
+        "0px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "SPAN",
+        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium border-amber-500/30 bg-amber-500/10 text-amber-400",
+        78,
+        22.5,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "11px",
+        "500",
+        "16.5px",
+        "lab(80.1641 16.6016 99.2089)",
+        "oklab(0.769006 0.0640422 0.176756 / 0.1)",
+        "1px solid oklab(0.769006 0.0640422 0.176756 / 0.3)",
+        "3.35544e+07px",
+        "2px 8px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "4px"
+      ],
+      [
+        "P",
+        "line-clamp-2 text-sm leading-relaxed text-muted-foreground",
+        324,
+        45.5,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "14px",
+        "400",
+        "22.75px",
+        "lab(59.3671 -0.503778 -3.72702)",
+        "rgba(0, 0, 0, 0)",
+        "0px solid lab(14.1316 -0.36554 -2.96236)",
+        "0px",
+        "0px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "SPAN",
+        "inline-flex items-center gap-1 rounded-full border border-red-500/20 bg-red-500/10 px-2 py-0.5 text-[11px] text-red-300",
+        58,
+        22.5,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "11px",
+        "400",
+        "16.5px",
+        "lab(76.5514 36.422 15.5335)",
+        "oklab(0.637009 0.214185 0.101411 / 0.1)",
+        "1px solid oklab(0.637009 0.214185 0.101411 / 0.2)",
+        "3.35544e+07px",
+        "2px 8px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "4px"
+      ],
+      [
+        "SPAN",
+        "inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium leading-none border-border text-foreground/80 bg-secondary",
+        75,
+        18,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "11px",
+        "500",
+        "11px",
+        "oklab(0.969998 -0.000877649 -0.00490105 / 0.8)",
+        "lab(9.49083 -0.351779 -2.95578)",
+        "1px solid lab(14.1316 -0.36554 -2.96236)",
+        "8px",
+        "2px 8px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "4px"
+      ],
+      [
+        "SPAN",
+        "rounded-md border border-border/70 bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground",
+        144,
+        22.5,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "11px",
+        "500",
+        "16.5px",
+        "lab(59.3671 -0.503778 -3.72702)",
+        "lab(9.49083 -0.351779 -2.95578)",
+        "1px solid oklab(0.259999 -0.00139176 -0.00787202 / 0.7)",
+        "8px",
+        "2px 8px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "SPAN",
+        "inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium leading-none border-accent/30 text-accent bg-accent/5",
+        114,
+        18,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "11px",
+        "500",
+        "11px",
+        "lab(86.3883 -63.5824 42.1245)",
+        "oklab(0.859997 -0.181857 0.105011 / 0.05)",
+        "1px solid oklab(0.859997 -0.181857 0.105011 / 0.3)",
+        "8px",
+        "2px 8px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "4px"
+      ]
+    ],
+    "href": "/role/data-governance-disa-dia-saicondg-jhb-1002-decision-inc-africa",
+    "hover": [
+      "A",
+      "group block w-full max-w-full overflow-hidden rounded-lg border border-border/70 bg-card p-4 transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5",
+      358,
+      488.25,
+      "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+      "16px",
+      "400",
+      "24px",
+      "lab(96.5044 -0.267208 -1.87215)",
+      "lab(4.42321 -0.178501 -1.59367)",
+      "1px solid oklab(0.259999 -0.00139176 -0.00787202 / 0.7)",
+      "10px",
+      "16px",
+      "none",
+      "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+      "normal"
+    ],
+    "keyboardFocus": true,
+    "focus": [
+      "A",
+      "group block w-full max-w-full overflow-hidden rounded-lg border border-border/70 bg-card p-4 transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5",
+      358,
+      488.25,
+      "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+      "16px",
+      "400",
+      "24px",
+      "lab(96.5044 -0.267208 -1.87215)",
+      "lab(4.42321 -0.178501 -1.59367)",
+      "1px solid oklab(0.259999 -0.00139176 -0.00787202 / 0.7)",
+      "10px",
+      "16px",
+      "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(86.3883 -63.5824 42.1245) 0px 0px 0px 2px, rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+      "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+      "normal"
+    ]
+  },
+  "role": {
+    "path": "/role/data-governance-disa-dia-saicondg-jhb-1002-decision-inc-africa",
+    "title": "Data Governance - DISA -DIA-SAICONDG-JHB-1002 at Decision Inc. (Remote, Open to Africa) \u00b7 Nexa",
+    "heading": [
+      "Data Governance - DISA -DIA-SAICONDG-JHB-1002"
+    ],
+    "content": "Nexa\nSign in\nJobs/other/Africa\n\nDecision Inc.\n\nData Governance - DISA -DIA-SAICONDG-JHB-1002\n\nRecently added\n\u00b7\nOpen to remote applicants in Africa\n\u00b7\nExternal application verified\n\nSouth Africa\nRemote worldwide\nEmployment type not stated\nPosted 2 hours ago\nRemote\nOpen to Africa\n32\n\nTRUST VERIFICATION\n\nLow Trust \u2022 Review\n\nListing legitimacy 100 \u00b7 Opportunity evidence pending \u00b7 unified 32\n\nNo AI evidence yet \u2014 this score reflects listing legitimacy only. Nexa Intelligence will verify the role.\n\nEmployer with logo \u2014 Listing includes company logo and uses official ATS source (himalayas), indicating legitimate employer presence.\nATS: himalayas \u2014 Listing from himalayas ATS. Feed is structured but less common than top-tier ATS.\nReturning employer \u2014 Decision Inc. has posted before on Nexa (2 roles).\nWhy we trust this job \u2022 11 signals\nReport suspicious\nEvidence check\n4 signals\n\nExplicitly open to Africa\n\nThe posting names Africa or an African country as an eligible applicant location.\n\n\u201c- Working knowledge of POPIA and the regulatory context fo",
+    "canonical": "https://v0-nexaafrica.vercel.app/role/data-governance-disa-dia-saicondg-jhb-1002-decision-inc-africa",
+    "ld": 1,
+    "overflow": false
+  }
+}

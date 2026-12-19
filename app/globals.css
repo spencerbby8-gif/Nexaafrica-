@@ -32,26 +32,26 @@
 
 .dark {
   /* Zinc/slate neutral foundation */
-  --background: oklch(0.145 0.005 260);
+  --background: #090f14;
   --foreground: oklch(0.97 0.005 260);
-  --card: oklch(0.17 0.006 260);
+  --card: #101a21;
   --card-foreground: oklch(0.97 0.005 260);
-  --popover: oklch(0.17 0.006 260);
+  --popover: #101a21;
   --popover-foreground: oklch(0.97 0.005 260);
   --primary: oklch(0.97 0.005 260);
   --primary-foreground: oklch(0.16 0.01 260);
-  --secondary: oklch(0.22 0.008 260);
+  --secondary: #18252d;
   --secondary-foreground: oklch(0.97 0.005 260);
-  --muted: oklch(0.22 0.008 260);
-  --muted-foreground: oklch(0.65 0.01 260);
+  --muted: #18252d;
+  --muted-foreground: #a8bac4;
   /* Electric green accent — used sparingly for trust + actions */
-  --accent: oklch(0.86 0.21 150);
+  --accent: #69edb4;
   --accent-foreground: oklch(0.16 0.05 160);
   --destructive: oklch(0.5 0.18 27);
   --destructive-foreground: oklch(0.97 0 0);
-  --border: oklch(0.26 0.008 260);
-  --input: oklch(0.26 0.008 260);
-  --ring: oklch(0.86 0.21 150);
+  --border: #31434b;
+  --input: #31434b;
+  --ring: #69edb4;
 }
 
 @theme inline {
@@ -339,4 +339,16 @@
       animation: none;
     }
   }
+}
+
+@layer base {
+  html { scroll-padding-block: 5rem; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+  button:not(:disabled), summary { cursor: pointer; }
+  main :where(h1,h2,h3,p,dd) { overflow-wrap: anywhere; }
+}
+@layer components {
+  .nx-field { @apply min-h-11 min-w-0 rounded-xl border border-input bg-card px-3 text-base text-foreground focus:border-accent sm:text-sm; }
+  .nx-action { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-accent px-4 text-sm font-semibold text-accent-foreground hover:opacity-90 disabled:opacity-60; }
+  .nx-link { @apply inline-flex min-h-11 items-center gap-2 text-sm font-medium text-accent hover:underline; }
 }

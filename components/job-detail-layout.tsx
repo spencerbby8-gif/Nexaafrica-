@@ -1,3 +1,6 @@
+import { TrackRole } from '@/components/workspace'
+import { LocationList } from '@/components/location-list'
+import { companyToSlug } from '@/lib/companies'
 import Link from 'next/link'
 import { Building2, Clock, Globe, MapPin, ShieldCheck } from 'lucide-react'
 import { TrustBadge } from '@/components/trust-badge'
@@ -169,6 +172,11 @@ export function JobDetailLayout({ companyJobCount,
   companyIntel?: Record<string, any> | null
   sourceIntel?: Record<string, any> | null
 }) {
+  let destination = ''
+  try {
+    const url = new URL(job.apply_url || '')
+    if (['http:', 'https:'].includes(url.protocol)) destination = url.hostname
+  } catch { /* Missing destination is not proof of verification. */ }
   const employment = employmentLabel(job.employment_type)
   // Freshness + posted label derive from the real provider posting date.
   const fresh = isFresh(job.posted_at, 7)
@@ -176,9 +184,9 @@ export function JobDetailLayout({ companyJobCount,
   // 'likely' = global-remote with no restriction (hedged, not a promise).
   const eligibilityLine =
     job.eligibility === 'explicit'
-      ? 'Open to remote applicants in Africa'
+      ? 'Africa hiring signal · confirm your country'
       : job.eligibility === 'likely'
-        ? 'Global remote — likely open to Africa'
+        ? 'Likely open to Africa · confirm restrictions'
         : null
 
   return (
@@ -231,7 +239,7 @@ export function JobDetailLayout({ companyJobCount,
                   {'\u00b7'}
                 </span>
               )}
-              <span>External application verified</span>
+              <span>{destination ? `Application host: ${destination}` : 'Application host unknown'}</span>
             </p>
           </div>
         </div>
@@ -239,7 +247,7 @@ export function JobDetailLayout({ companyJobCount,
         <ul className="grid grid-cols-1 gap-2 text-sm text-muted-foreground sm:grid-cols-2">
           <li className="flex items-center gap-2">
             <MapPin className="h-3.5 w-3.5" aria-hidden />
-            {job.location ?? job.country}
+            <LocationList text={job.location || job.country || ''} />
           </li>
           <li className="flex items-center gap-2">
             <Globe className="h-3.5 w-3.5" aria-hidden />
@@ -250,8 +258,8 @@ export function JobDetailLayout({ companyJobCount,
               const aiRemote = (aiIntelligence as any)?.remote_eligibility
               if (aiRemote === 'onsite') return 'On-site'
               if (aiRemote === 'hybrid') return 'Hybrid'
-              if (aiRemote === 'fully_remote') return 'Remote worldwide'
-              return job.is_remote ? 'Remote worldwide' : 'On-site'
+              if (aiRemote === 'fully_remote') return 'Remote'
+              return job.is_remote ? 'Remote' : 'On-site'
             })()}
           </li>
           <li className="flex items-center gap-2">
@@ -265,7 +273,7 @@ export function JobDetailLayout({ companyJobCount,
           {((aiIntelligence as any)?.country_restrictions?.length ?? 0) > 0 && (
             <li className="flex items-center gap-2">
               <MapPin className="h-3.5 w-3.5" aria-hidden />
-              <span>Open in: {((aiIntelligence as any).country_restrictions as string[]).join(', ')}</span>
+              <span>Country restrictions to check: {((aiIntelligence as any).country_restrictions as string[]).join(', ')}</span>
             </li>
           )}
         </ul>
@@ -310,9 +318,14 @@ export function JobDetailLayout({ companyJobCount,
           </div>
           <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <ShieldCheck className="h-3.5 w-3.5 text-foreground/55" aria-hidden />
-            Free to apply. You go directly to {job.company}. Nexa never asks for fees.
+            External application. Check the recipient before sharing personal data.
           </p>
         </div>
+        <div className="flex flex-wrap items-center justify-between gap-x-3 border-t pt-2">
+          <TrackRole slug={job.slug} title={job.title} company={job.company}/>
+          {companyToSlug(job.company) && <Link className="nx-link" href={`/companies/${companyToSlug(job.company)}`}>Explore employer →</Link>}
+        </div>
+        <p className="text-sm text-muted-foreground">Scores summarize available signals, not a guarantee of legitimacy. Check the original listing for residency, time zone and work authorization requirements.</p>
       </header>
 
       {/* Trust Intelligence Engine — core trust layer, visible, evidence-based */}
@@ -440,9 +453,7 @@ export function JobDetailLayout({ companyJobCount,
         <div className="mt-4 flex items-start gap-4">
           <CompanyAvatar name={job.company} src={job.company_logo} size={44} />
           <p className="text-[15px] leading-relaxed text-foreground/85">
-            {job.company} is hiring for this role and reviews applicants directly.
-            Apply through the company link. Nexa does not handle applications or
-            charge fees.
+            The listing names {job.company}. Confirm the hiring entity and application channel independently. Nexa does not process applications or charge fees.
           </p>
         </div>
         <div className="mt-5 flex flex-wrap gap-2">
@@ -529,7 +540,7 @@ export function JobDetailLayout({ companyJobCount,
                 .filter(Boolean)
                 .join(' · '),
               '',
-              'Verified on Nexa — direct apply, no recruiter spam.',
+              'Listed on Nexa — check the original requirements.',
             ]
               .filter((l) => l !== null)
               .join('\n')}
@@ -572,7 +583,7 @@ export function JobDetailLayout({ companyJobCount,
         </div>
         <p className="mt-1.5 inline-flex w-full items-center justify-center gap-1.5 text-center text-[11px] text-muted-foreground">
           <ShieldCheck className="h-3 w-3 text-foreground/50" aria-hidden />
-          Free to apply. You go directly to {job.company}.
+          External application · Nexa charges no fees.
         </p>
       </div>
     </div>

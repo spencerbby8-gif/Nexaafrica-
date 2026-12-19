@@ -5,14 +5,13 @@ import { JobFeed } from '@/components/job-feed'
 import { HowItWorks } from '@/components/how-it-works'
 import { FAQ } from '@/components/faq'
 import { PersonalizedFeed } from '@/components/personalized-feed'
-import { ProofBadge } from '@/components/proof-badge'
+import { getPublicJobsPage } from '@/lib/jobs/public-feed'
 import { ShieldCheck } from 'lucide-react'
 import {
   countVisibleJobs,
   getCategories,
   getFreshnessPulse,
   getVerifiedJobs,
-  getProofStats,
 } from '@/lib/queries'
 
 // Personalized section reads the user's session — keep this page dynamic
@@ -20,12 +19,12 @@ import {
 export const dynamic = 'force-dynamic'
 
 export default async function HomePage() {
-  const [verified, categories, total, pulse, proofStats] = await Promise.all([
+  const [verified, categories, total, pulse] = await Promise.all([
     getVerifiedJobs(8),
     getCategories(),
     countVisibleJobs(),
     getFreshnessPulse(),
-    getProofStats(),
+
   ])
 
   // Quiet, factual life signal. Hidden when the platform is empty so we
@@ -41,27 +40,19 @@ export default async function HomePage() {
     <SiteShell>
       <Hero categories={categories} jobCount={total} />
 
-      <div className="mb-10 sm:mb-14">
+      <div className="mb-7">
         <PersonalizedFeed />
       </div>
 
-      {/* ─── Live Proof Header ─────────────────────────────── */}
-      <section className="mx-auto max-w-6xl px-4 sm:px-6" aria-label="Verification coverage">
-        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border/60 bg-secondary/20 p-4">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1 rounded-full border border-green-500/30 bg-green-500/10 px-2.5 py-1 text-xs font-medium text-green-400">
-              <ShieldCheck className="h-3.5 w-3.5" aria-hidden />
-              {proofStats.verified} verified with evidence
-            </span>
+      {!verified.length && (
+        <section className="mx-auto max-w-6xl px-4 pb-4 sm:px-6" aria-labelledby="latest-heading">
+          <div className="mb-5 flex items-center justify-between gap-3">
+            <h2 id="latest-heading" className="text-xl font-semibold tracking-tight">Latest remote roles</h2>
+            <Link href="/jobs" className="text-sm font-medium text-accent">View all jobs →</Link>
           </div>
-          <span className="text-xs text-muted-foreground">
-            {proofStats.aiCoveragePct}% coverage · {proofStats.queueDepth} in queue · {proofStats.stale} rule-based
-          </span>
-          <span className="ml-auto text-xs text-muted-foreground">
-            of {proofStats.visible} publicly listed roles
-          </span>
-        </div>
-      </section>
+          <JobFeed jobs={(await getPublicJobsPage({ limit: 6 })).jobs} />
+        </section>
+      )}
 
       {/* ─── Freshly Verified (real AI intelligence) ───────── */}
       {verified.length > 0 && (
@@ -73,7 +64,7 @@ export default async function HomePage() {
                 Nexa Intelligence
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                Verified by Nexa Intelligence with real evidence from the source page.
+                Source evidence available. Confirm country restrictions before applying.
                 {pulseLine && <span className="ml-1.5 font-medium text-accent">{pulseLine}</span>}
               </p>
             </div>

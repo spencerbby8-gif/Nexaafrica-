@@ -30,17 +30,17 @@ export function JobCard({
   return (
     <Link
       href={`/role/${job.slug}`}
-      className="group block w-full max-w-full overflow-hidden rounded-lg border border-border/70 bg-card p-4 transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5"
+      className="group block h-full w-full max-w-full overflow-hidden rounded-2xl border border-border/80 bg-card p-4 transition-colors hover:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5"
     >
       <article className="flex flex-col gap-3.5">
         <div className="flex items-start gap-3">
           <CompanyAvatar name={job.company} src={job.company_logo} size={40} />
           <div className="min-w-0 flex-1">
-            <h3 className="text-[15px] font-medium leading-snug text-foreground">
+            <h3 className="text-base font-semibold leading-snug text-foreground">
               {job.title}
             </h3>
             <p className="mt-1 truncate text-sm text-muted-foreground">
-              {job.company} · {job.location ?? job.country}
+              {job.company} · {(job.location ?? job.country)?.length > 65 ? 'Multiple locations · see role' : job.location ?? job.country}
             </p>
           </div>
           <div className="flex shrink-0 flex-col items-end gap-1">

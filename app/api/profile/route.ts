@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import type { ParsedProfile } from "@/lib/profile/types"
-import { saveParsedProfile } from "@/lib/profile/queries"
+import { calculateAtsScore } from "@/lib/profile/ats"
 
 export const runtime = "nodejs"
 
@@ -22,7 +22,9 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 })
   }
 
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return NextResponse.json({error:'Invalid profile'}, {status:400})
   const b = body as Record<string, unknown>
+  if (!Array.isArray(b.skills) || !Array.isArray(b.experience) || b.experience.some(x=>!x || typeof x!=='object') || typeof b.headline!=='string' || typeof b.summary!=='string') return NextResponse.json({error:'Incomplete profile'}, {status:400})
   const headline = typeof b.headline === "string" ? b.headline.slice(0, 160).trim() : ""
   const summary = typeof b.summary === "string" ? b.summary.slice(0, 1200).trim() : ""
   const country =
@@ -57,15 +59,9 @@ export async function PATCH(req: Request) {
     .filter((e) => e.title || e.company)
     .slice(0, 12)
 
-  // Update country first (saveParsedProfile doesn't touch it).
-  await supabase.from("profiles").update({ country }).eq("id", user.id)
-
-  try {
-    await saveParsedProfile(user.id, { headline, summary, skills, experience })
-  } catch (e) {
-    console.error("[v0] saveParsedProfile failed", e)
-    return NextResponse.json({ error: "Could not save profile" }, { status: 500 })
-  }
-
+  const profile = {headline,summary,skills,experience}
+  const {score,breakdown,improvements}=calculateAtsScore(profile)
+  const {error}=await supabase.rpc('save_manual_profile',{doc:{...profile,country,score,breakdown,improvements}})
+  if(error)return NextResponse.json({error:'Could not save profile'},{status:500})
   return NextResponse.json({ ok: true })
 }

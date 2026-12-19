@@ -1,3 +1,4 @@
+import { countryRequirement } from '@/lib/eligibility-evidence'
 import { displayRange } from '@/lib/jobs/listing-labels'
 import { TrackRole } from '@/components/workspace'
 import { publication, observationLabel } from '@/lib/jobs/dates'
@@ -185,7 +186,8 @@ export function JobDetailLayout({ companyJobCount,
   const fresh = posted && isFresh(posted, 7)
   // Honest, tier-aware eligibility wording. 'explicit' = confidently welcomed;
   // 'likely' = global-remote with no restriction (hedged, not a promise).
-  const eligibilityLine =
+  const national = countryRequirement(job.description_md || '')
+  const eligibilityLine = national ? `Location requirement: ${national}` :
     job.eligibility === 'explicit'
       ? 'Africa hiring signal · confirm your country'
       : job.eligibility === 'likely'
@@ -294,6 +296,8 @@ export function JobDetailLayout({ companyJobCount,
             const effective = resolveAfricaEligibility(aiElig, job.eligibility)
             // [REGION-LOCK] Jobs the system marks as not-open-to-Africa never
             // display an open-to-Africa badge, even if AI found Africa language.
+            const lock = countryRequirement(job.description_md || '')
+            if (lock) return <span className="text-xs font-medium">Location requirement: {lock}</span>
             if (job.is_open_to_africa === false) return null
             if (effective === 'explicit') return <TrustBadge variant="verified" label="Africa hiring signal" />
             if (effective === 'likely') return <TrustBadge variant="verified" label="Likely open to Africa" />
@@ -561,7 +565,7 @@ export function JobDetailLayout({ companyJobCount,
         jobId={job.id}
         slug={job.slug}
         company={job.company}
-        openToAfrica={job.is_open_to_africa}
+        openToAfrica={job.is_open_to_africa && !national}
       />
 
       {/* Sticky mobile apply CTA */}

@@ -1,4 +1,4 @@
-import { roleRestriction } from "../eligibility-evidence";
+import { countryRequirement, roleRestriction } from "../eligibility-evidence";
 import type { fetchResearchSource } from "./public-fetch";
 export type Source = Omit<
   Awaited<ReturnType<typeof fetchResearchSource>>,
@@ -51,7 +51,7 @@ export function eligibility(text: string, employerLinked: boolean) {
     text.match(
       /(?:Available Locations?:? |Location: |#Location\\n|only considering locally based)[^.!?]{1,105}/i,
     )?.[0] ||
-    roleRestriction(text);
+    countryRequirement(text) || roleRestriction(text);
   const condition = text.match(
     /(?:authorized to work in|work authori[sz]ation required|must (?:reside|live|be based)|time ?zone overlap|hybrid schedule|on-site required)[^.!?]{0,95}/i,
   )?.[0];

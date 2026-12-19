@@ -1,3 +1,4 @@
+import { countryRequirement } from '@/lib/eligibility-evidence'
 import { publication } from '@/lib/jobs/dates'
 import { displayRange } from '@/lib/jobs/listing-labels'
 import Link from 'next/link'
@@ -109,6 +110,8 @@ export function JobCard({
             // [REGION-LOCK] A listing the system marks as not-open-to-Africa can
             // never show an open-to-Africa badge, even when the AI found Africa
             // language — the system's own flag wins.
+            const lock = countryRequirement(job.description_md || '')
+            if (lock) return <span className="text-xs font-medium">Location requirement: {lock}</span>
             if (job.is_open_to_africa === false) return null
             if (effective === 'explicit') return <TrustBadge variant="verified" label="Africa signal" />
             if (effective === 'likely') return <TrustBadge variant="verified" label="Likely open · check" />

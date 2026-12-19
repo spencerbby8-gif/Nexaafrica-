@@ -1,7 +1,7 @@
 import type { EmploymentType } from './types'
 import type { JobIntelligence } from './intelligence'
 import { evaluateLocationPolicy, AFRICA_LOCATION_RE } from './locationPolicy'
-import { roleRestriction, globalHiringEvidence, africanHiringEvidence } from './eligibility-evidence'
+import { countryRequirement, roleRestriction, globalHiringEvidence, africanHiringEvidence } from './eligibility-evidence'
 import { sha256Hex } from './sha256'
 import he from 'he'
 import { parse } from 'node-html-parser'
@@ -340,6 +340,8 @@ export function classifyEligibility(...fields: Array<string | null | undefined>)
   if (!text.trim()) return 'unknown'
   if (roleRestriction(text)) return 'restricted'
   const location = fields[0] || ''
+  const national = countryRequirement(text)
+  if (national && !(AFRICA_LOCATION_RE.test(location) && national.toLowerCase().includes(location.trim().toLowerCase()))) return 'restricted'
   if (AFRICA_LOCATION_RE.test(location) || africanHiringEvidence(text)) return 'explicit'
   const locVerdict = evaluateLocationPolicy(location, undefined, text)
   if (locVerdict.bound) return 'restricted'

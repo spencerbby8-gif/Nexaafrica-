@@ -1,3 +1,4 @@
+import { countryRequirement } from '@/lib/eligibility-evidence'
 import { AFRICA_LOCATION_RE } from '@/lib/locationPolicy'
 import type { Job } from '@/lib/types'
 import { classifyEligibility } from '@/lib/ingest/normalize'
@@ -57,5 +58,5 @@ export function isPublicJob(job: PublicCandidate, verifiedOnly = false, now = Da
   const sourceVerdict = classifyEligibility(job.location, job.title, job.description_md)
   if (sourceVerdict !== 'explicit' && sourceVerdict !== 'likely') return false
   if (isAiDisqualified(job.aiIntelligence)) return false
-  return !verifiedOnly || isVerifiedAfricaOpen(job.aiIntelligence)
+  return !verifiedOnly || (!countryRequirement(job.description_md || '') && isVerifiedAfricaOpen(job.aiIntelligence))
 }

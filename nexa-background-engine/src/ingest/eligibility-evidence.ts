@@ -2,9 +2,18 @@
 const REGION = String.raw`(?:u\.?s\.?a?\.?|united\s+states|u\.?k\.?|united\s+kingdom|canada|europe(?:an\s+union)?|eu|germany|france|spain|italy|netherlands|ireland|portugal|australia|new\s+zealand|india|singapore|japan|china|brazil|mexico)`
 // A national residence requirement does not grant continent-wide eligibility.
 const COUNTRY = String.raw`(?:Algeria|Angola|Benin|Botswana|Burkina\s+Faso|Burundi|Cabo\s+Verde|Cameroon|Central\s+African\s+Republic|Chad|Comoros|Republic\s+of\s+the\s+Congo|Democratic\s+Republic\s+of\s+the\s+Congo|Côte\s+d’Ivoire|Djibouti|Egypt|Equatorial\s+Guinea|Eritrea|Eswatini|Ethiopia|Gabon|Gambia|Ghana|Guinea|Guinea-Bissau|Kenya|Lesotho|Liberia|Libya|Madagascar|Malawi|Mali|Mauritania|Mauritius|Morocco|Mozambique|Namibia|Niger|Nigeria|Rwanda|São\s+Tomé\s+and\s+Príncipe|Senegal|Seychelles|Sierra\s+Leone|Somalia|South\s+Africa|South\s+Sudan|Sudan|Tanzania|Togo|Tunisia|Uganda|Zambia|Zimbabwe)`
-const ROLE_RESTRICTIONS = [
+const NATIONAL_LOCKS = [
   new RegExp(String.raw`\b(?:must|need\s+to|(?:are|is)\s+required\s+to)\s+(?:be\s+)?(?:currently\s+)?(?:based|located|resid(?:e|ing)|live|living)\s+(?:in|within)\s+(?:the\s+)?${COUNTRY}(?=\W|$)`, 'i'),
   new RegExp(String.raw`\b${COUNTRY}(?:[-\s]+based)?\s+(?:(?:residents?|citizens?|candidates?)\s+)?only\b`, 'i'),
+ ]
+export function countryRequirement(text: string): string | null {
+  for (const pattern of NATIONAL_LOCKS) {
+    const match = pattern.exec(text)
+    if (match) return match[0]
+  }
+  return null
+}
+const ROLE_RESTRICTIONS = [
   // A role's stated residence overrides company-wide remote culture. Do not
   // match merely working US hours or serving overseas clients.
   /\blocated\s+in\s+(?:EST|CST|PST|MST)\s+(?:or|and|\/)\s+(?:EST|CST|PST|MST)\b/i,
@@ -29,7 +38,7 @@ const AFRICAN_HIRING = /\b(?:hire|hiring|recruiting|recruit|open\s+to|accepting|
 
 export function globalHiringEvidence(text: string): string | null {
   if (/\b(?:within|in)\s+(?:your|the)\s+country\s+of\s+employment\b/i.test(text)) return null
-  if (roleRestriction(text) || /\banywhere\s+compan(?:y|ies)\b/i.test(text)) return null
+  if (countryRequirement(text) || roleRestriction(text) || /\banywhere\s+compan(?:y|ies)\b/i.test(text)) return null
   const match = GLOBAL_HIRING.exec(text)
   if (!match) return null
   const sentenceStart = Math.max(text.lastIndexOf('.', match.index), text.lastIndexOf('\n', match.index)) + 1
@@ -39,6 +48,6 @@ export function globalHiringEvidence(text: string): string | null {
 }
 
 export function africanHiringEvidence(text: string): string | null {
-  if (roleRestriction(text)) return null
+  if (countryRequirement(text) || roleRestriction(text)) return null
   return AFRICAN_HIRING.exec(text)?.[0] ?? null
 }

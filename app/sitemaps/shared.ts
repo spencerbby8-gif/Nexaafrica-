@@ -1,5 +1,5 @@
 import { createServiceClient } from '@/lib/supabase/service'
-import { publication } from '@/lib/jobs/dates'
+import { publication, olderPublication } from '@/lib/jobs/dates'
 import { sourceRecord } from '@/lib/jobs/source-record'
 import { indexable, contentDate } from '@/lib/jobs/indexing'
 import { JOB_COLUMNS } from '@/lib/jobs/columns'
@@ -58,7 +58,7 @@ async function catalogue() {
   const db = createServiceClient()
   const now = Date.now()
   const cutoff = new Date(now - 7*86400000).toISOString()
-  const urls = new Map<string, {slug:string; company:string; category:string; location:string; published:string|null; observed:string; expires:string|null; modified?:Date}>()
+  const urls = new Map<string, {slug:string; company:string; category:string; location:string; published:string|null; expires:string|null; modified?:Date}>()
   let cursor = ''
   for (;;) {
     let query = db.from('jobs').select(JOB_COLUMNS).eq('is_active',true).eq('is_remote',true)
@@ -79,7 +79,7 @@ async function catalogue() {
     for (const row of rows) {
       const j = sourceRecord(row)
       if (veto.has(j.id) || !isPublicJob(j,false,now) || !indexable(j,now)) continue
-      urls.set(j.slug,{slug:j.slug,company:j.company,category:j.category,location:j.location || '',published:publication(j,now),observed:j.last_seen_at || '',expires:j.expires_at ?? null,modified:contentDate(j,now)})
+      urls.set(j.slug,{slug:j.slug,company:j.company,category:j.category,location:j.location || '',published:publication(j,now),expires:j.expires_at ?? null,modified:contentDate(j,now)})
     }
     cursor = rows[rows.length-1].id
     if (rows.length < 100) break
@@ -101,7 +101,7 @@ export async function sitemapDiagnostics() {
       rolesLast30d: recent(30),
       rolesPublicationUnknown: rows.filter(r => !r.published).length,
       rolesExpired: rows.filter(r => r.expires && Date.parse(r.expires) <= now).length,
-      rolesOlderThan90d: rows.filter(r => Date.parse(r.observed) < now - 90 * 86400000).length,
+      rolesOlderThan90d: rows.filter(r => olderPublication(r.published, now)).length,
     },
   }
 }

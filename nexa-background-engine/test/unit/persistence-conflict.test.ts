@@ -22,7 +22,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
-  persistJobs,
+  initialReceipts, persistJobs,
   type PersistJobInput,
   type RestClient,
 } from "../../src/persistence/supabase";
@@ -246,4 +246,14 @@ describe("acknowledged writes survive follow-on failure", () => {
     await expect(persistJobs(missing, "greenhouse:cloudflare", [input(1)]))
       .rejects.toMatchObject({ acknowledged: { persisted: 1, enqueued: 0, rejected: 0 } });
   });
+});
+
+it('keeps an ordered identity receipt for duplicates, confirmed and rejected inputs',async()=>{
+  const inputs=[input(1),input(1),input(2)];
+  const receipts=initialReceipts(inputs);
+  const {client}=conflictClient({poison:['g-2']});
+  await persistJobs(client,'greenhouse:cloudflare',inputs,{receipts});
+  expect(receipts.map(r=>r.state)).toEqual(['duplicate','read_back','conflict']);
+  expect(receipts[1].queueSubmitted).toBe(true);
+  expect(receipts[1].jobId).toBeTruthy();
 });

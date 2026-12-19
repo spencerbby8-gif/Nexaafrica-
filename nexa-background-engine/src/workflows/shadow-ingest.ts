@@ -46,6 +46,7 @@ import { buildJobSlug } from "../ingest/slug";
 import { resolveSourceEntry } from "../ingest/sources-registry";
 import { reconcile } from "../persistence/reconcile";
 import { createPersistenceSink } from "../persistence/sink";
+import { initialReceipts, type Receipt } from "../persistence/supabase";
 import type { SliceDbCounters } from "../types";
 import { makeLogger } from "../lib/log";
 import { validatePreConvertedRecord, extractPreSplitItem } from "../ingest/pre-split-validate";
@@ -306,6 +307,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     let totalItems = 0;
     let totalScannedBytes = 0;
     let sliceCount = 0;
+    let receiptSteps = 0;
     // Records accepted so far, used to enforce maxRecordsPerSource across slices.
     let acceptedRecords = 0;
     let truncatedByRecordCap = false;
@@ -334,16 +336,18 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     /** Persist one slice's accepted items; merged into the step result. */
     async function persistSlice(
       items: ShadowJobResult[],
-    ): Promise<{ dbRequests?: number; db?: SliceDbCounters }> {
+    ): Promise<{ receipts?: Receipt[]; dbRequests?: number; db?: SliceDbCounters }> {
       // Keep collecting R2 evidence, but never issue more data writes after an
       // ambiguous outcome. The final audit is still attempted separately.
-      if (!sink.enabled || items.length === 0 || dbTotals.error !== null) return {};
+      if (!sink.enabled || items.length === 0) return {};
+      const receipts = initialReceipts(items);
+      if (dbTotals.error !== null) return { receipts };
       // The client enforces the configured ceiling and returns zero new counts
       // when exhausted. Never add accumulated totals back into themselves.
       sink.restoreRequests(dbRequests);
-      const r = await sink.persist(items);
+      const r = await sink.persist(items, receipts);
       return {
-        dbRequests: r.requests,
+        receipts, dbRequests: r.requests,
         db: {
           duplicates: r.dedupedInBatch,
           persisted: r.persisted,
@@ -367,7 +371,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       const sliceStepName = `scan-slice-${sliceCount}`;
       const sliceStepStart = Date.now();
 
-      const sliceResult: ShadowSliceResult = await step.do(
+      const sliceResult: ShadowSliceResult & { receipts?: Receipt[] } = await step.do(
         sliceStepName,
         retry,
         async () => {
@@ -580,6 +584,20 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
           };
         },
       );
+      const receipts = sliceResult.receipts;
+      if (receipts?.length) {
+        // A failed receipt write retries separately, never reissuing database mutations.
+        await step.do(`receipts-${sliceCount}`,retry,async()=>{
+          const key = `${SHADOW_PREFIX}/${entry.source}/${instanceId}/receipts-${sliceCount}.json`;
+          cfSubrequestsPhysical++;
+          await env.NEXA_OBJECTS!.put(key, JSON.stringify({instanceId,source:entry.source,slice:sliceCount,receipts}),{
+            httpMetadata:{contentType:'application/json'},
+          });
+          return true;
+        });
+        receiptSteps++;
+        cfSubrequestsTotal++;
+      }
       cfSubrequestsTotal += sliceResult.cfSubrequests;
       maxCfSubrequestsPerStep = Math.max(maxCfSubrequestsPerStep, sliceResult.cfSubrequests);
       stepTimings.push({ name: sliceStepName, wallMs: Date.now() - sliceStepStart });
@@ -631,7 +649,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       truncatedByRecordCap,
       totalScannedBytes,
       sliceCount,
-      totalSteps: sliceCount + 2, // fetch + slices + summary
+      totalSteps: sliceCount + receiptSteps + 2, // fetch + slices + summary
       externalSubrequests: budget.externalSubrequests,
       cfSubrequests: summaryCfSubrequests,
       cfSubrequestsPhysical: cfSubrequestsPhysical + 1,

@@ -566,7 +566,16 @@ export class PartialPersistenceError extends Error {
   }
 }
 
+export type Receipt = {
+  ordinal: number; sourceId: string; contentHash: string;
+  state: 'not_attempted' | 'unknown' | 'duplicate' | 'invalid' | 'conflict' | 'acknowledged' | 'read_back';
+  planned?: JobOutcome; jobId?: string; queueSubmitted?: boolean;
+};
+export function initialReceipts(items: Pick<PersistJobInput, 'job'|'content_hash'>[]): Receipt[] {
+  return items.map((item,ordinal)=>({ordinal, sourceId:item.job.source_id, contentHash:item.content_hash, state:'not_attempted'}));
+}
 export interface PersistOptions {
+  receipts?: Receipt[];
   /** Rows per PostgREST request. Larger = fewer subrequests, bigger payload. */
   batchSize?: number;
   nowIso?: string;
@@ -616,13 +625,16 @@ export async function persistJobs(
   });
   const existingMap = new Map(existingRows.map((r) => [r.source_id, r]));
 
-  const plans: { plan: JobWritePlan; input: PersistJobInput }[] = [];
-  for (const input of inputs) {
+  const receipts = opts.receipts ?? initialReceipts(inputs);
+  const plans: { plan: JobWritePlan; input: PersistJobInput; receipt: Receipt }[] = [];
+  for (const [index,input] of inputs.entries()) {
+    const receipt = receipts[index];
     const existing = existingMap.get(input.job.source_id) ?? null;
     try {
       const trust = trustProvider ? trustProvider(input.job) : null;
-      plans.push({ plan: buildJobWritePlan(input, existing, nowIso, trust), input });
+      plans.push({ plan: buildJobWritePlan(input, existing, nowIso, trust), input, receipt });
     } catch {
+      receipt.state = 'invalid';
       // A provider that throws for one job must not abort the slice.
       out.rejected += 1;
     }
@@ -638,6 +650,7 @@ export async function persistJobs(
   for (let i = plans.length - 1; i >= 0; i--) {
     const key = `${plans[i].plan.row.source}\u0000${plans[i].input.job.source_id}`;
     if (seenKey.has(key)) {
+      plans[i].receipt.state = 'duplicate';
       out.dedupedInBatch += 1;
       continue;
     }
@@ -716,6 +729,7 @@ export async function persistJobs(
   const writeChunk = async (chunk: typeof plans): Promise<void> => {
     if (chunk.length === 0) return;
     try {
+      for (const item of chunk) item.receipt.state = 'unknown';
       await client.upsert<{ id: string }>(
         "jobs",
         chunk.map((c) => c.plan.row as JsonPayload),
@@ -726,6 +740,8 @@ export async function persistJobs(
       // change, anything else is a refresh (the app counts all three as "inserted"
       // because its upsert returns a row; `persisted` below keeps that parity).
       for (const c of chunk) {
+        c.receipt.state = 'acknowledged';
+        c.receipt.planned = c.plan.outcome;
         out.persisted += 1;
         if (c.plan.outcome === "inserted") out.inserted += 1;
         else if (c.plan.outcome === "materially_changed") out.materiallyChanged += 1;
@@ -744,6 +760,7 @@ export async function persistJobs(
       if (chunk.length === 1 && isConflict(msg)) {
         lastWriteError = msg.slice(0, 200);
         out.rejected += 1;   // parity with the app's `rejected += 1; continue`
+        chunk[0].receipt.state = 'conflict';
         out.conflicts += 1;
         return;
       }
@@ -767,7 +784,7 @@ export async function persistJobs(
 async function finalizeQueue(
   client: RestClient,
   family: string,
-  plans: { plan: JobWritePlan; input: PersistJobInput }[],
+  plans: { plan: JobWritePlan; input: PersistJobInput; receipt: Receipt }[],
   out: PersistResult,
   nowIso: string,
   batchSize: number,
@@ -786,11 +803,13 @@ async function finalizeQueue(
 
   const queueUpserts: QueuePlan[] = [];
   const material: MaterialChangeQueuePlan[] = [];
-  for (const { plan, input } of plans) {
+  for (const { plan, input, receipt } of plans) {
     const jobId = idBySourceId.get(input.job.source_id);
     if (!jobId) {
       throw new Error("Queue lookup incomplete after acknowledged job write");
     }
+    receipt.state = 'read_back';
+    receipt.jobId = jobId;
     queueUpserts.push(buildQueueUpsert(plan, jobId));
     if (plan.materialChange) material.push(buildMaterialChangeQueue(jobId, nowIso));
   }
@@ -803,6 +822,7 @@ async function finalizeQueue(
       returnRepresentation: false,
     });
     // Acknowledged submissions, not necessarily new queue rows (ignoreDuplicates).
+    for (const item of plans.slice(i,i+batch.length)) item.receipt.queueSubmitted = true;
     out.enqueued += batch.length;
   }
   if (material.length > 0) {

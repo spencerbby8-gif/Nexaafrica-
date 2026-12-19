@@ -16,7 +16,7 @@ enabled = true
 # Run with:  wrangler dev --env dev
 # =====================================================================
 [env.dev]
-vars = { ENVIRONMENT = "development", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000" }
+vars = { ENVIRONMENT = "development", BUILD_ID = "dev-2026-12-15-1", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000", INGEST_MAX_RECORDS_PER_SOURCE = "400" }
 [[env.dev.r2_buckets]]
 binding = "NEXA_OBJECTS"
 bucket_name = "nexa-dev-objects"
@@ -48,8 +48,21 @@ class_name = "ShadowIngestWorkflow"
 # (requires CLOUDFLARE_ACCOUNT_ID and `wrangler secret put INTERNAL_API_TOKEN --env staging`)
 # =====================================================================
 [env.staging]
+# REQUIRED, and it was missing. Without a per-environment name, wrangler falls back to the
+# top-level `name = "nexa-background-engine"`, so `npm run deploy:staging` would have
+# CREATED A SECOND WORKER instead of updating the one that exists. The account has exactly
+# one script, `nexa-background-engine-staging`, and both workflows
+# (nexa-shadow-ingest, nexa-test-object-lifecycle) are registered against THAT script_name
+# (GET /accounts/{id}/workflows, read-only, 2026-12-16). Deploying under a new name would
+# have left the registered workflows pointing at the old script and silently orphaned the
+# staging pipeline. Production keeps the unqualified name (see [env.production]).
+name = "nexa-background-engine-staging"
 workers_dev = true
-vars = { ENVIRONMENT = "staging", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000" }
+# Staging is pinned to the separate nexa-staging project. Credentials are secrets.
+# Production uses wrangler.release.toml only; the default production target is inert.
+vars = { ENVIRONMENT = "staging", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000", INGEST_MAX_RECORDS_PER_SOURCE = "400", BUILD_ID = "staging-2026-12-19-fenced-2", PERSIST_TO_SUPABASE = "on", ALLOWED_SUPABASE_PROJECT_REFS = "kvqldixbjdtrdfsxbdgz", INGEST_DB_BATCH_SIZE = "50", INGEST_DB_MAX_REQUESTS = "400" }
+[env.staging.triggers]
+crons = ["41 8 * * *"]
 [[env.staging.r2_buckets]]
 binding = "NEXA_OBJECTS"
 bucket_name = "nexa-dev-objects"
@@ -72,4 +85,11 @@ class_name = "ShadowIngestWorkflow"
 # =====================================================================
 [env.production]
 workers_dev = false
+# Production carries NO Supabase variable by design — no SUPABASE_URL/PERSIST_TO_SUPABASE and
+# deliberately no ALLOWED_SUPABASE_PROJECT_REFS either. That is asserted in
+# test/unit/env-audit-parser.test.ts ("production with no R2, no workflow and no Supabase
+# variable") and enforced by scripts/audit-cloudflare-envs.mjs, because this Worker must not be
+# able to reach the production database at all. The guard therefore refuses persistence here by
+# default (code `flag_off`); if production ingestion is ever wanted, the allowlist key has to be
+# added on purpose and that gate has to be consciously rewritten.
 vars = { ENVIRONMENT = "production", SERVICE_NAME = "nexa-background-engine", LOG_LEVEL = "info", MAX_CONCURRENCY = "8", MAX_STEP_RETRIES = "3", EXECUTION_BUDGET_MS = "30000" }

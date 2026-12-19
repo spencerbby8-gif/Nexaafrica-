@@ -156,3 +156,13 @@ describe('a single source cannot write an unbounded number of records', () => {
     expect(result.error).toContain('source_not_found')
   })
 })
+
+it('assigns distinct URLs when the feed repeats a title at one company', async () => {
+  const first = job(1)
+  state.fetched = [first, { ...job(2), title: first.title }]
+  state.upserts.length = 0
+  await runOneSource('greenhouse:acme')
+  expect(state.upserts).toHaveLength(2)
+  const [base, other] = state.upserts.map(row => row.slug)
+  expect(other).toMatch(new RegExp(`^${base}-[a-z0-9]{6}$`))
+})

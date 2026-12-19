@@ -151,3 +151,5 @@ describe('verifier JSON retry — unusable fast-model output must re-route, not 
     expect(result.modelVersion).toBeTruthy()
   })
 })
+
+vi.mock('@/lib/ai/public-page', () => ({ publicPage: (url: string, init: RequestInit) => fetch(url, init) }))

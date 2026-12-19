@@ -45,6 +45,31 @@ declare global {
     MAX_CONCURRENCY?: string;
     MAX_STEP_RETRIES?: string;
     EXECUTION_BUDGET_MS?: string;
+    /** Per-source record ceiling for one ingestion run (default 400). */
+    INGEST_MAX_RECORDS_PER_SOURCE?: string;
+    /**
+     * Necessary but NOT sufficient. src/persistence/guard.ts refuses every write unless the
+     * resolved project ref also appears in ALLOWED_SUPABASE_PROJECT_REFS.
+     */
+    PERSIST_TO_SUPABASE?: string;
+    SUPABASE_URL?: string;
+    SUPABASE_SERVICE_ROLE_KEY?: string;
+    /**
+     * Fail-closed allowlist (comma-separated). Empty/absent = nothing is writable, which is
+     * the repository default for every environment. Entries are Supabase project refs, or
+     * host:port for a non-supabase.co origin.
+     */
+    ALLOWED_SUPABASE_PROJECT_REFS?: string;
+    /** Extra project refs treated as forbidden (in addition to the built-in production ref). */
+    NEXA_FORBIDDEN_SUPABASE_PROJECT_REFS?: string;
+    INGEST_DB_BATCH_SIZE?: string;
+    INGEST_DB_MAX_REQUESTS?: string;
+    /**
+     * Identifies the deployed code for this run. Must be bumped (via wrangler var
+     * or CI) on every deploy so a mid-run code swap is detectable: Workflows
+     * instances are NOT pinned to the version that created them.
+     */
+    BUILD_ID?: string;
 
     // --- Secret (set via `wrangler secret put` / `.dev.vars`) ---
     // Shared secret used to authorize internal trigger calls.

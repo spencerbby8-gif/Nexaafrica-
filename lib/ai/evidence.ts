@@ -1,3 +1,4 @@
+import { publicPage } from '@/lib/ai/public-page'
 import { createHash } from "crypto"
 import type { Job } from "@/lib/types"
 
@@ -123,10 +124,10 @@ export async function collectPageEvidence(sb: any, job: Job): Promise<{ state: E
   try {
     const c = new AbortController()
     const t = setTimeout(() => c.abort(), 8000)
-    const res = await fetch(job.apply_url, {
+    const res = await publicPage(job.apply_url, {
       headers: { "User-Agent": "Mozilla/5.0 (compatible; NexaBot/2.0; +https://v0-nexaafrica.vercel.app)", "Accept": "text/html,application/xhtml+xml" },
       signal: c.signal,
-      redirect: "follow",
+      redirect: "error",
     })
     clearTimeout(t)
     liveStatus = res.status

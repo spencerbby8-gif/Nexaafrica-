@@ -1,0 +1,30 @@
+# Explicit cutover only. No public HTTP route or shared staging resources.
+name = "nexa-background-engine-production"
+main = "src/index.ts"
+compatibility_date = "2026-12-13"
+workers_dev = false
+preview_urls = false
+[observability]
+enabled = true
+[vars]
+ENVIRONMENT = "production"
+BUILD_ID = "production-2026-12-19-fenced-2"
+SERVICE_NAME = "nexa-background-engine"
+LOG_LEVEL = "info"
+MAX_CONCURRENCY = "3"
+MAX_STEP_RETRIES = "3"
+EXECUTION_BUDGET_MS = "30000"
+INGEST_MAX_RECORDS_PER_SOURCE = "100"
+INGEST_DB_BATCH_SIZE = "25"
+INGEST_DB_MAX_REQUESTS = "300"
+PERSIST_TO_SUPABASE = "on"
+ALLOWED_SUPABASE_PROJECT_REFS = "ydjnobnddcevbwytdvyw"
+[[r2_buckets]]
+binding = "NEXA_OBJECTS"
+bucket_name = "nexa-production-objects"
+[[workflows]]
+name = "nexa-production-ingest"
+binding = "NEXA_SHADOW_WORKFLOW"
+class_name = "ShadowIngestWorkflow"
+[triggers]
+crons = ["17 * * * *"]

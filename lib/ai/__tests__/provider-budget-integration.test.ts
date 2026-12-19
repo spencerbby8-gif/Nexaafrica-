@@ -33,7 +33,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
-  transportCalls: 0,
+  transportCalls: 0, reservations: 0, deny: false,
   queueUpdates: [] as any[],
   traces: [] as any[],
 }))
@@ -111,7 +111,7 @@ vi.mock('@/lib/supabase/service', () => {
           select: async () => {
             state.queueUpdates.push({ table, patch })
             const claimed =
-              table === 'ai_processing_queue' && patch?.status === 'processing'
+              table === 'ai_processing_queue'
                 ? [{ id: 'claimed' }]
                 : null
             return { data: claimed, error: null }
@@ -147,7 +147,11 @@ vi.mock('@/lib/supabase/service', () => {
   return {
     createServiceClient: () => ({
       from: (t: string) => makeQuery(t),
-      rpc: async () => ({ data: null, error: null }),
+      rpc: async (name: string, args: any) => {
+        if (name !== 'reserve_queue_request') return { data: null, error: null }
+        state.reservations++
+        return { data: state.deny ? null : args.p_request_id, error: null }
+      },
     }),
   }
 })
@@ -208,6 +212,8 @@ function buildJob() {
 }
 
 beforeEach(() => {
+  state.reservations = 0
+  state.deny = false
   state.transportCalls = 0
   state.queueUpdates.length = 0
   state.traces.length = 0
@@ -248,6 +254,7 @@ describe('processAIQueue installs the provider budget before workers start', () 
     await processAIQueue(1, { budget, maintenance: false })
     expect(activeProviderBudget()).toBeNull() // scope is not leaked to the caller
     expect(state.transportCalls).toBeGreaterThan(0)
+    expect(state.reservations).toBe(state.transportCalls)
     expect(state.transportCalls).toBeLessThanOrEqual(5)
     expect(budget.snapshot().spent).toBe(state.transportCalls)
   })
@@ -307,4 +314,17 @@ describe('processAIQueue installs the provider budget before workers start', () 
     expect(budget.snapshot().spent).toBe(state.transportCalls)
     expect(result.deferred).toBe(0)
   })
+  it('never spends on an unconfirmed database reservation', async () => {
+    buildQueue(1)
+    state.deny = true
+    const budget = new ProviderBudget(5)
+    const result = await processAIQueue(1, { budget, maintenance: false })
+    expect(result.failed).toBe(0)
+    expect(result.deferred).toBe(1)
+    expect(state.reservations).toBeGreaterThan(0)
+    expect(state.transportCalls).toBe(0)
+    expect(budget.spent).toBe(0)
+  })
 })
+
+vi.mock('@/lib/ai/public-page', () => ({ publicPage: (url: string, init: RequestInit) => fetch(url, init) }))

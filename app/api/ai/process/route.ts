@@ -1,3 +1,4 @@
+import { dueQueueFilter, hasAttemptsLeft } from '@/lib/ai/queue-eligibility'
 import { NextResponse } from 'next/server'
 import { processAIQueue } from '@/lib/ai/engine'
 import { runDeactivateStale } from '@/lib/jobs/deactivateStale'
@@ -229,8 +230,8 @@ export async function POST(req: Request) {
     const supabase = createServiceClient()
     const { data, error } = await supabase
       .from('ai_processing_queue')
-      .select('job_id')
-      .eq('status', 'pending')
+      .select('job_id,attempts,max_attempts')
+      .or(dueQueueFilter())
       .in('job_id', target.jobIds)
     if (error) {
       return NextResponse.json(
@@ -238,7 +239,7 @@ export async function POST(req: Request) {
         { status: 503 },
       )
     }
-    const pendingIds = new Set(((data ?? []) as any[]).map((r) => String(r.job_id).toLowerCase()))
+    const pendingIds = new Set((data ?? []).filter(hasAttemptsLeft).map((r) => String(r.job_id).toLowerCase()))
     const missing = target.jobIds.filter((id) => !pendingIds.has(id))
     targetPreflight = { jobIds: target.jobIds, pending: pendingIds.size, missing }
     if (pendingIds.size === 0) {
@@ -246,7 +247,7 @@ export async function POST(req: Request) {
         {
           error: 'target_not_pending',
           message:
-            'None of the requested jobs has a pending queue row, so nothing was processed. Queue the job for re-verification first; this route never substitutes a different job.',
+            'None of the requested jobs has a due queue row with attempts remaining, so nothing was processed. Queue the job for re-verification first; this route never substitutes a different job.',
           nothingProcessed: true,
           target: targetPreflight,
         },
@@ -255,23 +256,11 @@ export async function POST(req: Request) {
     }
   }
 
-  // ── Live model truth sync (chained drain head only) ──────────────
-  // Bounded runs skip this: discovery + verification is itself a burst of model
-  // calls, and a bounded recovery step must spend its budget on the queue.
-  let modelSync: unknown = null
+  // Model discovery performs separate inference probes. It is an explicit
+  // operation at /api/models/discover, never a side effect of a queue link.
+  const modelSync = { skipped: true, reason: 'separate operation' }
   let companyIntel: unknown = null
   let sourceIntel: unknown = null
-  if (plan.chain && chainDepth === 0 && !targeted) {
-    try {
-      const { syncLiveModelRegistry } = await import('@/lib/ai/model-sync')
-      modelSync = await syncLiveModelRegistry({
-        force: url.searchParams.get('discover') === '1',
-        budgetMs: Math.max(80_000, Math.min(200_000, Number(process.env.MODEL_SYNC_BUDGET_MS) || 140_000)),
-      })
-    } catch (e) {
-      modelSync = { error: (e instanceof Error ? e.message : String(e)).slice(0, 300) }
-    }
-  }
 
   const started = Date.now()
   // maintenance is opt-in at the engine AND gated here: recovery runs must not
@@ -353,7 +342,10 @@ export async function POST(req: Request) {
       cooldownWaited = true
     }
     try {
-      const nextUrl = new URL(req.url)
+      const host = process.env.VERCEL_URL
+      if (!host || !/^[a-z0-9-]+\.vercel\.app$/i.test(host)) throw new Error('No trusted chain origin')
+      const nextUrl = new URL('/api/ai/process', `https://${host}`)
+      nextUrl.search = url.search
       nextUrl.searchParams.set('batch', String(plan.batch))
       nextUrl.searchParams.set('chain', 'true')
       nextUrl.searchParams.set('chainDepth', String(chainDepth + 1))
@@ -373,13 +365,14 @@ export async function POST(req: Request) {
       const auth = req.headers.get('authorization') ?? ''
       const ctrl = new AbortController()
       const t = setTimeout(() => ctrl.abort(), 4000)
-      await fetch(nextUrl.toString(), {
+      const response = await fetch(nextUrl.toString(), {
+        redirect: 'error',
         method: 'POST',
         headers: { authorization: auth },
         signal: ctrl.signal,
       }).catch(() => {})
       clearTimeout(t)
-      chained = true
+      chained = response?.ok === true
     } catch {}
   }
 

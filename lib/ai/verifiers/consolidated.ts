@@ -1,3 +1,4 @@
+import { publicPage } from '@/lib/ai/public-page'
 import { roleRestriction, africanHiringEvidence, globalHiringEvidence } from '@/lib/eligibility-evidence'
 import { evaluateLocationPolicy, AFRICA_LOCATION_RE } from '@/lib/locationPolicy'
 import type { Job } from "@/lib/types"
@@ -50,11 +51,11 @@ async function probeLiveness(url: string, timeoutMs = 6000): Promise<number | nu
   try {
     const c = new AbortController()
     const t = setTimeout(() => c.abort(), timeoutMs)
-    const res = await fetch(url, {
+    const res = await publicPage(url, {
       method: "GET",
       headers: { "User-Agent": "Mozilla/5.0 (compatible; NexaBot/2.0; +https://v0-nexaafrica.vercel.app)" },
       signal: c.signal,
-      redirect: "follow",
+      redirect: "error",
     })
     clearTimeout(t)
     return res.status
@@ -88,14 +89,14 @@ async function fetchJobPage(url: string, job: Job): Promise<{ text: string; stat
     try {
       const c = new AbortController()
       const t = setTimeout(() => c.abort(), 8000 + attempt * 4000)
-      const res = await fetch(url, {
+      const res = await publicPage(url, {
         headers: {
           "User-Agent": "Mozilla/5.0 (compatible; NexaBot/2.0; +https://nexaafrica.vercel.app)",
           "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
           "Accept-Language": "en-US,en;q=0.5",
         },
         signal: c.signal,
-        redirect: "follow",
+        redirect: "error",
       })
       clearTimeout(t)
       if (res.ok) {
@@ -134,9 +135,9 @@ async function fetchCompanyPage(job: Job): Promise<string> {
           try {
             const c2 = new AbortController()
             const t2 = setTimeout(() => c2.abort(), 5000)
-            const r2 = await fetch(`https://${slug}${tld}/careers`, {
+            const r2 = await publicPage(`https://${slug}${tld}/careers`, {
               headers: { "User-Agent": "Mozilla/5.0 (compatible; NexaBot/2.0; +https://v0-nexaafrica.vercel.app)" },
-              signal: c2.signal, redirect: "follow",
+              signal: c2.signal, redirect: "error",
             })
             clearTimeout(t2)
             if (r2.ok) {
@@ -157,9 +158,9 @@ async function fetchCompanyPage(job: Job): Promise<string> {
         const boardRoot = segs.length > 0 ? `${applyUrl.origin}/${segs[0]}` : applyUrl.origin
         const c3 = new AbortController()
         const t3 = setTimeout(() => c3.abort(), 5000)
-        const r3 = await fetch(boardRoot, {
+        const r3 = await publicPage(boardRoot, {
           headers: { "User-Agent": "Mozilla/5.0 (compatible; NexaBot/2.0; +https://v0-nexaafrica.vercel.app)" },
-          signal: c3.signal, redirect: "follow",
+          signal: c3.signal, redirect: "error",
         })
         clearTimeout(t3)
         if (r3.ok) {
@@ -176,13 +177,13 @@ async function fetchCompanyPage(job: Job): Promise<string> {
     const companyUrl = `https://${domain}`
     const c = new AbortController()
     const t = setTimeout(() => c.abort(), 6000)
-    const res = await fetch(companyUrl, {
+    const res = await publicPage(companyUrl, {
       headers: {
         "User-Agent": "Mozilla/5.0 (compatible; NexaBot/2.0; +https://nexaafrica.vercel.app)",
         "Accept": "text/html",
       },
       signal: c.signal,
-      redirect: "follow",
+      redirect: "error",
     })
     clearTimeout(t)
     if (res.ok) {
@@ -659,7 +660,7 @@ export async function extractWithSingleAI(
             retryCount: 1, durationMs: gw2.response.latencyMs,
           })
         }
-      } catch (e: any) { if (e?.diag && Array.isArray(e.diag)) for (const d of e.diag) diags.push(d) }
+      } catch (e: any) { if (e?.name === 'ProviderBudgetError' || e?.name === 'PilotBudgetError') throw e; if (e?.diag && Array.isArray(e.diag)) for (const d of e.diag) diags.push(d) }
     }
 
     if (parsed) {
@@ -672,7 +673,7 @@ export async function extractWithSingleAI(
       aiSupplied.salary = aiResp.salary_min != null || aiResp.salary_max != null
       aiSupplied.company = aiResp.company_legitimacy !== "unknown"
     }
-  } catch (e: any) { if (e?.diag && Array.isArray(e.diag)) for (const d of e.diag) diags.push(d) }
+  } catch (e: any) { if (e?.name === 'ProviderBudgetError' || e?.name === 'PilotBudgetError') throw e; if (e?.diag && Array.isArray(e.diag)) for (const d of e.diag) diags.push(d) }
 
   // Normalize confidence values: AI models return either 0-1 (fractional)
   // or 0-100 scale.  If all confidence fields are ≤ 1.0 and at least one

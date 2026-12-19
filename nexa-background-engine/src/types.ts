@@ -87,6 +87,38 @@ export interface ShadowSliceResult {
   itemBytes: number;
   /** Cloudflare-service subrequests performed in this slice step (deterministic, counted after step success). */
   cfSubrequests: number;
+  /** True when this slice dropped items because `maxRecordsPerSource` was reached. */
+  capReached: boolean;
+  /** PostgREST requests issued by this slice (external subrequests, not CF-service). */
+  dbRequests?: number;
+  /** Per-slice persistence accounting; absent when persistence is disabled. */
+  db?: SliceDbCounters;
+}
+
+export interface SliceDbCounters {
+  persisted: number;
+  inserted: number;
+  refreshed: number;
+  materiallyChanged: number;
+  rejected: number;
+  enqueued: number;
+  error: string | null;
+}
+
+export interface RunDbSummary {
+  enabled: boolean;
+  reason: string;
+  requests: number;
+  persisted: number;
+  inserted: number;
+  refreshed: number;
+  materiallyChanged: number;
+  rejected: number;
+  enqueued: number;
+  /** True when the ingest_runs audit row was written by this run. */
+  runRecorded: boolean;
+  /** First error seen, if any; a run with an error is NOT a silent success. */
+  error: string | null;
 }
 
 export interface ShadowIngestResult {
@@ -96,6 +128,22 @@ export interface ShadowIngestResult {
   instanceId: string;
   /** Total NormalizedJobs produced across all slices. */
   totalItems: number;
+  /** The `maxRecordsPerSource` ceiling that applied to this run. */
+  recordsCap?: number;
+  /** True when records were dropped because the run hit `recordsCap`. */
+  truncatedByRecordCap?: boolean;
+  /** Wrangler var BUILD_ID at the time the summary was produced. */
+  buildId?: string;
+  /** BUILD_ID observed when the run's fetch step completed. */
+  startBuildId?: string;
+  /**
+   * True when a deploy swapped the Worker code underneath this instance mid-run.
+   * Cloudflare Workflows are not version-pinned, so counters from such a run are
+   * a mixture of two code versions and must not be used as evidence.
+   */
+  codeChangedMidRun?: boolean;
+  /** Supabase write summary; absent on a run that predates the integration. */
+  supabase?: RunDbSummary;
   /** Total raw payload bytes scanned. */
   totalScannedBytes: number;
   /** Number of scan slice steps executed. */

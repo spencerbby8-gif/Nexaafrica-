@@ -115,7 +115,7 @@ vi.mock('@/lib/supabase/service', () => {
             const claiming = table === 'ai_processing_queue' && patch?.status === 'processing'
             if (!claiming) {
               state.updates.push({ table, id: idFilter ?? '', patch })
-              return { data: null, error: null }
+              return { data: [{ id: idFilter }], error: null }
             }
             const row = queue().find((r) => r.id === idFilter)
             if (!row) return { data: [], error: null }
@@ -150,7 +150,7 @@ vi.mock('@/lib/supabase/service', () => {
   return {
     createServiceClient: () => ({
       from: (t: string) => makeQuery(t),
-      rpc: async () => ({ data: null, error: null }),
+      rpc: async (name: string, args: any) => ({ data: name === 'reserve_queue_request' ? args.p_request_id : null, error: null }),
     }),
   }
 })
@@ -411,3 +411,5 @@ describe('a single-target budget is sufficient and safe', () => {
     expect(state.claimedJobIds).toEqual([])
   })
 })
+
+vi.mock('@/lib/ai/public-page', () => ({ publicPage: (url: string, init: RequestInit) => fetch(url, init) }))

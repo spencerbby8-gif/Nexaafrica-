@@ -1,3 +1,4 @@
+import { publicPage } from '@/lib/ai/public-page'
 import type { Job } from "@/lib/types"
 import { cleanDescription } from "@/lib/cleanDescription"
 import { aiGateway } from "../gateway"
@@ -32,7 +33,7 @@ export async function verifySalaryAI(job: Job) {
   try {
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 10000)
-    const res = await fetch(job.apply_url, { headers: { "User-Agent": "Nexa Verifier Salary" }, signal: controller.signal })
+    const res = await publicPage(job.apply_url, { headers: { "User-Agent": "Nexa Verifier Salary" }, signal: controller.signal })
     clearTimeout(timeout)
     if (res.ok) {
       const html = await res.text()

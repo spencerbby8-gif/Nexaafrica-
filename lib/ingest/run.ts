@@ -1,5 +1,5 @@
 import { createServiceClient } from '@/lib/supabase/service'
-import { buildJobSlug } from '@/lib/slug'
+import { buildJobSlug, resolveSlugs, slugOwnershipKey } from '@/lib/slug'
 import { INGEST_SOURCES, type IngestSource } from '@/lib/ingest/companies'
 import { REMOTE_BOARD_SOURCES, type RemoteBoardSource } from '@/lib/ingest/remoteBoards'
 import { fetchAshby } from '@/lib/ingest/sources/ashby'
@@ -129,6 +129,40 @@ async function fetchOne(s: IngestSource): Promise<NormalizedJob[]> {
   }
 }
 
+// Keep identity reads bounded by the same cap as writes. Never treat a failed
+// ownership lookup as an empty database: that could rewrite a published URL.
+async function prepareWrites(db: ReturnType<typeof createServiceClient>, fetched: NormalizedJob[]) {
+  const jobs = fetched.slice(0, INGEST_MAX_RECORDS_PER_SOURCE)
+  const existingMap = new Map<string, {
+    id: string; first_seen_at: string | null; refresh_count: number | null; content_hash: string | null
+  }>()
+  const published = new Map<string, string>()
+  const owners = new Map<string, string>()
+  for (const source of new Set(jobs.map(job => job.source))) {
+    const ids = jobs.filter(job => job.source === source).map(job => job.source_id).filter(Boolean)
+    for (let i = 0; i < ids.length; i += 100) {
+      const { data, error } = await db.from('jobs')
+        .select('source_id, slug, id, first_seen_at, refresh_count, content_hash')
+        .eq('source', source).in('source_id', ids.slice(i, i + 100))
+      if (error) throw error
+      for (const row of data ?? []) {
+        const key = slugOwnershipKey(source, row.source_id)
+        existingMap.set(key, row)
+        published.set(key, row.slug)
+      }
+    }
+  }
+  const bases = [...new Set(jobs.map(j => buildJobSlug(j.title, j.company, j.country)))]
+  // Each base can reach 242 characters; keep PostgREST URLs below 8 KiB.
+  for (let i = 0; i < bases.length; i += 25) {
+    const { data, error } = await db.from('jobs').select('slug, source, source_id')
+      .in('slug', bases.slice(i, i + 25))
+    if (error) throw error
+    for (const row of data ?? []) owners.set(row.slug, slugOwnershipKey(row.source, row.source_id))
+  }
+  return { existingMap, slugs: resolveSlugs(jobs, owners, published) }
+}
+
 /**
  * Run a single source: fetch, validate, upsert. Always records a row in
  * ingest_runs whether successful or failed. Errors from one source NEVER
@@ -156,27 +190,8 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
     const jobs = await fetchOneWithRetry(s)
     result.fetched = jobs.length
 
-    // Batch fetch existing jobs for this source to avoid N+1 + cross-source duplicate detection by apply_url
-    const sourceIds = jobs.map(j => j.source_id).filter(Boolean) as string[]
-    const existingMap = new Map<string, { id: string; first_seen_at: string | null; refresh_count: number | null; content_hash: string | null; has_jai: boolean }>()
-    const duplicateUrlMap = new Map<string, string>() // apply_url -> existing id from different source
-
-    if (sourceIds.length > 0) {
-      try {
-        const chunkSize = 100
-        for (let i = 0; i < sourceIds.length; i += chunkSize) {
-          const chunk = sourceIds.slice(i, i + chunkSize)
-          const { data } = await supabase
-            .from('jobs')
-            .select('source_id, id, first_seen_at, refresh_count, content_hash')
-            .eq('source', s.ats)
-            .in('source_id', chunk)
-          for (const row of (data || []) as any[]) {
-            existingMap.set(row.source_id, { id: row.id, first_seen_at: row.first_seen_at, refresh_count: row.refresh_count, content_hash: row.content_hash ?? null, has_jai: false })
-          }
-        }
-      } catch {}
-    }
+    const { existingMap, slugs } = await prepareWrites(supabase, jobs)
+    const duplicateUrlMap = new Map<string, string>()
 
     // Cross-source duplicate detection by apply_url (prevent same job from different ATS)
     try {
@@ -275,9 +290,9 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
         console.log(`[v0][ingest-audit] ${warning}`)
       }
       const intel = enrichIntelligence(job)
-      const slug = buildJobSlug(job.title, job.company, job.country)
+      const slug = slugs.get(loopCount - 1)!
 
-      const existing = existingMap.get(job.source_id) || null
+      const existing = existingMap.get(slugOwnershipKey(job.source, job.source_id)) || null
       const nowIso = new Date().toISOString()
       // [PHASE-4D] Content fingerprint for material-change detection.
       const newContentHash = computeContentHash({
@@ -566,25 +581,7 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
     const jobs = await fetchRemoteBoardWithRetry(source as any)
     result.fetched = jobs.length
 
-    // Batch existing lookup for dedup across all connectors (by source_id AND by apply_url hash for cross-source dedup)
-    const sourceIds = jobs.map(j => j.source_id).filter(Boolean) as string[]
-    const existingMap = new Map<string, { id: string; first_seen_at: string | null; refresh_count: number | null; content_hash: string | null; has_jai: boolean }>()
-    if (sourceIds.length > 0) {
-      try {
-        const chunkSize = 100
-        for (let i = 0; i < sourceIds.length; i += chunkSize) {
-          const chunk = sourceIds.slice(i, i + chunkSize)
-          const { data } = await supabase
-            .from('jobs')
-            .select('source_id, id, first_seen_at, refresh_count, content_hash')
-            .eq('source', source.id.split(':')[0])
-            .in('source_id', chunk)
-          for (const row of (data || []) as any[]) {
-            existingMap.set(row.source_id, { id: row.id, first_seen_at: row.first_seen_at, refresh_count: row.refresh_count, content_hash: row.content_hash ?? null, has_jai: false })
-          }
-        }
-      } catch {}
-    }
+    const { existingMap, slugs } = await prepareWrites(supabase, jobs)
 
     // Cross-source duplicate detection by apply_url
     const applyUrls = jobs.map(j => j.apply_url).filter(Boolean)
@@ -666,8 +663,8 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
       }
 
       const intel = enrichIntelligence(job)
-      const slug = buildJobSlug(job.title, job.company, job.country)
-      const existing = existingMap.get(job.source_id) || null
+      const slug = slugs.get(boardLoopCount - 1)!
+      const existing = existingMap.get(slugOwnershipKey(job.source, job.source_id)) || null
       const nowIso = new Date().toISOString()
       // [PHASE-4D] Content fingerprint for material-change detection.
       const newContentHash = computeContentHash({

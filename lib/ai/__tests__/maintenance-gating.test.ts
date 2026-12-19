@@ -63,7 +63,7 @@ vi.mock('@/lib/supabase/service', () => {
 
 import { processAIQueue } from '@/lib/ai/engine'
 
-const MAINTENANCE_RPCS = ['requeue_orphan_ai', 'requeue_stale_ai']
+const MAINTENANCE_RPCS = ['reset_stuck_ai_queue', 'requeue_orphan_ai', 'requeue_stale_ai']
 
 beforeEach(() => {
   state.rpcCalls.length = 0
@@ -99,7 +99,8 @@ describe('queue maintenance is opt-in', () => {
     await processAIQueue(5, { maintenance: true })
     // Both the orphan requeue and the stale re-verification fire.
     expect(maintenanceCalls()).toContain('requeue_orphan_ai')
-    expect(state.stuckResetUpdates).toBeGreaterThan(0)
+    expect(state.rpcCalls).toContain('reset_stuck_ai_queue')
+    expect(state.stuckResetUpdates).toBe(0)
   })
 })
 

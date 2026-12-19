@@ -79,7 +79,6 @@ export async function getCategory(slug: string): Promise<Category | null> {
     .from('categories')
     .select('slug, title, description')
     .eq('slug', slug)
-    .eq('is_active', true)
     .maybeSingle()
   if (error) {
     console.error('[v0] getCategory error', error.message)

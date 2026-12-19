@@ -1,3 +1,4 @@
+import { AFRICA_LOCATION_RE } from '@/lib/locationPolicy'
 import type { Job } from '@/lib/types'
 import { classifyEligibility } from '@/lib/ingest/normalize'
 import { isVerifiedAfricaOpen } from '@/lib/ai/verified'
@@ -38,6 +39,16 @@ type PublicCandidate = Job & {
  * decides. A missing intelligence row behaves the same way.
  */
 export function isPublicJob(job: PublicCandidate, verifiedOnly = false, now = Date.now()): boolean {
+  if (job.duplicate_of || /^(rejected|suppressed|removed|closed|blocked)$/i.test(job.moderation_status || '')) return false
+  const seen = Date.parse(job.last_seen_at || '')
+  if (seen > now || (job.expires_at && !Number.isFinite(Date.parse(job.expires_at)))) return false
+  // Capped rotating feeds cannot prove removal. Withdraw from discovery after
+  // two weeks without an observation; never deactivate the row on fetch error.
+  if (['himalayas','weworkremotely','remoteok','remotive','greenhouse'].includes(job.source || '') && now - seen > 14 * 86400000) return false
+  const location = job.location?.trim() || ''
+  if (job.source === 'weworkremotely' && location === 'Worldwide' && !job.expires_at) return false // legacy RSS adapter erased region
+  if (job.source === 'himalayas' && location && !AFRICA_LOCATION_RE.test(location) && !/^(worldwide|global|anywhere|emea)$/i.test(location)) return false
+  if (/^(?:usa?|united states|asia|latin america|canada|europe|uk|australia)(?: only)?$/i.test(location)) return false
   if (job.is_active !== true || job.is_remote !== true || job.is_flagged === true) return false
   if (job.expires_at && new Date(job.expires_at).getTime() <= now) return false
   if (!isWithinVisibilityWindow(job.last_seen_at, now)) return false

@@ -57,6 +57,8 @@ export interface Job {
   // Trust Engine + ingestion metadata (optional, not always selected)
   source?: string | null
   source_id?: string | null
+  materially_changed_at?: string | null
+  moderation_status?: string | null
   last_seen_at?: string | null
   is_active?: boolean | null
   trust_score?: number | null

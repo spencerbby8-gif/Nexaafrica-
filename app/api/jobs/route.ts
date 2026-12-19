@@ -26,7 +26,7 @@ export async function GET(request: NextRequest) {
       { status: 400 },
     )
   try {
-    return NextResponse.json(await getPublicJobsPage(filters, cursor))
+    return NextResponse.json(await getPublicJobsPage(filters, cursor), {headers: {'Cache-Control': 'private, max-age=0, must-revalidate'}})
   } catch {
     return NextResponse.json({ error: 'Unable to load jobs' }, { status: 503 })
   }

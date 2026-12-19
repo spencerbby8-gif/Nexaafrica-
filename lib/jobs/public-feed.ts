@@ -1,4 +1,6 @@
 import 'server-only'
+import { sourceRecord } from './source-record'
+import { publication } from './dates'
 import { truthVeto } from '@/lib/research/truth-query'
 import { createClient } from '@/lib/supabase/server'
 import {
@@ -55,8 +57,6 @@ export async function getPublicJobsPage(
     if (filters.category) query = query.eq('category', filters.category)
     if (filters.country)
       query = query.ilike('country', filters.country.replace(/[%_*\\]/g, ' '))
-    if (filters.employmentType)
-      query = query.eq('employment_type', filters.employmentType)
     if (filters.usdOnly)
       query = query.or(
         'salary_currency.eq.USD,and(salary_currency.is.null,salary_range.ilike.%USD%)',
@@ -106,12 +106,15 @@ export async function getPublicJobsPage(
       const row = rows[i]
       anchor = { posted_at: row.posted_at, id: row.id }
       const job = {
-        ...row,
+        ...sourceRecord(row),
         aiIntelligence: aiMap.get(row.id) || null,
         _queueStatus: queueStatus.get(row.id) || null,
         _queueError: queueError.get(row.id) || null,
         is_stale: isStaleListing(row.last_seen_at),
       }
+      if (filters.employmentType && job.employment_type !== filters.employmentType) continue
+      if (filters.freshDays && filters.freshDays > 0 &&
+          !(Date.parse(publication(job) || '') >= Date.now() - filters.freshDays * 86400000)) continue
       if (
         filters.level &&
         !row.title

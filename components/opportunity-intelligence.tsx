@@ -59,7 +59,7 @@ function africaFitLabel(elig: string | null | undefined, fallbackElig?: string |
   const effective = resolveAfricaEligibility(elig, fallbackElig)
   switch (effective) {
     case 'explicit':
-      return { label: 'Explicitly open to Africa', tone: 'positive' }
+      return { label: 'Africa hiring signal', tone: 'positive' }
     case 'likely':
       return { label: 'Likely open to Africa', tone: 'caution' }
     case 'restricted':
@@ -239,7 +239,7 @@ function EvidenceQuote({ text, url, allowLink = true }: { text?: string | null; 
       {url && !allowLink && (
         <>
           {' '}
-          <span className="not-italic text-[10px] text-muted-foreground/60">source verified</span>
+          <span className="not-italic text-[10px] text-muted-foreground/60">source excerpt</span>
         </>
       )}
     </blockquote>
@@ -264,7 +264,7 @@ export function OpportunityIntelligenceSummary({ intelligence, job, matchReasons
 
   if (!hasAI || degraded) {
     const badgeColor = state.status === 'failed' ? 'border-red-500/20 bg-red-500/10 text-red-600' : 'border-amber-500/20 bg-amber-500/10 text-amber-600'
-    const msg = state.status === 'failed' ? 'Intelligence unavailable — processing failed' : state.label === 'Not verified' ? 'No verified intelligence for this listing' : degraded ? 'AI verification pending — showing feed data only' : 'Intelligence pending — our verifier is checking this role'
+    const msg = state.status === 'failed' ? 'Intelligence unavailable — processing failed' : state.label === 'Not verified' ? 'No verified intelligence for this listing' : degraded ? 'Showing source data only' : 'Feed data only · review the source before applying'
     return (
       <div className="mt-2.5 rounded-md border border-border/60 bg-secondary/30 px-2.5 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
@@ -282,7 +282,7 @@ export function OpportunityIntelligenceSummary({ intelligence, job, matchReasons
           <li className="flex gap-1.5"><GraduationCap className="mt-[1px] h-3 w-3 shrink-0 text-muted-foreground" aria-hidden /><span className="text-muted-foreground">{exp} {requiredSkills.length ? `• ${requiredSkills.join(', ')}` : ''}</span></li>
         </ul>
         <p className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-          <span className={'h-1.5 w-1.5 rounded-full ' + (state.status === 'pending' ? 'animate-pulse bg-amber-500' : 'bg-red-400')} aria-hidden />
+          <span className={'h-1.5 w-1.5 rounded-full ' + (state.status === 'pending' ? 'bg-amber-500' : 'bg-red-400')} aria-hidden />
           {msg}
         </p>
         {matchReasons && matchReasons.length > 0 && (
@@ -302,7 +302,7 @@ export function OpportunityIntelligenceSummary({ intelligence, job, matchReasons
           Opportunity Intelligence
         </p>
         <span className={`text-[10px] ${isHigh ? 'text-accent' : 'text-muted-foreground'}`}>{state.status === 'degraded' ? 'Degraded • ' : ''}
-          {overall}% confidence • {intelligence.last_verified_at ? new Date(intelligence.last_verified_at).toLocaleDateString() : 'recently verified'}
+          {overall}% confidence • {intelligence.last_verified_at ? new Date(intelligence.last_verified_at).toLocaleDateString() : 'verification date unknown'}
         </span>
       </div>
       <ul className="mt-2 grid gap-1.5 text-[11px] leading-snug">
@@ -357,7 +357,7 @@ export function OpportunityIntelligencePanel({ intelligence, job, matchReasons, 
           <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${overallConf >= 70 ? 'border-green-500/20 bg-green-500/10 text-green-700 dark:text-green-300' : overallConf >= 40 ? 'border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'border-border bg-secondary text-muted-foreground'}`}>
             {(hasAI && overallConf > 0) ? `${overallConf}% overall confidence` : 'Pending – using feed fallback'}
           </span>
-          {intelligence?.last_verified_at && <span className="text-[11px] text-muted-foreground">{hasAIReasoning(intelligence) ? 'AI-verified' : 'Auto-estimated'} · {new Date(intelligence.last_verified_at).toLocaleDateString()}</span>}
+          {intelligence?.last_verified_at && <span className="text-[11px] text-muted-foreground">{hasAIReasoning(intelligence) ? 'AI assessment' : 'Auto-estimated'} · {new Date(intelligence.last_verified_at).toLocaleDateString()}</span>}
         </div>
       </header>
 

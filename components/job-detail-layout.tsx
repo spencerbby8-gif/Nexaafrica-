@@ -1,5 +1,6 @@
 import { displayRange } from '@/lib/jobs/listing-labels'
 import { TrackRole } from '@/components/workspace'
+import { publication, observationLabel } from '@/lib/jobs/dates'
 import { LocationList } from '@/components/location-list'
 import { companyToSlug } from '@/lib/companies'
 import Link from 'next/link'
@@ -180,7 +181,8 @@ export function JobDetailLayout({ companyJobCount,
   } catch { /* Missing destination is not proof of verification. */ }
   const employment = employmentLabel(job.employment_type)
   // Freshness + posted label derive from the real provider posting date.
-  const fresh = isFresh(job.posted_at, 7)
+  const posted = publication(job)
+  const fresh = posted && isFresh(posted, 7)
   // Honest, tier-aware eligibility wording. 'explicit' = confidently welcomed;
   // 'likely' = global-remote with no restriction (hedged, not a promise).
   const eligibilityLine =
@@ -269,7 +271,12 @@ export function JobDetailLayout({ companyJobCount,
           </li>
           <li className="flex items-center gap-2">
             <Clock className="h-3.5 w-3.5" aria-hidden />
-            {postedLabel(job.posted_at)}
+            {posted ? `Posted ${posted.slice(0,10)}` : 'Original posting date unknown'}
+          </li>
+          <li>{job.source || 'Source unknown'} · {observationLabel(job.last_seen_at)}</li>
+          {job.materially_changed_at && <li>Content updated {job.materially_changed_at.slice(0,10)}</li>}
+          {job.expires_at && <li>Source deadline {job.expires_at.slice(0,10)}</li>}
+          <li>Confirm current availability at the application destination.
           </li>
           {((aiIntelligence as any)?.country_restrictions?.length ?? 0) > 0 && (
             <li className="flex items-center gap-2">
@@ -535,7 +542,7 @@ export function JobDetailLayout({ companyJobCount,
                   // [REGION-LOCK] Share text must never claim open-to-Africa
                   // for listings the system marks as not open to Africa.
                   if (job.is_open_to_africa === false) return job.country
-                  return effective === 'explicit' || effective === 'likely' ? 'Open to Africa' : job.country
+                  return effective === 'explicit' || effective === 'likely' ? 'Check country eligibility' : job.country
                 })(),
                 job.salary_range,
               ]

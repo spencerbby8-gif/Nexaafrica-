@@ -1,3 +1,4 @@
+import { publication } from '@/lib/jobs/dates'
 import { displayRange } from '@/lib/jobs/listing-labels'
 import Link from 'next/link'
 import { TrustBadge } from '@/components/trust-badge'
@@ -25,28 +26,29 @@ export function JobCard({
   aiIntelligence?: JobAIIntelligenceRow | null
   showOpportunityIntelligence?: boolean
 }) {
-  const fresh = isFresh(job.posted_at, 3)
+  const posted = publication(job)
+  const fresh = posted && isFresh(posted, 3)
   const salary = salaryDisplay(displayRange(job.salary_range))
   const excerpt = getJobCardExcerpt(job.description_md)
   return (
     <Link
       href={`/role/${job.slug}`}
-      className="group block h-full w-full max-w-full overflow-hidden rounded-2xl border border-border/80 bg-card p-4 transition-colors hover:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5"
+      className="group block w-full max-w-full overflow-hidden rounded-lg border border-border/70 bg-card p-4 transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5"
     >
       <article className="flex flex-col gap-3.5">
         <div className="flex items-start gap-3">
           <CompanyAvatar name={job.company} src={job.company_logo} size={40} />
           <div className="min-w-0 flex-1">
-            <h3 className="text-base font-semibold leading-snug text-foreground">
+            <h3 className="text-[15px] font-medium leading-snug text-foreground">
               {job.title}
             </h3>
             <p className="mt-1 truncate text-sm text-muted-foreground">
-              {job.company} · {(job.location ?? job.country)?.length > 65 ? 'Multiple locations · see role' : job.location ?? job.country}
+              {job.company} · {job.location ?? job.country}
             </p>
           </div>
           <div className="flex shrink-0 flex-col items-end gap-1">
-            <span className="shrink-0 text-xs text-muted-foreground" title={postedLabel(job.posted_at)}>
-              {relativeTime(job.posted_at)}
+            <span className="shrink-0 text-xs text-muted-foreground" title={posted ? postedLabel(posted) : 'Posting date unknown'}>
+              {posted ? relativeTime(posted) : 'Date unknown'}
             </span>
             <ProofBadge intelligence={aiIntelligence ?? (job as any)?.aiIntelligence ?? null} queueStatus={(job as any)?._queueStatus ?? null} queueError={(job as any)?._queueError ?? null} variant="compact" />
           </div>
@@ -126,7 +128,7 @@ export function JobCard({
         </div>
 
         {/* Opportunity Intelligence – real fix for Home feed, uses same cleaned AI path, fallback to job when AI missing */}
-        {showOpportunityIntelligence && aiIntelligence && (
+        {showOpportunityIntelligence && (
           <div className="mt-1">
             <OpportunityIntelligenceSummary intelligence={aiIntelligence} job={job} matchReasons={matchReasons} />
           </div>

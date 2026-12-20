@@ -1,9 +1,11 @@
 name: Synthetic PostgreSQL recovery
 on:
   workflow_dispatch:
+  pull_request:
+    paths: ['scripts/recovery/**', 'scripts/ci/**', 'supabase/migrations/**', '.github/workflows/recovery-drill.yml']
   push:
-    branches: [recovery/nexa-integrated-ea790d0]
-    paths: ['scripts/recovery/**', '.github/workflows/recovery-drill.yml']
+    branches: ['recovery/**']
+    paths: ['scripts/recovery/**', 'scripts/ci/**', 'supabase/migrations/**', '.github/workflows/recovery-drill.yml']
 permissions:
   contents: read
 jobs:
@@ -14,5 +16,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: sudo apt-get update -qq && sudo apt-get install -y age postgresql
+      - run: sudo apt-get update -qq && sudo apt-get install -y age postgresql postgresql-contrib
       - run: PATH="$(pg_config --bindir):$PATH" bash scripts/recovery/test.sh
+      - run: PATH="$(pg_config --bindir):$PATH" bash scripts/ci/isolated.sh

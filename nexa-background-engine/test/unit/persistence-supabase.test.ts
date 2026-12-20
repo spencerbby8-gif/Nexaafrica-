@@ -433,3 +433,12 @@ describe("recordIngestRun", () => {
     expect(r.created).toBe(false);
   });
 });
+
+it("does not revive expired or stale jobs when a provider repeats them", () => {
+  const now = "2026-12-20T12:00:00Z";
+  const yesterday = "2026-12-19T12:00:00Z";
+  const old = existing({ posted_at: "2026-07-01T00:00:00Z" });
+  expect(buildJobWritePlan(input({ posted_at: yesterday }), old, now).row.is_active).toBe(false);
+  expect(buildJobWritePlan(input({ expires_at: yesterday }), null, now).row.is_active).toBe(false);
+  expect(buildJobWritePlan(input({ posted_at: yesterday }), null, now).row.is_active).toBe(true);
+});

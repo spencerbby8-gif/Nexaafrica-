@@ -367,7 +367,7 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
         source: job.source,
         source_id: job.source_id,
         expires_at: job.expires_at ?? existing?.expires_at ?? null,
-        is_active: true,
+
         last_seen_at: nowIso,
         last_refreshed_at: nowIso,
         refresh_count: existing ? (existing.refresh_count || 0) + 1 : 1,
@@ -385,6 +385,10 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
       }
       if (existing?.posted_at && existing.posted_at !== existing.created_at) row.posted_at = existing.posted_at
       else row.posted_at = job.posted_at ?? existing?.posted_at ?? null
+      // Repeated feed sightings must not reverse deactivate_stale_jobs(60,14).
+      const observed = Date.parse(nowIso)
+      row.is_active = (!row.expires_at || Date.parse(String(row.expires_at)) > observed) &&
+        (!row.posted_at || Date.parse(String(row.posted_at)) >= observed - 60 * 86400000)
 
       const { data, error } = await supabase
         .from('jobs')
@@ -739,7 +743,7 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
         source: job.source,
         source_id: job.source_id,
         expires_at: job.expires_at ?? existing?.expires_at ?? null,
-        is_active: true,
+
         last_seen_at: nowIso,
         last_refreshed_at: nowIso,
         refresh_count: existing ? (existing.refresh_count || 0) + 1 : 1,
@@ -757,6 +761,10 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
       }
       if (existing?.posted_at && existing.posted_at !== existing.created_at) row.posted_at = existing.posted_at
       else row.posted_at = job.posted_at ?? existing?.posted_at ?? null
+      // Repeated feed sightings must not reverse deactivate_stale_jobs(60,14).
+      const observed = Date.parse(nowIso)
+      row.is_active = (!row.expires_at || Date.parse(String(row.expires_at)) > observed) &&
+        (!row.posted_at || Date.parse(String(row.posted_at)) >= observed - 60 * 86400000)
 
       const { data, error } = await supabase
         .from('jobs')

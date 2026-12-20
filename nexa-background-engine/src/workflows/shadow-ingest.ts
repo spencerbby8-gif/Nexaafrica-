@@ -1,5 +1,5 @@
 import { verifyReceiptObject } from "../persistence/receipt-object";
-import { redirectTarget, resumePage, retryDelay } from '../ingest/continuation';
+import { pageWriteBudget, redirectTarget, resumePage, retryDelay } from '../ingest/continuation';
 import { resolveLimits as runtimeLimits } from "../lib/config";
 // B1 Shadow Ingest Workflow.
 //
@@ -349,7 +349,9 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     // Supabase persistence (Stage 3). Disabled unless PERSIST_TO_SUPABASE is on and
     // both secrets are bound; then the run is R2-only exactly as before, so the
     // integration is reversible without a redeploy.
-    const sink = createPersistenceSink(env, entry, (msg, extra) =>
+    const writeBudget = pageWriteBudget(budget.externalSubrequests, env.INGEST_DB_MAX_REQUESTS);
+    let pausedForRequestBudget = false;
+    const sink = createPersistenceSink({ ...env, INGEST_DB_MAX_REQUESTS: String(writeBudget) }, entry, (msg, extra) =>
       logger.warn(msg, { instanceId, ...extra }),
     );
     // Persistence happens INSIDE the slice step. On a resumed instance the loop
@@ -667,6 +669,13 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       });
 
       if (sliceResult.done) break;
+      // Normal slice: two lookups, job write, ID lookup, queue and material
+      // change. Stop before starting another slice without headroom. The
+      // REST client independently enforces the ceiling on conflict retries.
+      if (sink.enabled && !preSplit && !dbTotals.error && dbRequests + 8 > writeBudget) {
+        pausedForRequestBudget = true;
+        break;
+      }
     }
 
     // ── Final step: write-summary ──────────────────────────────
@@ -685,7 +694,8 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       totalItems,
       recordsCap: limits.maxRecordsPerSource,
       truncatedByRecordCap,
-      ...(!preSplit && truncatedByRecordCap && cursor<fetchResult.byteLength && fetchResult.fetchedAt ? {
+      pausedForRequestBudget,
+      ...(!preSplit && (truncatedByRecordCap || pausedForRequestBudget) && cursor<fetchResult.byteLength && fetchResult.fetchedAt ? {
         continuation:{cursor,bytes:fetchResult.byteLength,fetchedAt:fetchResult.fetchedAt},
       }:{}),
       totalScannedBytes,

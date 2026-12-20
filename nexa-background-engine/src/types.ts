@@ -137,6 +137,7 @@ export interface ShadowIngestResult {
   recordsCap?: number;
   /** True when records were dropped because the run hit `recordsCap`. */
   truncatedByRecordCap?: boolean;
+  pausedForRequestBudget?: boolean;
   /** Wrangler var BUILD_ID at the time the summary was produced. */
   buildId?: string;
   /** BUILD_ID observed when the run's fetch step completed. */

@@ -154,6 +154,14 @@ export function buildJobWritePlan(
 ): JobWritePlan {
   const { job, slug, content_hash, intelligence } = input;
   const s = intelligence.salary;
+  const posted = existing?.posted_at && existing.posted_at !== existing.created_at
+    ? existing.posted_at : job.posted_at ?? existing?.posted_at ?? null;
+  const expires = job.expires_at ?? existing?.expires_at ?? null;
+  // Match deactivate_stale_jobs(60,14); seeing a record again does not
+  // reset the original provider date or override an explicit expiration.
+  const now = Date.parse(nowIso);
+  const active = (!expires || Date.parse(expires) > now) &&
+    (!posted || Date.parse(posted) >= now - 60 * 86400000);
 
   const row: Record<string, unknown> = {
     slug,
@@ -184,8 +192,8 @@ export function buildJobWritePlan(
     eligibility: job.eligibility,
     source: job.source,
     source_id: job.source_id,
-    expires_at: job.expires_at ?? existing?.expires_at ?? null,
-    is_active: true,
+    expires_at: expires,
+    is_active: active,
     last_seen_at: nowIso,
     last_refreshed_at: nowIso,
     refresh_count: existing ? (existing.refresh_count || 0) + 1 : 1,
@@ -199,8 +207,7 @@ export function buildJobWritePlan(
     // including the rows that had it. Found by running the real path against a real
     // PostgREST, invisible to the mock client. created_at keeps the existing value so
     // merge-duplicates cannot reset a job's original date; it is not omitted.
-    posted_at: existing?.posted_at && existing.posted_at !== existing.created_at
-      ? existing.posted_at : job.posted_at ?? existing?.posted_at ?? null,
+    posted_at: posted,
     created_at: existing?.created_at ?? nowIso,
   };
   // Only include trust when a provider actually computed it. Never invent it.

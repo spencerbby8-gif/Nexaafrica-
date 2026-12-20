@@ -18,6 +18,10 @@ Supabase's default branch `main` is linked to `arena/019f4801-freeborn`. Its act
 
 All 16 migrations were replayed, including `20261219040000_truth_pilot.sql`. That file is additive private pilot schema: no cron, model call or public grant is enabled by the replay. Applying it to production still requires the same explicit production migration approval as the other files. No production AI activation is implied.
 
+## Fresh staging AI gate
+
+[PR78-STAGING-AI.md](PR78-STAGING-AI.md) records one fresh automatic provider call and its sealed recovery. This proves staging orchestration and persistence, not production AI readiness.
+
 ## Actual deployment triggers
 
 Vercel project `v0-nexa-platform-architecture` has GitHub production branch `arena/019f4801-freeborn`; the current production deployment comes from that ref. Supabase action history also shows production workflow runs from that ref. A merge therefore initiates a production Vercel build and a Supabase production deployment attempt. There is no safe assumption that Supabase can be deferred until after merging.

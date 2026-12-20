@@ -358,7 +358,8 @@ export async function refreshSourceIntelligence(): Promise<{ updated: number }> 
           .select('source, ok')
           .order('created_at', { ascending: false })
           .range(from, from + 999)
-        if (error || !page || page.length === 0) break
+        if (error || !page) throw new Error('Incomplete ingestion history')
+        if (page.length === 0) break
         allRuns.push(...(page as any[]))
         if (page.length < 1000) break
       }
@@ -382,7 +383,7 @@ export async function refreshSourceIntelligence(): Promise<{ updated: number }> 
           consecutive,
         })
       }
-    } catch {}
+    } catch { throw new Error('Unable to load ingestion history') }
 
     // AI quota per source
     const jobSourceMap = new Map<string, string>()
@@ -480,7 +481,7 @@ export async function refreshSourceIntelligence(): Promise<{ updated: number }> 
 
     if (rows.length > 0) {
       const { error: upErr } = await sb.from('source_intelligence').upsert(rows, { onConflict: 'source' })
-      if (upErr) console.error('[source_intel] upsert error:', upErr.message?.slice(0, 150))
+      if (upErr) throw new Error(`Source intelligence upsert failed (${upErr.code})`)
     }
     return { updated: rows.length }
   } catch (e) {

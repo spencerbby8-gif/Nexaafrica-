@@ -193,6 +193,7 @@ async function smoke() {
   const job_id = ok(
     await c.from("jobs").select("id").eq("slug", path.slice(6)).single(),
   ).id;
+  await p.goto(path);
   const bookmark = (name) => p.getByRole("button", { name, exact: true });
   await bookmark("Save this role").click();
   await p.locator('button[aria-label="Remove from saved"]:enabled').waitFor();

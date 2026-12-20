@@ -96,6 +96,7 @@ export interface ShadowSliceResult {
 }
 
 export interface SliceDbCounters {
+  duplicates?: number;
   persisted: number;
   inserted: number;
   refreshed: number;
@@ -106,6 +107,8 @@ export interface SliceDbCounters {
 }
 
 export interface RunDbSummary {
+  /** Post-normalization input scope. Omitted for R2-only runs and legacy summaries. */
+  reconciliation?: ReturnType<typeof import('./persistence/reconcile').reconcile>;
   enabled: boolean;
   reason: string;
   requests: number;

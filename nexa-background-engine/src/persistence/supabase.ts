@@ -273,6 +273,8 @@ export function buildMaterialChangeQueue(
 }
 
 export interface IngestRunCounts {
+  updated?: number;
+  unaccounted?: number;
   fetched: number;
   inserted: number;
   skipped: number;
@@ -282,6 +284,8 @@ export interface IngestRunCounts {
 }
 
 export interface IngestRunRow {
+  updated?: number;
+  unaccounted?: number;
   id: string;
   source: string;
   ok: boolean;
@@ -309,7 +313,8 @@ export function buildIngestRunRow(
   return {
     id: deterministicRunId("nexa-ingest-run", source, instanceId),
     source,
-    ok: error === null,
+    ok: error === null && (counts.unaccounted ?? 0) === 0,
+    ...(counts.updated !== undefined ? { updated: counts.updated, unaccounted: counts.unaccounted } : {}),
     fetched: counts.fetched,
     inserted: counts.inserted,
     skipped: counts.skipped,

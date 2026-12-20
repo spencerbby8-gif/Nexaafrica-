@@ -44,6 +44,7 @@ import { mapRemotiveJob, mapRemoteOkJob, mapHimalayasJob, parseWwrItem, mapGreen
 import { computeContentHash } from "../ingest/normalize";
 import { buildJobSlug } from "../ingest/slug";
 import { resolveSourceEntry } from "../ingest/sources-registry";
+import { reconcile } from "../persistence/reconcile";
 import { createPersistenceSink } from "../persistence/sink";
 import type { SliceDbCounters } from "../types";
 import { makeLogger } from "../lib/log";
@@ -96,6 +97,9 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
   async run(event: WorkflowEvent<ShadowIngestParams>, step: WorkflowStep): Promise<ShadowIngestResult> {
     const startMs = Date.now();
     const params = event.payload;
+    if (!params || typeof params.source !== "string" || !params.source.trim()) {
+      throw new Error("A registered ingestion source is required before fetching");
+    }
     const env = this.env;
     const logger = makeLogger(env, (env.LOG_LEVEL ?? "info") as "info" | "warn" | "error");
 
@@ -331,7 +335,9 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     async function persistSlice(
       items: ShadowJobResult[],
     ): Promise<{ dbRequests?: number; db?: SliceDbCounters }> {
-      if (!sink.enabled || items.length === 0) return {};
+      // Keep collecting R2 evidence, but never issue more data writes after an
+      // ambiguous outcome. The final audit is still attempted separately.
+      if (!sink.enabled || items.length === 0 || dbTotals.error !== null) return {};
       // The client enforces the configured ceiling and returns zero new counts
       // when exhausted. Never add accumulated totals back into themselves.
       sink.restoreRequests(dbRequests);
@@ -339,6 +345,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       return {
         dbRequests: r.requests,
         db: {
+          duplicates: r.dedupedInBatch,
           persisted: r.persisted,
           inserted: r.inserted,
           refreshed: r.refreshed,
@@ -581,6 +588,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       acceptedRecords += sliceResult.itemCount;
       if (sliceResult.capReached) truncatedByRecordCap = true;
       if (sliceResult.db) {
+        dbTotals.duplicates = (dbTotals.duplicates ?? 0) + (sliceResult.db.duplicates ?? 0);
         dbTotals.persisted += sliceResult.db.persisted;
         dbTotals.inserted += sliceResult.db.inserted;
         dbTotals.refreshed += sliceResult.db.refreshed;
@@ -608,6 +616,10 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     // ── Final step: write-summary ──────────────────────────────
     // The summary write itself is 1 R2 put. Include it in the total so the
     // persisted summary contains the final correct count.
+    const reconciliation = sink.enabled ? reconcile(totalItems, dbTotals) : undefined;
+    if (reconciliation?.requiresReconciliation && dbTotals.error === null) {
+      dbTotals.error = `Persistence requires reconciliation: ${reconciliation.status}, unknown=${reconciliation.unaccounted}`;
+    }
     const summaryCfSubrequests = cfSubrequestsTotal + 1;
     const summary: ShadowIngestResult = {
       source: entry.source,
@@ -640,6 +652,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
         reason: sink.reason,
         requests: dbRequests,
         ...dbTotals,
+        ...(reconciliation ? { reconciliation } : {}),
         runRecorded: false,
       },
     };
@@ -651,14 +664,18 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       // replayed from cache, so a resumed instance cannot write a second row (the
       // deterministic pkey makes even a genuine re-write a no-op).
       // `ok` reflects the WHOLE run — R2 success with a failed DB write is not ok.
-      if (sink.enabled && summary.supabase) {
+      if (sink.enabled && summary.supabase && reconciliation) {
         sink.restoreRequests(dbRequests);
         const rec = await sink.finish(
           {
             fetched: totalItems,
-            inserted: dbTotals.inserted,
-            skipped: dbTotals.refreshed,
-            rejected: dbTotals.rejected,
+            // Contradictory counters are preserved in R2 for review. Do not
+            // record overlapping outcomes as individually confirmed in SQL.
+            ...(reconciliation.status === "inconsistent"
+              ? { inserted: 0, updated: 0, rejected: 0, skipped: 0, unaccounted: totalItems }
+              : { inserted: dbTotals.inserted, updated: reconciliation.updated,
+                  rejected: dbTotals.rejected, skipped: reconciliation.skipped,
+                  unaccounted: reconciliation.unaccounted }),
             truncated: 0,
             cap: limits.maxRecordsPerSource,
           },

@@ -25,7 +25,7 @@ begin
    jsonb_build_object('verified_facts',jsonb_build_object('object_sha256',p_result->>'digest','source_id',j.source_id),
     'employer_claims',jsonb_build_array(p_result->>'quote'),'independent_evidence','[]'::jsonb,'disputed_claims','[]'::jsonb,
     'unknown',array['eligibility','pay','legitimacy'],'receipt',p_result,'source_url',j.apply_url),
-    'Employer statement only: '||(p_result->>'quote'),'unknown','unknown','unknown',0,null);
+    'Employer statement only: '||(p_result->>'quote'),'unknown','unknown','unknown',0,now());
  end if;
  if reason is distinct from 'lease_lost' then
   retry=reason is not null and q.attempts<coalesce(q.max_attempts,4);
@@ -42,11 +42,17 @@ returns jsonb language plpgsql security invoker set search_path=public,pg_catalo
 declare r public.ai_pilot_runs; q public.ai_processing_queue; j public.jobs;
 begin
  perform pg_advisory_xact_lock(521813);
- select * into r from ai_pilot_runs where label='recovery-cycle:2026-12-20:pr78' and status='closed' and requests_reserved=1;
+ select * into r from ai_pilot_runs where label='recovery-cycle:2026-12-20:pr78' and status in('active','closed') and requests_reserved=1;
  if not found then return '"none"'; end if;
  select * into q from ai_processing_queue where job_id=r.job_ids[1] for update;
  select * into j from jobs where id=q.job_id for share;
- if q.status<>'pending' or q.outcome is distinct from 'retry_scheduled' or q.error is distinct from 'receipt'
+ -- A failed finalizer leaves an active recovery lease and an immutable result.
+ -- Resume that exact lease; never reserve another model request.
+ if r.status='active' and q.status='processing' and q.started_at=r.created_at
+  and not exists(select from job_ai_intelligence where job_id=j.id)
+  and exists(select from ai_model_requests where run_id=r.id and id=r.id and outcome='failure' and error_type='receipt')
+  then return jsonb_build_object('slot',r.id,'job',j.id,'hash',j.content_hash,'recovered',true); end if;
+ if r.status<>'closed' or q.status<>'pending' or q.outcome is distinct from 'retry_scheduled' or q.error is distinct from 'receipt'
   or q.attempts>=coalesce(q.max_attempts,4) or not j.is_active
   or not exists(select from ai_model_requests where run_id=r.id and id=r.id and outcome='failure' and error_type='receipt')
   or exists(select from job_ai_intelligence where job_id=j.id) then return '"none"'; end if;

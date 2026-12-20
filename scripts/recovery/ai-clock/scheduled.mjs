@@ -11,6 +11,12 @@ async function readSealed(bucket,key){
 }
 async function seal(bucket,key,data){
   const bytes=new TextEncoder().encode(JSON.stringify(data))
+  const expected=await digest(bytes)
+  const existing=await bucket.get(key)
+  if(existing){
+    if(await digest(await existing.arrayBuffer())===expected)return {key,digest:expected}
+    throw Error('conflicting durable receipt')
+  }
   await bucket.put(key,bytes,{onlyIf:{etagDoesNotMatch:'*'}})
   const object=await bucket.get(key)
   if(!object||await digest(await object.arrayBuffer())!==await digest(bytes)) throw Error('evidence drift')

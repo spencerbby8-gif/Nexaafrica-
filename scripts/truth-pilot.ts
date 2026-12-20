@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID, createHash } from "node:crypto";
 import { fetchResearchSource } from "../lib/research/public-fetch";
 import {
+  greenhouseEndpoint,
   normalized,
   report,
   type Source,
@@ -170,17 +171,10 @@ async function collect() {
         local.find((x) => x.source_kind === "job_listing") ||
         (await read(j.apply_url, "job_listing"));
       if (!local.includes(page)) local.push(page);
-      if (
-        !local.some((x) => x.source_kind === "ats") &&
-        /^greenhouse:cloudflare:\d+$/.test(j.source_id)
-      )
-        local.push(
-          await read(
-            "https://boards-api.greenhouse.io/v1/boards/cloudflare/jobs/" +
-              j.source_id.split(":").pop(),
-            "ats",
-          ),
-        );
+      const endpoint = greenhouseEndpoint(j);
+      if (endpoint && !local.some((x) => x.source_kind === "ats")) {
+        local.push(await read(endpoint.api, "ats"));
+      }
       const pending = local.filter((s) => !saved?.some((x) => x.id === s.id));
       if (pending.length)
         await db

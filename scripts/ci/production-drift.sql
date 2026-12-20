@@ -9,3 +9,8 @@ grant all on public.job_evidence,public.job_scores,public.job_moderation,public.
 alter table public.jobs alter column salary_min type numeric,alter column salary_max type numeric;
 -- Hosted Supabase default ACLs; ownership is still enforced by RLS.
 grant all on public.profiles,public.profile_skills,public.profile_experience,public.profile_versions to authenticated,service_role;
+
+-- Explicit production EXECUTE grants (PUBLIC also has EXECUTE), and the
+-- already-present measurement column; neither comes from the 62-file bootstrap.
+grant execute on function public.aggregate_company_intelligence(),public.refresh_company_intelligence() to anon,authenticated;
+alter table public.source_intelligence add column if not exists ai_agreement real not null default 0;

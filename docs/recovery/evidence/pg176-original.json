@@ -1,0 +1,184 @@
+{
+  "commit": "5ef813df5ee1c139a2ea823f8cd8073ac615e924",
+  "mode": "loopback production-like",
+  "engine": "PostgreSQL 17.6 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 7.5.0-3ubuntu1~18.04) 7.5.0, 64-bit",
+  "reproduction": {
+    "code": "42P13",
+    "message": "cannot change return type of existing function",
+    "rolledBack": true
+  },
+  "migrations": [
+    {
+      "version": "20260801000000",
+      "name": "stabilization_admission_queue_learning",
+      "sha256": "7bf0389007d74d33a44e2e883c25371a3583801fa6786cad2182631479a3adca",
+      "ms": 11,
+      "aggregateUnchanged": true
+    },
+    {
+      "version": "20260803000000",
+      "name": "secure_internal_views",
+      "sha256": "5950cb86405f487fcc5d8528cd844cc4f34429a8c783b30e559c10941b8ecdb5",
+      "ms": 7,
+      "aggregateUnchanged": true
+    },
+    {
+      "version": "20260804000000",
+      "name": "intelligence_v2_learning",
+      "sha256": "ea17c9b4be60119e8a47d17832957bf64aee3d8dfb55341b375a99a0e5949f13",
+      "ms": 2,
+      "aggregateUnchanged": true
+    },
+    {
+      "version": "20260804010000",
+      "name": "pipeline_trace",
+      "sha256": "f54077308c51f7c7b69ce0a783bfb9b697049a942c08fdc64642ed3c23101c7e",
+      "ms": 2,
+      "aggregateUnchanged": true
+    },
+    {
+      "version": "20260804020000",
+      "name": "search_trgm_indexes",
+      "sha256": "7f96fe633540e742ba0383cc0746c5624b0d085b68e8ede1134bd387f3c5bed6",
+      "ms": 2,
+      "aggregateUnchanged": true
+    },
+    {
+      "version": "20260804030000",
+      "name": "company_intel_v4",
+      "sha256": "e647bbb1e531dc73b0702f9aab6dee6c787477471aab3c6bd2b66764a3800ec9",
+      "ms": 2,
+      "aggregateUnchanged": true
+    },
+    {
+      "version": "20260805000000",
+      "name": "evidence_intelligence_v1",
+      "sha256": "4ec1ee151c96352989ea03c890c8aadc99945a62c84e32b9861cfdac7b4d107f",
+      "ms": 3,
+      "aggregateUnchanged": true
+    },
+    {
+      "version": "20260812000000",
+      "name": "intelligence_honesty",
+      "sha256": "3961cc11b5bc93d18da1ff05e4c04651ddcff0927b03448ffc99e2b9bd3a2086",
+      "ms": 3,
+      "aggregateUnchanged": true
+    },
+    {
+      "version": "20260819000000",
+      "name": "phase2_job_integrity",
+      "sha256": "584a224b17e83d747d990143f529879a9e4e7c279a1a8bc2530f691f42e340cf",
+      "ms": 4,
+      "aggregateUnchanged": true
+    },
+    {
+      "version": "20260819100000",
+      "name": "phase4d_content_change_detection",
+      "sha256": "aadbfda15bcaa53a5b11f09b0cb885688dd3aeba3f1cec49949ab2158ea09c94",
+      "ms": 2,
+      "aggregateUnchanged": true
+    },
+    {
+      "version": "20261219040000",
+      "name": "truth_pilot",
+      "sha256": "7df75b4e5f028b2411035225a5f8db99aaefd170abd2dd83c0c48fe1acb3d38a",
+      "ms": 4,
+      "aggregateUnchanged": true
+    },
+    {
+      "version": "20261220000000",
+      "name": "enforce_intelligence_contract",
+      "sha256": "4bb6f2cfdf041f3090b453f295fd41f63fbe854659cce6b7701708edd61d1d2e",
+      "ms": 5,
+      "aggregateUnchanged": true
+    },
+    {
+      "version": "20261220010000",
+      "name": "ingestion_accounting",
+      "sha256": "917435b82c12f37cdd2e569158229223db4f954b179b29525597296ecf0c5de9",
+      "ms": 2,
+      "aggregateUnchanged": true
+    },
+    {
+      "version": "20261220011040",
+      "name": "source_agreement_contract",
+      "sha256": "f69f0039c061c376c3ace21a4f1500cd6f1291ca7e01cf6e4e28775c8fed5ce1",
+      "ms": 11,
+      "aggregateUnchanged": true
+    },
+    {
+      "version": "20261220020000",
+      "name": "applicant_boards",
+      "sha256": "d5680e5931679fbe6f8998712ffb261b47586687f0ece8b831f69bd84c48665b",
+      "ms": 5,
+      "aggregateUnchanged": true
+    },
+    {
+      "version": "20261220030000",
+      "name": "manual_profile",
+      "sha256": "caf7914caeff1b45d7cc17251125418e0b409d477c355f0fcbbcb1dc31768c7f",
+      "ms": 2,
+      "aggregateUnchanged": true
+    }
+  ],
+  "contracts": [
+    {
+      "name": "all 16 pending migrations recorded in order",
+      "pass": true,
+      "detail": [
+        "20260801000000",
+        "20260803000000",
+        "20260804000000",
+        "20260804010000",
+        "20260804020000",
+        "20260804030000",
+        "20260805000000",
+        "20260812000000",
+        "20260819000000",
+        "20260819100000",
+        "20261219040000",
+        "20261220000000",
+        "20261220010000",
+        "20261220011040",
+        "20261220020000",
+        "20261220030000"
+      ]
+    },
+    {
+      "name": "production aggregate definition preserved",
+      "pass": true,
+      "detail": "187b5e38272d22e10342ab76346f6921"
+    },
+    {
+      "name": "aggregate output and refresh caller preserve behavior",
+      "pass": true,
+      "detail": true
+    },
+    {
+      "name": "four forced-RLS tables and security-invoker summary deny anon/auth; service reads pass",
+      "pass": true,
+      "detail": true
+    },
+    {
+      "name": "service DML restricted to the four tables",
+      "pass": true,
+      "detail": true
+    },
+    {
+      "name": "applicant_boards owner isolation and optimistic revision conflict",
+      "pass": true,
+      "detail": true
+    },
+    {
+      "name": "save_manual_profile permissions, own writes and version allocation",
+      "pass": true,
+      "detail": true
+    },
+    {
+      "name": "ingestion and source agreement contracts",
+      "pass": true,
+      "detail": true
+    }
+  ],
+  "ok": true
+}

@@ -35,9 +35,8 @@ def main(destination):
     if len(local) != len(files) or not live or any(local.get(v) != name for v, name in live.items()):
         raise SystemExit('Duplicate, unknown or conflicting production versions')
     gaps = {v for v in local if v <= max(live) and v not in live}
-    if local.get(PILOT) != 'truth_pilot' or PILOT in live:
+    if PILOT in local or PILOT in live:
         raise SystemExit('Unexpected pilot state')
-    gaps.discard(PILOT)
     if gaps != REPLAY_ONLY:
         raise SystemExit('Unexpected historical drift; refusing to prepare a release')
     pending = [v for v in local if v not in live and v not in gaps and v != PILOT]

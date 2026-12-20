@@ -3,6 +3,7 @@ Run with Python 3.11+ (not -O). The exact fixture is two 3-row Greenhouse pages.
 Current job hashes can legitimately drift later; do not rewrite historical receipts.
 """
 import sys
+from pathlib import Path
 import hashlib
 import json
 import os
@@ -35,10 +36,20 @@ def request(url, token, body=None):
 
 def read(instance, leaf):
     url = f'https://api.cloudflare.com/client/v4/accounts/{account}/r2/buckets/nexa-dev-objects/objects/shadow%2F{source}%2F{instance}%2F{leaf}'
-    return request(url, 'CLOUDFLARE_API_TOKEN')
+    body = request(url, 'CLOUDFLARE_API_TOKEN')
+    key = f'shadow/{source}/{instance}/{leaf}'
+    if pinned:
+        assert hashlib.sha256(body).hexdigest() == pinned[key], key
+        checked.add(key)
+    return body
 
 
 # Optional independent full-page proof: supply two instance IDs and the expected build.
+pinned = {}
+checked = set()
+if sys.argv[1:] == ['--greenhouse-200']:
+    pinned = json.loads(Path(__file__).with_name('greenhouse-200.json').read_text())
+    sys.argv[1:] = ['cf_ac2e639d344e1d1271e47591334779bdd4912e7ee11a935a34f3d46151b4b11d', 'cf_35b4bebe2ab1a4fb7aae5f575f02b4e8b8ffbd0a11c04bfd14aca392be95c60c', '2fd40e6cafc2655e815c590ee1e8fb6582f9992d']
 full = len(sys.argv) == 4
 assert full or len(sys.argv) == 1
 if full:
@@ -79,6 +90,8 @@ for index, instance in enumerate(instances):
         batch.extend(receipt['receipts'])
     assert len(batch) == size
     rows.extend(batch)
+assert checked == set(pinned)
+assert len({x['jobId'] for x in rows}) == size * 2
 assert len({x['sourceId'] for x in rows}) == size * 2
 assert [x['sourceId'] for x in rows] == ['greenhouse:cloudflare:'+str(job['id']) for job in json.loads(raw)['jobs'][:size * 2]]
 ids = ','.join("'"+str(UUID(x['jobId']))+"'" for x in rows)

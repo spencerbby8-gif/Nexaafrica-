@@ -1,0 +1,257 @@
+// Private runner: Node 22, playwright (Chromium), pdf-lib, @supabase/ssr and @supabase/supabase-js.
+// Synthetic admin signup and password login; no email delivery or external applications.
+const assert = require("node:assert/strict"),
+  { randomUUID } = require("node:crypto"),
+  { chromium } = require("playwright"),
+  { PDFDocument } = require("pdf-lib"),
+  { createClient } = require("@supabase/supabase-js"),
+  { createServerClient } = require("@supabase/ssr");
+const base = "https://v0-nexa-platform-architecture-b6guwfclt.vercel.app",
+  ref = "kvqldixbjdtrdfsxbdgz",
+  db = `https://${ref}.supabase.co`;
+const { STAGING_ANON: anon, STAGING_SERVICE: service } = process.env;
+for (const [key, role] of [
+  [anon, "anon"],
+  [service, "service_role"],
+]) {
+  const claims = JSON.parse(Buffer.from(key.split(".")[1], "base64url"));
+  assert(claims.ref === ref && claims.role === role);
+}
+const admin = createClient(db, service, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  }),
+  ids = [],
+  marker = randomUUID(),
+  versions = "/api/profile/cv/versions";
+let browser, object;
+function ok({ data, error }) {
+  if (error) throw Error(`Supabase ${error.code || error.status}`);
+  return data;
+}
+async function account() {
+  const email = `smoke-${randomUUID()}@example.com`,
+    password = randomUUID() + "Aa1!";
+  const { user } = ok(
+    await admin.auth.admin.createUser({ email, password, email_confirm: true }),
+  );
+  ids.push(user.id);
+  const ctx = await browser.newContext({
+    baseURL: base,
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    serviceWorkers: "block",
+  });
+  await ctx.route("**/*", (r) =>
+    [base, db].includes(new URL(r.request().url()).origin)
+      ? r.continue()
+      : r.abort(),
+  );
+  const store = new Map(),
+    client = createServerClient(db, anon, {
+      cookies: {
+        getAll: () => [...store.values()],
+        setAll: (cs) =>
+          cs.forEach(({ name, value }) => store.set(name, { name, value })),
+      },
+    });
+  assert(
+    ok(await client.auth.signInWithPassword({ email, password })).user.id ===
+      user.id,
+  );
+  await ctx.addCookies(
+    [...store.values()].map((c) => ({ ...c, url: base, secure: true })),
+  );
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(18000);
+  async function api(path, method = "GET", args = {}, status = 200) {
+    const res = await ctx.request.fetch(base + path, {
+      method,
+      maxRedirects: 0,
+      ...args,
+    });
+    assert.equal(res.status(), status, `${path} ${res.status()}`);
+    return status === 200 ? res.json() : null;
+  }
+  await page.goto("/settings");
+  await page.getByText(email, { exact: true }).first().waitFor();
+  console.log("registered, authenticated, settings matched");
+  return { id: user.id, client, page, api };
+}
+async function smoke() {
+  browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM_PATH,
+    env: {
+      HOME: process.env.HOME,
+      LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH || "",
+    },
+  });
+  const a = await account(),
+    b = await account(),
+    { page: p, client: c, api } = a;
+  const doc = await PDFDocument.create();
+  doc
+    .addPage()
+    .drawText(
+      "Synthetic Engineer\nSummary\nBuilding reliable distributed systems since 2015.\nSkills\nTypeScript PostgreSQL JavaScript automation and testing.\nExperience\nDeveloped customer applications and managed releases.\n" +
+        marker,
+      { size: 10, x: 10, y: 700 },
+    );
+  const { text } = await api("/api/profile/cv", "POST", {
+    multipart: {
+      file: {
+        name: "fixture.pdf",
+        mimeType: "application/pdf",
+        buffer: Buffer.from(await doc.save()),
+      },
+    },
+  });
+  assert(text.includes(marker));
+  const patch = {
+    headline: "Test engineer",
+    summary: "Synthetic",
+    skills: ["TypeScript"],
+    experience: [],
+    country: "Kenya",
+  };
+  await api("/api/profile", "PATCH", { data: patch });
+  ok(
+    await c
+      .from("profiles")
+      .update({ raw_cv_text: text })
+      .eq("id", a.id)
+      .select()
+      .single(),
+  );
+  await api("/api/profile", "PATCH", { data: { ...patch, headline: marker } });
+  const profile = ok(
+    await c
+      .from("profiles")
+      .select("headline,raw_cv_text")
+      .eq("id", a.id)
+      .single(),
+  );
+  assert(profile.headline === marker && profile.raw_cv_text === text);
+  console.log("profile and CV retention");
+  const empty = Object.fromEntries(
+    [
+      "Contact",
+      "Summary",
+      "Skills",
+      "Experience",
+      "Achievements",
+      "Education",
+      "Certifications",
+      "Projects",
+      "Additional information",
+    ].map((k) => [k, ""]),
+  );
+  const { name } = await api(versions, "POST", {
+    data: {
+      original: { ...empty, Summary: text },
+      edited: { ...empty, Summary: marker },
+      role: "Engineer",
+      description: "",
+    },
+  });
+  object = `${a.id}/versions/${name}`;
+  const version = versions + "?name=" + name;
+  assert((await api(version)).edited.Summary === marker);
+  await b.api(version, "GET", {}, 404);
+  assert(
+    JSON.parse(await ok(await c.storage.from("cvs").download(object)).text())
+      .edited.Summary === marker,
+  );
+  const denied = await b.client.storage.from("cvs").download(object);
+  assert(denied.error && !denied.data);
+  console.log("private version owner and peer checks");
+  await p.goto("/jobs");
+  const role = p.locator('a[href^="/role/"]').first();
+  const title = (await role.innerText()).trim().split(/\s+/)[0];
+  const q = p.getByPlaceholder("Title, company or keyword");
+  await q.fill(title);
+  await q.press("Enter");
+  await p.waitForURL((url) => url.searchParams.get("q") === title);
+  await role.waitFor();
+  assert((await role.innerText()).toLowerCase().includes(title.toLowerCase()));
+  console.log("mobile search");
+  const path = await role.getAttribute("href");
+  await p.goto(path);
+  await p.getByRole("button", { name: "Track in workspace" }).click();
+  await p.getByText(/Tracked · Update/).click();
+  await p.locator("[name=stage]").selectOption("Applied");
+  await p.locator("[name=note]").fill(marker);
+  await p.getByRole("button", { name: "Save changes" }).click();
+  await p.getByText("Saved", { exact: true }).last().waitFor();
+  await p.reload();
+  assert.equal(await p.locator("[name=stage]").inputValue(), "Applied");
+  assert((await p.locator("[name=note]").inputValue()) === marker);
+  console.log("tracking and reload");
+  const job_id = ok(
+    await c.from("jobs").select("id").eq("slug", path.slice(6)).single(),
+  ).id;
+  ok(
+    await c
+      .from("saved_jobs")
+      .insert({ job_id, user_id: a.id })
+      .select()
+      .single(),
+  );
+  await p.goto("/saved");
+  await p.locator(`a[href="${path}"]`).first().waitFor();
+  console.log("saved job readback");
+  for (const [table, col] of [
+    ["profiles", "id"],
+    ["applicant_boards", "owner_id"],
+    ["saved_jobs", "user_id"],
+  ]) {
+    assert.equal(ok(await c.from(table).select(col).eq(col, a.id)).length, 1);
+    assert.equal(
+      ok(await b.client.from(table).select(col).eq(col, a.id)).length,
+      0,
+    );
+  }
+  ok(
+    await c.from("saved_jobs").delete().eq("job_id", job_id).select().single(),
+  );
+  await api(version, "DELETE");
+  await api(version, "GET", {}, 404);
+  object = null;
+  await p.goto("/settings");
+  await p.getByRole("button", { name: "Sign out", exact: true }).last().click();
+  await p
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Sign out", exact: true })
+    .click();
+  await p.waitForURL(base + "/");
+  await api(versions, "GET", {}, 401);
+  console.log("isolation, deletion, logout");
+}
+smoke()
+  .finally(async () => {
+    const errors = [];
+    if (object)
+      try {
+        ok(await admin.storage.from("cvs").remove([object]));
+      } catch (e) {
+        errors.push(e);
+      }
+    for (const id of ids)
+      try {
+        ok(await admin.auth.admin.deleteUser(id));
+      } catch (e) {
+        errors.push(e);
+      }
+    await browser?.close();
+    assert.equal(errors.length, 0, "fixture cleanup failed");
+    console.log("cleanup complete");
+  })
+  .catch((e) => {
+    console.error(
+      e.message.slice(0, 180),
+      e.stack
+        .split("\n")
+        .filter((l) => l.includes("smoke.cjs"))
+        .slice(0, 2),
+    );
+    process.exitCode = 1;
+  });

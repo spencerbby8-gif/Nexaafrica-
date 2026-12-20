@@ -176,7 +176,7 @@ jobs:
       - name: Install PostgREST 13.0.7
         run: |
           curl -fsSL -o /tmp/postgrest.tar.xz https://github.com/PostgREST/postgrest/releases/download/v13.0.7/postgrest-v13.0.7-linux-static-x86-64.tar.xz
-          tar -xJf /tmp/postgrest.tar.xz
+          tar -xJf /tmp/postgrest.tar.xz -C /tmp
           /tmp/postgrest --version
       - name: Reproduce production drift and replay every pending migration
         env:

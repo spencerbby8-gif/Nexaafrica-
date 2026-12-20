@@ -35,6 +35,13 @@ alter table public.company_intelligence add column if not exists remote_unknown_
 -- and CREATE OR REPLACE cannot change a function's return type. Verified:
 -- nothing in the DB depends on the old signature. Transactional: the whole
 -- migration runs inside one transaction, so drop+create is atomic.
+DO $nexa_preserve_newer$
+BEGIN
+  IF to_regprocedure('public.aggregate_company_intelligence()') IS NOT NULL
+     AND pg_get_function_result(to_regprocedure('public.aggregate_company_intelligence()')) LIKE '%remote_unknown_share%' THEN
+    RAISE NOTICE 'Preserving current honesty aggregate_company_intelligence';
+  ELSE
+    EXECUTE $nexa_legacy$
 drop function if exists public.aggregate_company_intelligence();
 create or replace function public.aggregate_company_intelligence()
 returns table (
@@ -169,6 +176,11 @@ as $fn$
 $fn$;
 
 -- ── 3) Server-side refresh: atomic upsert (no PostgREST cap) + prune ────────
+$nexa_legacy$;
+  END IF;
+END
+$nexa_preserve_newer$;
+
 create or replace function public.refresh_company_intelligence()
 returns integer
 language plpgsql

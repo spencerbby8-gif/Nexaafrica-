@@ -1,3 +1,5 @@
+> **Current PR #78 gate:** see [PRODUCTION-GATE.md](PRODUCTION-GATE.md). The production-like replay now covers all 16 pending migrations and supersedes the earlier five-file-only release scope below. Production remains approval-gated.
+
 # Recovery candidate — approval required; no automatic production rollout
 
 Base `arena/019f4801-freeborn` at ea790d0. The recovery branch contains #73/74/77 by ancestry. #75 was integrated with stronger forced RLS and reverse-order checks. #76 accounting and reconciliation are retained; the sink, types and Workflow also support guarded continuations, stale-write protection and durable receipts. Do not merge the five topic PRs on top of this branch. Their staging-only truth code is not authorization to deploy it.

@@ -1,0 +1,218 @@
+{
+  "project": "ydjnobnddcevbwytdvyw",
+  "captured_from": "read-only production catalog",
+  "versions": [
+    {
+      "version": "20260526091530",
+      "name": "001_init_schema"
+    },
+    {
+      "version": "20260526091542",
+      "name": "002_seed_categories"
+    },
+    {
+      "version": "20260526091645",
+      "name": "003_seed_jobs"
+    },
+    {
+      "version": "20260526091749",
+      "name": "004_profiles_schema"
+    },
+    {
+      "version": "20260526091842",
+      "name": "005_storage_cvs"
+    },
+    {
+      "version": "20260528055640",
+      "name": "phase_6_5_saved_jobs_and_is_active"
+    },
+    {
+      "version": "20260528112035",
+      "name": "phase_7_remove_seed_jobs_and_monitoring"
+    },
+    {
+      "version": "20260528115748",
+      "name": "phase_7_add_jobs_source_unique_constraint"
+    },
+    {
+      "version": "20260530153925",
+      "name": "add_posted_at_and_eligibility"
+    },
+    {
+      "version": "20260530154519",
+      "name": "posted_at_insert_default_trigger"
+    },
+    {
+      "version": "20260617152014",
+      "name": "phase16_intelligence_extraction"
+    },
+    {
+      "version": "20260723030000",
+      "name": "fix_schema_drift"
+    },
+    {
+      "version": "20260723080000",
+      "name": "profile_versions_and_share"
+    },
+    {
+      "version": "20260723120000",
+      "name": "trust_engine"
+    },
+    {
+      "version": "20260723130000",
+      "name": "refresh_engine"
+    },
+    {
+      "version": "20260723140000",
+      "name": "ai_job_intelligence_foundation"
+    },
+    {
+      "version": "20260723150000",
+      "name": "ai_intelligence_public_read"
+    },
+    {
+      "version": "20260726120000",
+      "name": "fix_salary_truth"
+    },
+    {
+      "version": "20260726130000",
+      "name": "fix_ai_queue_stuck"
+    },
+    {
+      "version": "20260726140000",
+      "name": "backfill_companies"
+    },
+    {
+      "version": "20260726150000",
+      "name": "set_duplicate_of"
+    },
+    {
+      "version": "20260726160000",
+      "name": "sync_ai_salary_to_jobs"
+    },
+    {
+      "version": "20260726170000",
+      "name": "deactivate_stale_jobs"
+    },
+    {
+      "version": "20260726180000",
+      "name": "clean_description_markdown"
+    },
+    {
+      "version": "20260726200000",
+      "name": "intelligence_truth_cleanup"
+    },
+    {
+      "version": "20260726235959",
+      "name": "job_intelligence_system"
+    },
+    {
+      "version": "20260727000000",
+      "name": "truth_intelligence_cleanup"
+    },
+    {
+      "version": "20260727010000",
+      "name": "drop_orphan_gin_index"
+    },
+    {
+      "version": "20260727050000",
+      "name": "ai_provider_diagnostics"
+    },
+    {
+      "version": "20260728000000",
+      "name": "orch_health_and_analytics"
+    },
+    {
+      "version": "20260728000001",
+      "name": "pipeline_metadata"
+    },
+    {
+      "version": "20260728050000",
+      "name": "quality_evaluation"
+    },
+    {
+      "version": "20260728100000",
+      "name": "ai_model_catalog"
+    },
+    {
+      "version": "20260728110000",
+      "name": "ai_model_registry"
+    },
+    {
+      "version": "20260729000000",
+      "name": "benchmark_and_learning"
+    },
+    {
+      "version": "20260730120000",
+      "name": "smart_router_health"
+    },
+    {
+      "version": "20260730160000",
+      "name": "model_catalog_reconcile"
+    },
+    {
+      "version": "20260730200000",
+      "name": "liveness_and_provenance"
+    },
+    {
+      "version": "20260731140000",
+      "name": "intelligent_admission"
+    },
+    {
+      "version": "20261014000100",
+      "name": "production_privacy_boundary"
+    },
+    {
+      "version": "20261014000200",
+      "name": "ai_attempt_integrity"
+    },
+    {
+      "version": "20261014000300",
+      "name": "company_research"
+    },
+    {
+      "version": "20261014000400",
+      "name": "research_model_audit"
+    },
+    {
+      "version": "20261014000500",
+      "name": "research_attempt_history"
+    },
+    {
+      "version": "20261014000600",
+      "name": "research_publication_gate"
+    },
+    {
+      "version": "20261014000700",
+      "name": "research_edited_publication"
+    },
+    {
+      "version": "20261014000800",
+      "name": "measured_request_analytics"
+    },
+    {
+      "version": "20261212000000",
+      "name": "hardening_anonymous_inserts"
+    },
+    {
+      "version": "20261219000000",
+      "name": "ingest_history_and_queue_acl"
+    },
+    {
+      "version": "20261219010000",
+      "name": "queue_reservations"
+    },
+    {
+      "version": "20261219020000",
+      "name": "hosted_ingest_prerequisites"
+    },
+    {
+      "version": "20261219030000",
+      "name": "private_intelligence"
+    }
+  ],
+  "observed_untracked_schema_through": "20260819100000",
+  "newest_five_and_truth_pilot_applied": false,
+  "aggregate_function_md5": "187b5e38272d22e10342ab76346f6921",
+  "source": "52 production ledger versions plus ten observed untracked older schema migrations; five newest and truth pilot absent"
+}

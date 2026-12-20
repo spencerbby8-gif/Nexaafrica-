@@ -97,6 +97,11 @@ const MIGRATIONS_DIRS = [
 ];
 // migrations/staging is applied separately, after the blanket grant pass — see up().
 const STAGING_DIR = join(engineRoot, "migrations", "staging");
+const PRODUCTION_BASELINE = process.env.NEXA_PRODUCTION_BASELINE
+  ? JSON.parse(readFileSync(process.env.NEXA_PRODUCTION_BASELINE, "utf8"))
+  : null;
+const BASELINE_VERSIONS = new Set((PRODUCTION_BASELINE?.versions ?? []).map((v) => v.version));
+const UNTRACKED_THROUGH = process.env.NEXA_UNTRACKED_THROUGH || "";
 const STATE = { pgPidFile: join(PGDATA, "postmaster.pid"), rgrstPid: "/tmp/nexa-postgrest.pid" };
 const PROXY_PID = "/tmp/nexa-pgrst-proxy.pid";
 
@@ -357,7 +362,7 @@ async function up() {
   const perDir = [];
   for (const dir of MIGRATIONS_DIRS.filter((d) => d !== STAGING_DIR)) {
     if (!existsSync(dir)) throw new Error(`Missing migration directory: ${dir}`);
-    const files = readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
+    const files = readdirSync(dir).filter((f) => f.endsWith(".sql") && (!PRODUCTION_BASELINE || BASELINE_VERSIONS.has(f.split("_")[0]) || (UNTRACKED_THROUGH && f.split("_")[0] <= UNTRACKED_THROUGH))).sort();
     const results = [];
     for (const f of files) {
       const err = await applyFile(client, join(dir, f));
@@ -370,7 +375,7 @@ async function up() {
   }
 
   // migrations/staging LAST: it is the only directory that knows production's grant shape.
-  for (const dir of MIGRATIONS_DIRS.filter((d) => d === STAGING_DIR)) {
+  for (const dir of MIGRATIONS_DIRS.filter((d) => d === STAGING_DIR && !PRODUCTION_BASELINE)) {
     if (!existsSync(dir)) throw new Error(`Missing migration directory: ${dir}`);
     const files = readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
     const results = [];

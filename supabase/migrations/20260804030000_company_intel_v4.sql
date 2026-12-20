@@ -11,6 +11,14 @@ alter table public.company_intelligence
   add column if not exists remote_friendliness real not null default 0;
 
 -- V4 company aggregation (replaces V3 — same name, richer output).
+DO $nexa_preserve_newer$
+BEGIN
+  -- Recovery: an unapplied legacy migration must not downgrade a newer production contract.
+  IF to_regprocedure('public.aggregate_company_intelligence()') IS NOT NULL
+     AND pg_get_function_result(to_regprocedure('public.aggregate_company_intelligence()')) LIKE '%africa_open_jobs%' THEN
+    RAISE NOTICE 'Preserving newer aggregate_company_intelligence: v4 skipped when honesty contract exists';
+  ELSE
+    EXECUTE $nexa_legacy$
 drop function if exists public.aggregate_company_intelligence();
 create function public.aggregate_company_intelligence()
 returns table (
@@ -100,3 +108,7 @@ as $$
     GROUP BY j.company
   ) r ON r.company = a.company;
 $$;
+$nexa_legacy$;
+  END IF;
+END
+$nexa_preserve_newer$;

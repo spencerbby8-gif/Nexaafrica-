@@ -7,11 +7,9 @@ type Result =
   | { ok: true; saved: boolean }
   | { ok: false; error: 'unauthorized' | 'not_found' | 'unknown' }
 
-/**
- * Toggle a job in the current user's saved list.
- * Idempotent: calling twice with the same jobId returns to the original state.
- */
-export async function toggleSavedJob(jobId: string): Promise<Result> {
+// Express intent rather than flipping the row: a replay must not undo a save.
+export async function toggleSavedJob(jobId: string, desired: boolean): Promise<Result> {
+  if (typeof desired !== 'boolean' || typeof jobId !== 'string') return { ok: false, error: 'unknown' }
   const supabase = await createClient()
   const {
     data: { user },
@@ -28,28 +26,13 @@ export async function toggleSavedJob(jobId: string): Promise<Result> {
     .maybeSingle()
   if (jobErr || !job) return { ok: false, error: 'not_found' }
 
-  const { data: existing, error: existErr } = await supabase
-    .from('saved_jobs')
-    .select('id')
-    .eq('user_id', user.id)
-    .eq('job_id', jobId)
-    .maybeSingle()
-  if (existErr) return { ok: false, error: 'unknown' }
-
-  if (existing) {
-    const { error: delErr } = await supabase
-      .from('saved_jobs')
-      .delete()
-      .eq('id', existing.id)
-    if (delErr) return { ok: false, error: 'unknown' }
-    revalidatePath('/saved')
-    return { ok: true, saved: false }
-  }
-
-  const { error: insErr } = await supabase
-    .from('saved_jobs')
-    .insert({ user_id: user.id, job_id: jobId })
-  if (insErr) return { ok: false, error: 'unknown' }
+  const rows = supabase.from('saved_jobs')
+  const { error } = desired
+    ? await rows.upsert({ user_id: user.id, job_id: jobId }, {
+        onConflict: 'user_id,job_id', ignoreDuplicates: true,
+      })
+    : await rows.delete().eq('user_id', user.id).eq('job_id', jobId)
+  if (error) return { ok: false, error: 'unknown' }
   revalidatePath('/saved')
-  return { ok: true, saved: true }
+  return { ok: true, saved: desired }
 }

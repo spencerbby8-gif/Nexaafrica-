@@ -10,7 +10,7 @@ import { Buffer } from 'node:buffer'
 import process from 'node:process'
 import { URL } from 'node:url'
 import console from 'node:console'
-const base = "https://v0-nexa-platform-architecture-eszfz31mv.vercel.app",
+const base = "https://v0-nexa-platform-architecture-l9j1aa2hc.vercel.app",
   ref = "kvqldixbjdtrdfsxbdgz",
   db = `https://${ref}.supabase.co`;
 const { STAGING_ANON: anon, STAGING_SERVICE: service } = process.env;
@@ -193,13 +193,13 @@ async function smoke() {
   const job_id = ok(
     await c.from("jobs").select("id").eq("slug", path.slice(6)).single(),
   ).id;
-  ok(
-    await c
-      .from("saved_jobs")
-      .insert({ job_id, user_id: a.id })
-      .select()
-      .single(),
-  );
+  const bookmark = (name) => p.getByRole("button", { name, exact: true });
+  await bookmark("Save this role").click();
+  await p.locator('button[aria-label="Remove from saved"]:enabled').waitFor();
+  await p.setViewportSize({ width: 1366, height: 900 });
+  await p.locator('button[aria-pressed="true"]:visible').filter({ hasText: /^Saved$/ }).waitFor();
+  await p.reload();
+  assert.equal(await bookmark("Saved").getAttribute("aria-pressed"), "true");
   await p.goto("/saved");
   await p.locator(`a[href="${path}"]`).first().waitFor();
   console.log("saved job readback");
@@ -214,9 +214,13 @@ async function smoke() {
       0,
     );
   }
-  ok(
-    await c.from("saved_jobs").delete().eq("job_id", job_id).select().single(),
-  );
+  await p.goto(path);
+  await bookmark("Saved").click();
+  await p.locator('button[aria-pressed="false"]:enabled:visible').filter({ hasText: /^Save$/ }).waitFor();
+  await p.reload();
+  assert.equal(await bookmark("Save").getAttribute("aria-pressed"), "false");
+  assert.equal(ok(await c.from("saved_jobs").select("job_id").eq("job_id", job_id)).length, 0);
+  console.log("mobile save, desktop removal, reload and ownership passed");
   await api(version, "DELETE");
   await api(version, "GET", {}, 404);
   object = null;

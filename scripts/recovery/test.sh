@@ -17,8 +17,13 @@ create table public.profiles(id int primary key references auth.users, raw_cv_te
 insert into public.profiles values(7,'fixture CV'),(8,null);
 create table public.applicant_boards(owner_id int references auth.users, revision bigint, board jsonb);
 insert into public.applicant_boards values(7,3,'{"roles":[{"stage":"Applied"}]}');
-create table storage.objects(owner_id int references auth.users, name text unique);
-insert into storage.objects values(7,'7/versions/one.json'),(8,'8/versions/two.json');
+create table auth.identities(user_id int references auth.users, provider text, unique(user_id,provider));
+insert into auth.identities values (7,'email'),(8,'email'),(8,'google');
+create table storage.buckets(id text primary key, public boolean not null);
+insert into storage.buckets values ('cvs',false);
+create table storage.objects(owner_id int references auth.users, name text unique,
+ bucket_id text references storage.buckets default 'cvs', metadata jsonb default '{"mimetype":"application/json"}');
+insert into storage.objects(owner_id,name) values(7,'7/versions/one.json'),(8,'8/versions/two.json');
 create schema supabase_migrations;
 create table supabase_migrations.schema_migrations(version text primary key);
 insert into supabase_migrations.schema_migrations values ('fixture');
@@ -53,3 +58,12 @@ printf bad >> "$work/storage/1.age"
 if python3 objects.py restore "$work/storage" "$work/corrupt" "$work/key" 2>/dev/null; then exit 1; fi
 [[ ! -e $work/missing && ! -e $work/swapped && ! -e $work/corrupt ]]
 echo 'Missing, substituted and corrupt object archives rejected'
+
+mkdir -p "$work/private/cvs" "$work/config"
+cp -r "$work/export/"* "$work/private/cvs/"
+printf '%s' 'verification-required' > "$work/config/email-policy"
+python3 generation.py pack "$work/generation" "$work/private" "$work/config"
+python3 generation.py verify "$work/generation" "$work/key"
+printf x >> "$work/generation/config/0.age"
+if python3 generation.py verify "$work/generation" "$work/key" 2>/dev/null; then exit 1; fi
+echo 'Generation with mismatched configuration rejected'

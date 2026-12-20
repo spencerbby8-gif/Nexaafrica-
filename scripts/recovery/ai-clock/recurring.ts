@@ -69,8 +69,7 @@ async function tick() {
   const lease = await db.from('ai_pilot_runs').insert({id,label:prefix+day,job_ids:[job],max_requests:2})
   if (lease.error?.code === '23505') return 'duplicate'
   if (lease.error) throw Error('pilot insert')
-  let reconciled = false
-  try {
+  {
     const result = await withPilotBudget(id,()=>processAIQueue(1,{
       jobIds:[job],maxRecords:1,maintenance:false,fresh:true,budget:new ProviderBudget(2),
     }))
@@ -79,18 +78,15 @@ async function tick() {
     const pilot = await db.from('ai_pilot_runs').select('requests_reserved').eq('id',id).single()
     if (queue.error || requests.error || pilot.error || requests.data.length !== pilot.data.requests_reserved ||
         requests.data.some(r=>r.provider!=='cloudflare' || r.outcome==='reserved')) throw Error('accounting')
-    reconciled = queue.data.status !== 'processing'
+    if (queue.data.status === 'processing') throw Error('unresolved lease')
+    const close = await db.from('ai_pilot_runs').update({status:'closed'}).eq('id',id).select('id').single()
+    if (close.error) throw Error('close failed')
     console.log('cycle',result.claimed,queue.data.status,queue.data.outcome,requests.data.length)
     if (result.claimed !== 1 || result.failed || queue.data.status !== 'completed' || queue.data.outcome !== 'persisted' ||
         !requests.data.some(r=>r.outcome==='success')) throw Error('not persisted')
     const intelligence = await db.from('job_ai_intelligence').select('model_version').eq('job_id',job).single()
     if (intelligence.error || !intelligence.data.model_version?.startsWith('cloudflare:')) throw Error('missing result')
     return 'persisted'
-  } finally {
-    if (reconciled) {
-    const close = await db.from('ai_pilot_runs').update({status:'closed'}).eq('id',id).select('id').single()
-    if (close.error) throw Error('close failed')
-    }
   }
 }
 async function schedule() {

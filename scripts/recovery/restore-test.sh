@@ -23,3 +23,6 @@ done
 cmp -s "$work/original.sha" "$work/recovered.sha" || { echo 'Logical stream mismatch; do not release'; exit 1; }
 psql -XAtq -v ON_ERROR_STOP=1 -c 'select count(*) as migration_count from supabase_migrations.schema_migrations'
 echo 'Isolated restore and logical comparison passed'
+if [[ -n ${NEXA_VERIFY_OBJECTS:-} ]]; then
+  python3 "$(dirname "$0")/generation.py" inspect
+fi

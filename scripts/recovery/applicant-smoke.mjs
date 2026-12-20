@@ -10,9 +10,11 @@ import { Buffer } from 'node:buffer'
 import process from 'node:process'
 import { URL } from 'node:url'
 import console from 'node:console'
-const base = "https://v0-nexa-platform-architecture-l9j1aa2hc.vercel.app",
+const base = process.env.NEXA_PREVIEW,
   ref = "kvqldixbjdtrdfsxbdgz",
   db = `https://${ref}.supabase.co`;
+assert(/^https:\/\/v0-nexa-platform-architecture-[a-z0-9]+\.vercel\.app$/.test(base));
+assert.match(await (await fetch(base + '/robots.txt', {redirect:'error'})).text(), /^Disallow: \/$/m);
 const { STAGING_ANON: anon, STAGING_SERVICE: service } = process.env;
 for (const [key, role] of [
   [anon, "anon"],
@@ -92,6 +94,29 @@ async function smoke() {
   const a = await account(),
     b = await account(),
     { page: p, client: c, api } = a;
+  const guest = createClient(db, anon, {auth:{persistSession:false}});
+  for (const relation of ['job_evidence','job_scores','job_moderation','job_investigations','job_intelligence_summary']) {
+    for (const client of [guest,c]) {
+      const result = await client.from(relation).select('*').limit(1);
+      assert.equal(result.error?.code, '42501', relation);
+      assert.equal(result.data, null);
+    }
+    ok(await admin.from(relation).select('*').limit(1));
+    console.log(relation, 'anon/auth denied; service read passed');
+  }
+  await p.goto('/jobs');
+  const start = await p.locator('a[href^="/role/"]').first().getAttribute('href');
+  await p.goto(start);
+  await p.getByRole('button', {name:'Apply for this role'}).click();
+  await p.getByRole('link',{name:'Upload CV',exact:true}).click();
+  await p.waitForURL(url => url.pathname === '/onboarding');
+  await p.getByRole('button',{name:'Enter manually'}).click();
+  await p.getByLabel('Summary',{exact:true}).fill('Test engineering and automation');
+  await p.getByLabel('Target role or direction').fill('Engineer');
+  await p.getByRole('button',{name:'Tailor CV'}).click();
+  await p.getByRole('button',{name:'Accept and preview'}).click();
+  await p.locator('[title="CV preview"]').waitFor();
+  console.log('incomplete gate, onboarding, review and preview');
   const doc = await PDFDocument.create();
   doc
     .addPage()
@@ -190,9 +215,16 @@ async function smoke() {
   assert.equal(await p.locator("[name=stage]").inputValue(), "Applied");
   assert((await p.locator("[name=note]").inputValue()) === marker);
   console.log("tracking and reload");
-  const job_id = ok(
-    await c.from("jobs").select("id").eq("slug", path.slice(6)).single(),
-  ).id;
+  const job = ok(await c.from('jobs').select('id,apply_url,eligibility,is_active').eq('slug',path.slice(6)).single());
+  const job_id = job.id;
+  assert(job.is_active && job.eligibility !== 'restricted');
+  assert.equal(ok(await c.from('profiles').select('status').eq('id',a.id).single()).status,'ready');
+  await p.goto(path);
+  const handoff = p.locator('[aria-label="Apply"] a').filter({hasText:'Apply for this role'});
+  console.log('handoff: anchors, href present, gate buttons', await handoff.count(),await handoff.evaluateAll(nodes=>nodes.map(x=>x.hasAttribute('href'))),await p.getByRole('button',{name:'Apply for this role'}).count());
+  assert.equal(await handoff.getAttribute('href'),job.apply_url);
+  assert.equal(new URL(job.apply_url).protocol,'https:');
+  console.log('eligible role, ready profile and direct employer handoff');
   await p.goto(path);
   const bookmark = (name) => p.getByRole("button", { name, exact: true });
   await bookmark("Save this role").click();

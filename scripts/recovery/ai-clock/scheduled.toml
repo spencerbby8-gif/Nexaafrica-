@@ -1,0 +1,16 @@
+name = "nexa-rc-clock-staging"
+main = "scheduled.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+[ai]
+binding = "AI"
+[[r2_buckets]]
+binding = "EVIDENCE"
+bucket_name = "nexa-dev-objects"
+[[workflows]]
+name = "nexa-rc-clock-staging"
+binding = "CLOCK"
+class_name = "Clock"
+[triggers]
+crons = ["*/2 * * * *"]

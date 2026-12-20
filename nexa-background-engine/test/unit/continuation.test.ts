@@ -23,3 +23,17 @@ it('reserves the audit and resumes only fully accounted budget stops',()=>{
   expect(resumePage(stopped,'wwr-sales','parent',101).initialCursor).toBe(45)
   expect(()=>resumePage({...stopped,supabase:{...parent.supabase!,reconciliation:undefined}},'wwr-sales','parent',101)).toThrow()
 })
+
+it('refuses both a failed audit and persistence errors carried inside a successful step',()=>{
+  for(const delta of [{runRecorded:false},{error:'Too many subrequests'}]){
+    expect(()=>resumePage({...parent,supabase:{...parent.supabase!,...delta}},'wwr-sales','parent',101)).toThrow()
+  }
+})
+it('keeps WWR and Greenhouse under the free request ceiling even at former settings',()=>{
+  for(const old of ['57','71','300','400']) for(let feeds=1;feeds<=3;feeds++){
+    expect(pageWriteBudget(feeds,old)+feeds+2).toBeLessThanOrEqual(50)
+  }
+})
+it('429 responses do not cause immediate retries on missing or expired dates',()=>{
+  for(const header of [null,'0','invalid','Thu, 01 Jan 1970 00:00:00 GMT']) expect(retryDelay(header,1000)).toBe(60000)
+})

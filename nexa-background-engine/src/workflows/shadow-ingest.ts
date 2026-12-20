@@ -1,3 +1,4 @@
+import { verifyReceiptObject } from "../persistence/receipt-object";
 import { redirectTarget, resumePage, retryDelay } from '../ingest/continuation';
 import { resolveLimits as runtimeLimits } from "../lib/config";
 // B1 Shadow Ingest Workflow.
@@ -627,14 +628,13 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
         // A failed receipt write retries separately, never reissuing database mutations.
         await step.do(`receipts-${sliceCount}`,retry,async()=>{
           const key = `${SHADOW_PREFIX}/${entry.source}/${instanceId}/receipts-${sliceCount}.json`;
-          cfSubrequestsPhysical++;
-          await env.NEXA_OBJECTS!.put(key, JSON.stringify({instanceId,source:entry.source,slice:sliceCount,receipts:receipts??[],excluded:sliceResult.excluded??[]}),{
-            httpMetadata:{contentType:'application/json'},
-          });
+          const body = JSON.stringify({ instanceId, source: entry.source, slice: sliceCount, receipts: receipts ?? [], excluded: sliceResult.excluded ?? [] });
+          await verifyReceiptObject(env.NEXA_OBJECTS!, key, body, () => { cfSubrequestsPhysical++; });
           return true;
         });
         receiptSteps++;
-        cfSubrequestsTotal++;
+        cfSubrequestsTotal += 2;
+        maxCfSubrequestsPerStep = Math.max(maxCfSubrequestsPerStep, 2);
       }
       cfSubrequestsTotal += sliceResult.cfSubrequests;
       maxCfSubrequestsPerStep = Math.max(maxCfSubrequestsPerStep, sliceResult.cfSubrequests);

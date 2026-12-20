@@ -1,11 +1,15 @@
 // Private runner: Node 22, playwright (Chromium), pdf-lib, @supabase/ssr and @supabase/supabase-js.
 // Synthetic admin signup and password login; no email delivery or external applications.
-const assert = require("node:assert/strict"),
-  { randomUUID } = require("node:crypto"),
-  { chromium } = require("playwright"),
-  { PDFDocument } = require("pdf-lib"),
-  { createClient } = require("@supabase/supabase-js"),
-  { createServerClient } = require("@supabase/ssr");
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { chromium } from 'playwright'
+import { PDFDocument } from 'pdf-lib'
+import { createClient } from '@supabase/supabase-js'
+import { createServerClient } from '@supabase/ssr'
+import { Buffer } from 'node:buffer'
+import process from 'node:process'
+import { URL } from 'node:url'
+import console from 'node:console'
 const base = "https://v0-nexa-platform-architecture-b6guwfclt.vercel.app",
   ref = "kvqldixbjdtrdfsxbdgz",
   db = `https://${ref}.supabase.co`;
@@ -250,7 +254,7 @@ smoke()
       e.message.slice(0, 180),
       e.stack
         .split("\n")
-        .filter((l) => l.includes("smoke.cjs"))
+        .filter((l) => l.includes("smoke.mjs"))
         .slice(0, 2),
     );
     process.exitCode = 1;

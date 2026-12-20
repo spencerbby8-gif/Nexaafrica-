@@ -25,14 +25,22 @@ async function versions(req: Request) {
   const name = new URL(req.url).searchParams.get('name')
   if (name && !/^\d{13}-[a-f0-9-]{36}\.json$/.test(name))
     return reply({ error: 'Invalid version.' }, 400)
+  // A cached download is not evidence that an object still exists after deletion.
+  async function exists(key: string) {
+    const { data, error } = await storage.list(folder, { search: key, limit: 2 })
+    if (error) throw error
+    return data.some(item => item.name === key)
+  }
   try {
     if (req.method === 'DELETE') {
       if (!name) return reply({ error: 'Select a version.' }, 400)
       const { error } = await storage.remove([`${folder}/${name}`])
       if (error) throw error
+      if (await exists(name)) return reply({ error: 'Deletion not confirmed.' }, 503)
       return reply({ ok: true })
     }
     if (req.method === 'GET' && name) {
+      if (!(await exists(name))) return reply({ error: 'Version not available.' }, 404)
       const { data, error } = await storage.download(`${folder}/${name}`)
       if (error || !data || data.size > 500000)
         return reply({ error: 'Version not available.' }, 404)

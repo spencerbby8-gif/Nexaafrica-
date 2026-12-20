@@ -10,7 +10,7 @@ import { Buffer } from 'node:buffer'
 import process from 'node:process'
 import { URL } from 'node:url'
 import console from 'node:console'
-const base = "https://v0-nexa-platform-architecture-b6guwfclt.vercel.app",
+const base = "https://v0-nexa-platform-architecture-eszfz31mv.vercel.app",
   ref = "kvqldixbjdtrdfsxbdgz",
   db = `https://${ref}.supabase.co`;
 const { STAGING_ANON: anon, STAGING_SERVICE: service } = process.env;

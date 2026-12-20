@@ -416,6 +416,7 @@ export async function processAIQueue(
   const supabase = createServiceClient()
   const cap = options.maxRecords === undefined ? batchSize : Math.max(0, Math.floor(options.maxRecords))
   let claimed = 0
+  let reservedSlots = 0
 
   if (options.maintenance === true) {
   const { error: resetError } = await supabase.rpc('reset_stuck_ai_queue')
@@ -490,7 +491,7 @@ export async function processAIQueue(
     // still pending, so chained invocations or an overlapping cron can
     // never double-process the same job.
     const lease = new Date().toISOString()
-    const { data: claimed, error: claimError } = await supabase
+    const { data: acquired, error: claimError } = await supabase
       .from("ai_processing_queue")
       .update({ status: "processing", started_at: lease, next_retry_at: null, last_attempt_at:new Date().toISOString(), outcome:"processing", attempts: item.attempts + 1 })
       .eq("id", item.id)
@@ -500,7 +501,8 @@ export async function processAIQueue(
       .eq("attempts", item.attempts)
       .select("id")
     if (claimError) throw new Error("Queue claim failed")
-    if (!claimed || claimed.length === 0) { skippedClaim++; return }
+    if (!acquired || acquired.length === 0) { skippedClaim++; return }
+    claimed += 1
     class LeaseError extends Error {}
     async function finish(patch: Record<string, unknown>) {
       const { data, error } = await supabase.from("ai_processing_queue").update(patch)
@@ -889,10 +891,10 @@ export async function processAIQueue(
         if (options.budget && options.budget.spent >= options.budget.cap) { budgetStop = true; break }
         // Hard record cap: the increment happens synchronously before the first
         // await, so N workers can never collectively claim more than the cap.
-        if (claimed >= cap) break
+        if (reservedSlots >= cap) break
         const item = queueItems[cursor++]
         if (!item) break
-        claimed += 1
+        reservedSlots += 1
         await processOne(item)
       }
     })
@@ -903,7 +905,7 @@ export async function processAIQueue(
   await withQueueLedger(() => budget ? runWithProviderBudget(budget, runWorkers) : runWorkers())
 
   // Log final stats
-  deferred += Math.max(0, queueItems.length - claimed)
+  deferred += Math.max(0, queueItems.length - reservedSlots)
 
   const budgetSnapshot = options.budget?.snapshot() ?? null
   console.log(JSON.stringify({ scope: "ai_engine", event: "queue_done", processed, failed, skippedClaim, claimed, maxRecords: cap, deferred, budgetStop, circuitTripped: consecutiveItemFailures >= 12, concurrency, elapsedMs: Date.now() - loopStart, providerBudget: budgetSnapshot }))

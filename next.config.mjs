@@ -42,6 +42,9 @@ const nextConfig = {
   compress: true,
   poweredByHeader: false,
   // Keep rewrites/redirects explicit for canonical SEO
+  async redirects() {
+    return [{ source: '/sitemap.xml', destination: '/sitemaps.xml', permanent: true }]
+  },
   async headers() {
     return [
       {

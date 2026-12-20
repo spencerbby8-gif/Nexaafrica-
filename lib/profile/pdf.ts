@@ -13,10 +13,26 @@ export async function extractPdfText(buffer: Buffer, timeoutMs = 25_000): Promis
   const work = (async () => {
     // Lazy import so a build/bundling problem with unpdf can't crash the
     // serverless function at module init.
-    const { extractText } = await import("unpdf")
-    const result = await extractText(data, { mergePages: true })
-    const text = Array.isArray(result.text) ? result.text.join("\n") : (result.text ?? "")
-    return cleanText(text)
+    const {getDocumentProxy}=await import('unpdf')
+    const doc=await getDocumentProxy(data,{isEvalSupported:false,verbosity:0})
+    try {
+      if(doc.numPages>12) throw Error('Page limit')
+      let text=''
+      for(let n=1;n<=doc.numPages;n++){
+        const page=await doc.getPage(n)
+        const {items}=await page.getTextContent()
+        let y:number|undefined
+        for(const item of items){
+          if(!('str' in item))continue
+          if(y!==undefined && Math.abs(item.transform[5]-y)>3)text+='\n'
+          text+=item.str+(item.hasEOL?'\n':' ')
+          y=item.hasEOL?undefined:item.transform[5]
+          if(text.length>100000)throw Error('Text limit')
+        }
+        text+='\n';page.cleanup()
+      }
+      return cleanText(text)
+    } finally {await doc.destroy()}
   })()
 
   let timer: ReturnType<typeof setTimeout> | null = null

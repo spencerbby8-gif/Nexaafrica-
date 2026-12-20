@@ -6,7 +6,7 @@ import {
   extractSalary,
   htmlToMarkdown,
   isOpenToAfrica,
-  parsePostedDate,
+  parsePostedDate, parseExpiry, providerContract,
   resolveCountry,
   type NormalizedJob,
 } from '@/lib/ingest/normalize'
@@ -67,7 +67,11 @@ export async function fetchWeWorkRemotely(category: string = 'remote-jobs'): Pro
     if (description_md.length < 60) continue
     
     const pubDate = pubDateMatch ? pubDateMatch[1] : null
-    const eligibility = classifyEligibility('Worldwide', title, description_md)
+    const region = /<region>([^<]+)<\/region>/i.exec(itemXml)?.[1].trim()
+    const location = region === 'Anywhere in the World' ? 'Worldwide' : region || 'Location not stated'
+    const contract = /<type>([^<]+)<\/type>/i.exec(itemXml)?.[1]
+    const expiry = /<expires_at>([^<]+)<\/expires_at>/i.exec(itemXml)?.[1]
+    const eligibility = classifyEligibility(location, title, description_md)
     
     // Extract category from URL or use passed category
     const cat = category.replace('remote-', '').replace('-jobs','') || 'other'
@@ -79,10 +83,10 @@ export async function fetchWeWorkRemotely(category: string = 'remote-jobs'): Pro
       description_md,
       apply_url: link,
       category: categorizeTitle(title, cat),
-      location: 'Worldwide',
-      country: 'Worldwide',
+      location,
+      country: location,
       salary_range: extractSalary(description_md),
-      employment_type: detectEmploymentType(title, description_md),
+      employment_type: providerContract(contract),
       tags: [cat],
       is_remote: true,
       is_open_to_africa: isOpenToAfrica(eligibility),
@@ -90,7 +94,7 @@ export async function fetchWeWorkRemotely(category: string = 'remote-jobs'): Pro
       posted_at: parsePostedDate(pubDate),
       source: 'weworkremotely',
       source_id: stableSourceId('weworkremotely', link),
-      expires_at: null,
+      expires_at: parseExpiry(expiry),
     })
   }
   

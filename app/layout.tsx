@@ -23,9 +23,9 @@ const defaultOg = ogImage({
   // No hard-coded inventory counts or freshness claims: both change daily and
   // a stale number in an OG image is a false claim of exactly the kind the
   // audit flagged. Descriptive copy only.
-  subtitle: 'Africa-eligible roles. Transparent pay. Direct apply.',
+  subtitle: 'Compare hiring regions and source details.',
   meta: 'Screened for Africa eligibility',
-  badge: 'Open to Africa',
+  badge: 'Remote jobs',
 })
 
 export const metadata: Metadata = {
@@ -35,7 +35,7 @@ export const metadata: Metadata = {
     template: '%s · Nexa',
   },
   description:
-    'Nexa helps African professionals find legitimate global remote work. Verified roles, transparent pay, no noise.',
+    'Find remote jobs for African professionals. Compare source listings, hiring regions, employer information and pay where disclosed.',
   keywords: [
     'remote jobs',
     'Africa remote work',
@@ -46,7 +46,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'Nexa — Remote work for African talent',
     description:
-      'Legitimate global remote work for African professionals. Verified roles, transparent pay.',
+      'Explore remote jobs, hiring regions and company research for African professionals.',
     url: siteUrl(),
     siteName: 'Nexa',
     type: 'website',

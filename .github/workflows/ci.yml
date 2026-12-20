@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main, arena/019f4801-freeborn, 'recovery/**']
   push:
-    branches: [main, arena/019f4801-freeborn, 'recovery/**']
+    branches: [main, arena/019f4801-freeborn, 'recovery/**', 'feat/nexa-product-discovery-workspace']
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}

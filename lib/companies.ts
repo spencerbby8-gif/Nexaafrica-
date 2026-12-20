@@ -1,6 +1,7 @@
 import { getAIIntelligenceWithQueueStatus } from '@/lib/ai/queries'
 import { isPublicJob } from '@/lib/jobs/public-policy'
 import 'server-only'
+import { sourceRecord } from '@/lib/jobs/source-record'
 import { createClient } from '@/lib/supabase/server'
 import type { Job } from '@/lib/types'
 
@@ -159,7 +160,7 @@ async function publicCompanyRows(rows: Job[]): Promise<Job[]> {
     const batch=rows.slice(i,i+100)
     const {aiMap,queueStatus,queueError}=await getAIIntelligenceWithQueueStatus(batch.map(j=>j.id))
     for(const j of batch) {
-      const job={...j,aiIntelligence:aiMap.get(j.id)||null,_queueStatus:queueStatus.get(j.id)||null,_queueError:queueError.get(j.id)||null}
+      const job={...sourceRecord(j),aiIntelligence:aiMap.get(j.id)||null,_queueStatus:queueStatus.get(j.id)||null,_queueError:queueError.get(j.id)||null}
       if(isPublicJob(job)) safe.push(job)
     }
   }

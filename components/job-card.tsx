@@ -1,3 +1,5 @@
+import { publication } from '@/lib/jobs/dates'
+import { displayRange } from '@/lib/jobs/listing-labels'
 import Link from 'next/link'
 import { TrustBadge } from '@/components/trust-badge'
 import { CompanyAvatar } from '@/components/company-avatar'
@@ -24,8 +26,9 @@ export function JobCard({
   aiIntelligence?: JobAIIntelligenceRow | null
   showOpportunityIntelligence?: boolean
 }) {
-  const fresh = isFresh(job.posted_at, 3)
-  const salary = salaryDisplay(job.salary_range, { openToAfrica: job.is_open_to_africa })
+  const posted = publication(job)
+  const fresh = posted && isFresh(posted, 3)
+  const salary = salaryDisplay(displayRange(job.salary_range))
   const excerpt = getJobCardExcerpt(job.description_md)
   return (
     <Link
@@ -44,8 +47,8 @@ export function JobCard({
             </p>
           </div>
           <div className="flex shrink-0 flex-col items-end gap-1">
-            <span className="shrink-0 text-xs text-muted-foreground" title={postedLabel(job.posted_at)}>
-              {relativeTime(job.posted_at)}
+            <span className="shrink-0 text-xs text-muted-foreground" title={posted ? postedLabel(posted) : 'Posting date unknown'}>
+              {posted ? relativeTime(posted) : 'Date unknown'}
             </span>
             <ProofBadge intelligence={aiIntelligence ?? (job as any)?.aiIntelligence ?? null} queueStatus={(job as any)?._queueStatus ?? null} queueError={(job as any)?._queueError ?? null} variant="compact" />
           </div>
@@ -107,8 +110,8 @@ export function JobCard({
             // never show an open-to-Africa badge, even when the AI found Africa
             // language — the system's own flag wins.
             if (job.is_open_to_africa === false) return null
-            if (effective === 'explicit') return <TrustBadge variant="verified" label="Open to Africa" />
-            if (effective === 'likely') return <TrustBadge variant="verified" label="Likely open" />
+            if (effective === 'explicit') return <TrustBadge variant="verified" label="Africa signal" />
+            if (effective === 'likely') return <TrustBadge variant="verified" label="Likely open · check" />
             return null
           })()}
           {employmentLabel(job.employment_type) && (

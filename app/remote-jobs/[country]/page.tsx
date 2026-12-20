@@ -1,3 +1,4 @@
+import { mentionsLocation } from '@/lib/jobs/listing-labels'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
@@ -8,9 +9,9 @@ import { IntentRail } from '@/components/intent-rail'
 import { FAQ } from '@/components/faq'
 import { breadcrumbJsonLd, itemListJsonLd, jsonLdString } from '@/lib/seo'
 import { COUNTRIES, getCountry } from '@/lib/countries'
-import { getCategories, getJobsWithAI, countJobs } from '@/lib/queries'
+import { getCategories, getJobsWithAI } from '@/lib/queries'
 
-export const revalidate = 600
+export const revalidate = 120
 
 type Params = { country: string }
 
@@ -26,13 +27,15 @@ export async function generateMetadata({
   const { country } = await params
   const c = getCountry(country)
   if (!c) return {}
+  const hasRoles = (await getJobsWithAI({country:c.slug === 'worldwide' ? undefined : c.name,limit:1})).length > 0
   const title = c.slug === 'worldwide'
-    ? 'Remote jobs hiring worldwide'
-    : `Remote jobs hiring in ${c.name}`
-  const description = c.intro
+    ? 'Remote jobs across regions'
+    : `Remote job search · ${c.name}`
+  const description = `Explore remote roles and check hiring requirements for ${c.name}.` 
   return {
     title,
     description,
+    ...(!hasRoles ? {robots:{index:false,follow:true}} : {}),
     alternates: { canonical: `/remote-jobs/${c.slug}` },
     openGraph: { title, description, type: 'website' },
     twitter: { card: 'summary', title, description },
@@ -54,12 +57,13 @@ export default async function CountryHubPage({
       ? { openToAfrica: true, limit: 60 }
       : { country: c.name, limit: 60 }
 
-  const [jobs, total, categories] = await Promise.all([
+  const [jobs, categories] = await Promise.all([
     getJobsWithAI(filter),
-    countJobs(filter),
     getCategories(),
   ])
 
+  const named = c.isAfrican ? jobs.filter(job=>mentionsLocation(job,c.name)) : []
+  const broader = jobs.filter(job=>!named.includes(job))
   const breadcrumbs = breadcrumbJsonLd([
     { name: 'Nexa', url: '/' },
     { name: 'Remote jobs', url: '/jobs' },
@@ -75,8 +79,8 @@ export default async function CountryHubPage({
   )
 
   const heroTitle = c.slug === 'worldwide'
-    ? 'Remote jobs hiring worldwide'
-    : `Remote jobs hiring in ${c.name}`
+    ? 'Remote jobs across regions'
+    : `Remote job search · ${c.name}`
 
   return (
     <SiteShell>
@@ -103,14 +107,7 @@ export default async function CountryHubPage({
             {heroTitle}
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-            {total > 0 ? (
-              <>
-                {total} active remote {total === 1 ? 'role' : 'roles'} on Nexa.{' '}
-                {c.intro}
-              </>
-            ) : (
-              c.intro
-            )}
+            {jobs.length} listings shown. {c.isAfrican ? `A location mention is not confirmation of eligibility in ${c.name}. Other listings have broader Africa signals only.` : 'Check hiring restrictions in the original listing.'}
           </p>
         </header>
 
@@ -122,14 +119,14 @@ export default async function CountryHubPage({
           <IntentRail />
         </div>
 
-        <section className="mt-8">
-          <h2 className="text-sm font-medium text-muted-foreground">
-            Open roles
-          </h2>
-          <div className="mt-3">
-            <JobFeed jobs={jobs} />
-          </div>
-        </section>
+        {c.isAfrican && <section className="mt-8 space-y-4">
+          <h2 className="text-lg font-semibold">Location field names {c.name} · {named.length}</h2>
+          {named.length ? <JobFeed jobs={named}/> : <p className="text-sm text-muted-foreground">No exact location mentions in this selection. This does not rule out eligibility.</p>}
+        </section>}
+        {(broader.length > 0 || !c.isAfrican) && <section className="mt-8 space-y-4">
+          <h2 className="text-lg font-semibold">{c.isAfrican ? 'Other Africa-wide leads' : 'Remote listings'} · {broader.length}</h2>
+          <JobFeed jobs={broader} />
+        </section>}
 
         <section className="mt-12 border-t border-border/60 pt-6">
           <h2 className="text-sm font-medium text-muted-foreground">
@@ -154,12 +151,9 @@ export default async function CountryHubPage({
             Hiring reality in {c.name}
           </h2>
           <div className="mt-4 max-w-3xl space-y-4 text-[15px] leading-relaxed text-muted-foreground">
-            <p>{c.hiringNote}</p>
+            <p>Check the original listing for work authorization, residence and time-zone requirements. A country mention is not a hiring guarantee.</p>
             <p>
-              Every role on Nexa is reviewed before it goes live. Closed and
-              expired listings are removed automatically. Applying is always
-              free — Nexa never charges candidates and does not partner with
-              recruiters who do.
+              Nexa screens listings but cannot guarantee they are still open. Confirm the hiring entity and the application destination. Nexa does not charge applicants.
             </p>
           </div>
         </section>

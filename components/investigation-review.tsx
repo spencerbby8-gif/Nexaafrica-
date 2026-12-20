@@ -15,12 +15,18 @@ type Batch = { run: string; asOf: string; items: Row[]; sources: Record<number, 
 export async function InvestigationReview() {
   if (!stagingTruth) return null
   const { data, error } = await createServiceClient().rpc('truth2_review')
-  if (error || !data) return <p>Private v2 pilot unavailable.</p>
+  if (error || !data) return <p id="briefings">Private pilot unavailable.</p>
   const batch = data as Batch
-  return <section className="my-8 space-y-3">
+  const stale = batch.items.filter(row=>!row.current)
+  const current = batch.items.filter(row=>row.current)
+  return <section id="briefings" className="my-8 space-y-3">
     <h2 className="text-xl font-semibold">Applicant briefing previews · private staging</h2>
     <p className="text-sm text-muted-foreground">Snapshot {batch.asOf} · {batch.run}. Scores measure evidence, not probabilities. Higher review risk means more checks needed. Nothing here is published.</p>
-    {batch.items.map(row => {
+    <div className="flex flex-wrap gap-4 rounded-xl bg-card p-4 text-sm">
+      <strong>{batch.items.length} briefings</strong><span className="text-amber-300">{stale.length} stale · shown first</span>
+      <span>{current.length} current snapshots</span><span>{Object.keys(batch.sources).length} source records</span>
+    </div>
+    {[...stale,...current].map(row => {
       const anchor = `pilot-${row.slot}-`
       const cite = (refs:number[]) => refs.map(n => <a key={n} href={`#${anchor}${n}`} className="ml-1 underline">[{n}]</a>)
       const group = (label: string, match: RegExp) => {
@@ -51,7 +57,7 @@ export async function InvestigationReview() {
           <dl className="grid gap-3 sm:grid-cols-2">{Object.entries(row.scores).map(([key,s]) => <div key={key} className="rounded-lg border p-3"><dt className="font-medium">{key} · {s.points === null ? 'unknown' : `${s.points}/100`}</dt><dd>{s.reason} {cite(s.citations)}</dd></div>)}</dl>
           <h3 className="font-semibold">Evidence ledger</h3>
           <p>Source dates are not event dates. Blocked pages, headlines and complaints are not verified findings.</p>
-          {row.refs.map((r,i) => <div className="break-words" key={i} id={anchor+(i+1)}><p>[{i+1}] {r.text}</p>
+          {row.refs.map((r,i) => <div className="scroll-mt-24 break-all rounded-lg p-2 target:bg-secondary" key={i} id={anchor+(i+1)}><p>[{i+1}] {r.text}</p>
             {r.sources.map(id => {
               if(id==='snapshot') return <a className="underline" key={id} href={row.origin} rel="noreferrer" target="_blank">Ingest snapshot · board link</a>
               const s=batch.sources[id]

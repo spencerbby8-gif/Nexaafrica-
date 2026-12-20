@@ -3,13 +3,14 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { SiteShell } from '@/components/site-shell'
 import { JobFeed } from '@/components/job-feed'
-import { JobFilters } from '@/components/job-filters'
+import { SaveSearch } from '@/components/workspace'
+import { jobFilterParams, parseSearch } from '@/lib/jobs/filters'
 import { JobSearchControls } from '@/components/job-search-controls'
 import { EmptyState } from '@/components/empty-state'
-import { TrustStrip } from '@/components/trust-strip'
+
 import { IntentRail } from '@/components/intent-rail'
-import { getCategories, getJobsWithAI } from '@/lib/queries'
-import type { EmploymentType } from '@/lib/types'
+import { getCategories } from '@/lib/queries'
+import { searchTitle } from '@/lib/workspace'
 
 export const revalidate = 120
 
@@ -20,142 +21,76 @@ export const metadata: Metadata = {
   alternates: { canonical: '/jobs' },
 }
 
-type SearchParams = {
-  q?: string
-  category?: string
-  employment_type?: string
-  remote?: string
-  africa?: string
-  usd?: string
-  verified?: string
-}
-
 export default async function JobsPage({
   searchParams,
 }: {
-  searchParams: Promise<SearchParams>
+  searchParams: Promise<Record<string, string | string[] | undefined>>
 }) {
-  const sp = await searchParams
-  
-  // Build filters object for both initial fetch and client-side pagination
-  const filters = {
-    q: sp.q?.trim() || undefined,
-    category: sp.category || undefined,
-    employmentType: (sp.employment_type as EmploymentType) || undefined,
-    remoteOnly: sp.remote === '1',
-    openToAfrica: sp.africa === '1',
-    usdOnly: sp.usd === '1',
-    verifiedOnly: sp.verified === '1',
-  }
-  
+  const params = new URLSearchParams()
+  for (const [key, v] of Object.entries(await searchParams))
+    if (v) params.set(key, Array.isArray(v) ? v[0] : v)
+  const filters = parseSearch(params)
   const [page, categories] = await Promise.all([
-    getPublicJobsPage({...filters,limit:20}), getCategories(),
+    getPublicJobsPage(filters),
+    getCategories(),
   ])
-  const jobs=page.jobs
-  const sortedJobs=jobs
-  const initialCursor=page.nextCursor
-
-  const hasFilters = Boolean(
-    sp.q || sp.category || sp.employment_type || sp.remote || sp.africa || sp.usd || sp.verified,
-  )
-
-  // Real, data-derived freshness signals using posted_at (real provider date) not created_at
-  const now = Date.now()
-  const DAY = 24 * 60 * 60 * 1000
-  const addedToday = sortedJobs.filter((j: any) => now - new Date(j.posted_at).getTime() < DAY).length
-  const addedThisWeek = sortedJobs.filter(
-    (j: any) => now - new Date(j.posted_at).getTime() < 7 * DAY,
-  ).length
-
+  const { jobs } = page
+  const pageNo = filters.page || 1
+  const active = jobFilterParams(filters)
+  const query = active.toString()
+  const hasFilters = !!query
+  const href = (n: number) => `/jobs?${query ? query + '&' : ''}page=${n}`
   return (
     <SiteShell>
       <div className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 sm:pt-10">
-        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-          Remote jobs
-        </h1>
-        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-          Reviewed roles from companies hiring remote. Filter by category, type,
-          or eligibility.
-        </p>
-
-        <div className="mt-5">
-          <JobSearchControls />
-        </div>
-
-        <div className="mt-5">
-          <TrustStrip />
-        </div>
-
-        <div className="mt-6 border-t border-border/60 pt-6">
-          <IntentRail />
-        </div>
-
-        <nav
-          aria-label="Categories"
-          className="mt-6 flex flex-wrap gap-1.5 border-t border-border/60 pt-6"
-        >
-          {categories.map((c) => (
-            <Link
-              key={c.slug}
-              href={`/jobs/${c.slug}/worldwide`}
-              className="rounded-md border border-border/70 bg-secondary px-3 py-1.5 text-xs text-foreground/80 transition-colors hover:border-foreground/30 hover:text-foreground"
-            >
-              {c.title}
-            </Link>
-          ))}
-        </nav>
-
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <p className="text-sm text-muted-foreground">
-              {jobs.length} role{jobs.length === 1 ? '' : 's'}
-              {sp.q ? <> for &ldquo;{sp.q}&rdquo;</> : null}
-            </p>
-            {jobs.length > 0 && (addedToday > 0 || addedThisWeek > 0) && (
-              <p className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
-                <span aria-hidden className="text-muted-foreground/40">{'\u00b7'}</span>
-                {addedToday > 0 ? (
-                  <span className="inline-flex items-center gap-1.5">
-                    <span
-                      aria-hidden
-                      className="relative inline-flex h-1.5 w-1.5"
-                    >
-                      <span className="absolute inset-0 rounded-full bg-accent/40" />
-                      <span className="relative h-full w-full rounded-full bg-accent" />
-                    </span>
-                    {addedToday} added today
-                  </span>
-                ) : (
-                  <span>{addedThisWeek} added this week</span>
-                )}
-              </p>
-            )}
-          </div>
-          <JobFilters categories={categories} />
-        </div>
-
-        {/* Intelligence quick-filters */}
-        <div className="mt-4 flex flex-wrap gap-2">
-          <Link
-            href={`/jobs?${new URLSearchParams({ ...(sp.q && { q: sp.q }), ...(sp.category && { category: sp.category }), ...(filters.verifiedOnly ? {} : { verified: '1' }) }).toString()}`}
-            className={`inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-[12px] font-medium transition-colors ${filters.verifiedOnly ? 'border-green-500/40 bg-green-500/10 text-green-400' : 'border-border/60 text-muted-foreground hover:border-foreground/30'}`}
-          >
-            Nexa Intelligence only
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
+            Remote jobs
+          </h1>
+          <Link href="/workspace" className="nx-link">
+            My searches →
           </Link>
         </div>
-
+        <p className="mt-2 text-sm text-muted-foreground">
+          Remote roles with Africa hiring signals. A worldwide or Africa label
+          does not confirm eligibility in your country.
+        </p>
+        <JobSearchControls key={params.toString()} categories={categories} />
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <p role="status" className="text-sm text-muted-foreground">
+            {page.total ?? `${page.matched}+`}{' '}
+            {page.total === 1 ? 'role' : 'roles'} · Page {pageNo}
+          </p>
+          {hasFilters && <SaveSearch query={query} />}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {Array.from(active, ([key, v]) => {
+            const rest = new URLSearchParams(active)
+            rest.delete(key)
+            return (
+              <Link
+                key={key}
+                className="rounded-md border bg-secondary px-3 py-2 text-xs break-all"
+                href={`/jobs?${rest}`}
+              >
+                {key === 'annual' ? 'Annual USD ≥ ' : ''}
+                {searchTitle(new URLSearchParams([[key, v]]).toString())} ×
+              </Link>
+            )
+          })}
+        </div>
         <div className="mt-4 pb-14">
           <JobFeed
-            initialJobs={sortedJobs}
-            initialCursor={initialCursor}
-            initialHasMore={page.hasMore}
-            filters={filters}
+            key={query + ':' + pageNo}
+            jobs={jobs}
             empty={
               <EmptyState
                 title={
-                  hasFilters
-                    ? 'No roles match these filters right now.'
-                    : 'No roles are live right now.'
+                  pageNo > 1
+                    ? 'No more results on this page.'
+                    : hasFilters
+                      ? 'No roles match these filters right now.'
+                      : 'No roles are live right now.'
                 }
                 body={
                   hasFilters
@@ -174,6 +109,21 @@ export default async function JobsPage({
               />
             }
           />
+          <nav aria-label="Result pages" className="mt-6 flex justify-between">
+            {pageNo > 1 && (
+              <Link className="nx-link" href={href(pageNo - 1)}>
+                ← Previous
+              </Link>
+            )}
+            {page.hasMore && (
+              <Link className="nx-link ml-auto" href={href(pageNo + 1)}>
+                Next page →
+              </Link>
+            )}
+          </nav>
+        </div>
+        <div className="mb-10">
+          <IntentRail />
         </div>
       </div>
     </SiteShell>

@@ -578,16 +578,32 @@ export function extractSalary(...fields: Array<string | null | undefined>): stri
  * never poison freshness. Returns null when no trustworthy date is available;
  * the ingest layer then falls back to the existing created_at.
  */
+function providerTime(raw: string | number | null | undefined): number {
+  if (raw == null || raw === '') return NaN
+  // Himalayas publishes seconds; accept millisecond epochs and ISO/RFC dates too.
+  const text = String(raw).trim()
+  if (/^\d{10}$/.test(text)) return Number(text) * 1000
+  if (/^\d{13}$/.test(text)) return Number(text)
+  return Date.parse(text)
+}
 export function parsePostedDate(raw: string | number | null | undefined): string | null {
-  if (raw == null || raw === '') return null
-  const d = typeof raw === 'number' ? new Date(raw) : new Date(raw)
-  const t = d.getTime()
-  if (Number.isNaN(t)) return null
-  const now = Date.now()
-  // Allow a small clock-skew window into the future, reject the rest.
-  if (t > now + 24 * 60 * 60 * 1000) return null
-  if (t < new Date('2005-01-01').getTime()) return null
-  return d.toISOString()
+  const t = providerTime(raw)
+  return t >= Date.UTC(2005,0,1) && t <= Date.now() + 86400000 ? new Date(t).toISOString() : null
+}
+export function parseExpiry(raw: string | number | null | undefined): string | null {
+  const t = providerTime(raw)
+  return t >= Date.UTC(2005,0,1) && t < Date.UTC(2100,0,1) ? new Date(t).toISOString() : null
+}
+export function providerContract(text: string | undefined | null): EmploymentType {
+  switch (text?.trim().toLowerCase().replace(/[ -]/g,'_')) {
+    case 'full_time': return 'full_time'
+    case 'part_time': return 'part_time'
+    case 'contract': case 'contractor': return 'contract'
+    case 'intern': case 'internship': return 'internship'
+    case 'temporary': return 'temporary'
+    case 'freelance': return 'freelance'
+    default: return 'unknown'
+  }
 }
 
 export interface NormalizedJob {

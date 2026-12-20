@@ -10,5 +10,58 @@ export function jobFilterParams(filters: JobFilters): URLSearchParams {
   if (filters.employmentType) p.set('employment_type', filters.employmentType)
   if (filters.freshDays) p.set('fresh', String(filters.freshDays))
   if (filters.q) p.set('q', filters.q)
+  if (filters.sort) p.set('sort', filters.sort)
+  if (filters.location) p.set('location', filters.location)
+  if (filters.level) p.set('level', filters.level)
+  if (filters.annual) p.set('annual', String(filters.annual))
   return p
+}
+
+export const jobTypes = [
+  'full_time',
+  'part_time',
+  'contract',
+  'freelance',
+  'consultant',
+  'temporary',
+  'internship',
+] as const
+export const levels = [
+  'entry',
+  'junior',
+  'senior',
+  'lead',
+  'staff',
+  'principal',
+  'intern',
+]
+export function parseSearch(p: URLSearchParams): JobFilters {
+  const text = (name: string) => p.get(name)?.trim().slice(0, 120) || undefined
+  const sort = text('sort'),
+    level = text('level'),
+    annual = Number(text('annual')),
+    fresh = Number(text('fresh'))
+  return {
+    q: text('q'),
+    category: text('category'),
+    country: text('country'),
+    location: text('location'),
+    employmentType: jobTypes.find((t) => t === text('employment_type')),
+    verifiedOnly: p.get('verified') === '1',
+    usdOnly: p.get('usd') === '1',
+    remoteOnly: p.get('remote') === '1',
+    openToAfrica: p.get('africa') === '1',
+    freshDays: [1, 3, 7, 30].includes(fresh) ? fresh : undefined,
+    sort:
+      sort === 'oldest' || sort === 'company' || sort === 'title'
+        ? sort
+        : undefined,
+    level: level && levels.includes(level) ? level : undefined,
+    annual:
+      Number.isSafeInteger(annual) && annual > 0 && annual <= 10000000
+        ? annual
+        : undefined,
+    page: Math.max(1, Math.min(10000, Math.trunc(Number(text('page')) || 1))),
+    limit: 10,
+  }
 }

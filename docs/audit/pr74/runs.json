@@ -1,0 +1,62 @@
+[
+  {
+    "observed": "2026-12-19 20:44:59.928232+00",
+    "source": "greenhouse:cloudflare",
+    "last_run": "2026-12-19 20:17:22.028+00",
+    "last_ok": "2026-12-19 20:17:22.028+00",
+    "runs": 3,
+    "failed": 0,
+    "fetched": 300,
+    "inserted": 71,
+    "skipped": 218,
+    "rejected": 0
+  },
+  {
+    "observed": "2026-12-19 20:44:59.928232+00",
+    "source": "remotive:api",
+    "last_run": "2026-12-19 19:17:22.157+00",
+    "last_ok": "2026-12-19 19:17:22.157+00",
+    "runs": 3,
+    "failed": 0,
+    "fetched": 39,
+    "inserted": 2,
+    "skipped": 36,
+    "rejected": 0
+  },
+  {
+    "observed": "2026-12-19 20:44:59.928232+00",
+    "source": "himalayas:api",
+    "last_run": "2026-12-19 18:17:22.085+00",
+    "last_ok": "2026-12-19 18:17:22.085+00",
+    "runs": 3,
+    "failed": 0,
+    "fetched": 300,
+    "inserted": 287,
+    "skipped": 12,
+    "rejected": 0
+  },
+  {
+    "observed": "2026-12-19 20:44:59.928232+00",
+    "source": "remoteok:api",
+    "last_run": "2026-12-19 17:17:22.139+00",
+    "last_ok": "2026-12-19 17:17:22.139+00",
+    "runs": 4,
+    "failed": 0,
+    "fetched": 300,
+    "inserted": 107,
+    "skipped": 193,
+    "rejected": 0
+  },
+  {
+    "observed": "2026-12-19 20:44:59.928232+00",
+    "source": "weworkremotely:rss",
+    "last_run": "2026-12-19 16:17:22.241+00",
+    "last_ok": "2026-12-19 16:17:22.241+00",
+    "runs": 3,
+    "failed": 0,
+    "fetched": 300,
+    "inserted": 51,
+    "skipped": 229,
+    "rejected": 0
+  }
+]

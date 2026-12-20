@@ -7,7 +7,7 @@ export async function SiteShell({ children }: { children: React.ReactNode }) {
     <div className="flex min-h-dvh flex-col">
       {/* Navbar is an async Server Component. */}
       <Navbar />
-      <main id="main" className="flex-1">
+      <main id="main" className="min-w-0 flex-1">
         {children}
       </main>
       {/* Footer renders on every viewport so SEO crawl depth + internal
@@ -15,7 +15,7 @@ export async function SiteShell({ children }: { children: React.ReactNode }) {
           adapts its layout (compact accordion on mobile, full grid on
           desktop) and pads its bottom on mobile to clear the sticky
           bottom nav. */}
-      <div className="pb-20 md:pb-0">
+      <div className="pb-20 lg:pb-0">
         <SiteFooter />
       </div>
       <MobileNav />

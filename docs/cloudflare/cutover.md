@@ -30,9 +30,26 @@ the custom-domain route in `cloudflare.config.ts`. Keep the origin and the
 custom domain identical so canonical URLs, sitemaps, `robots.txt` and OG tags
 stay stable.
 
+## 1a. Prepare the GitHub Actions Environment `production` (settings only)
+
+Before any production deploy, create the isolated credential set. This touches
+GitHub configuration only — no Worker, no DNS, no Vercel change:
+
+```bash
+gh auth login
+bash scripts/cloudflare/setup-github-production-env.sh          # DRY_RUN=1 to preview
+gh workflow run "Cloudflare production environment check (settings only)"   # optional validation
+```
+
+The environment holds `PROD_*` secrets + `PROD_*` variables plus
+`CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` (see `secrets.md`). Staging
+credentials are rejected by the script and by the validation workflow; the
+production set is never stored as repository secrets.
+
 ## 2. Create the production Worker (no DNS change yet)
 
-1. Set the six production GitHub Actions secrets (see `secrets.md`).
+1. Build-time env comes from the `production` Environment (see §1a); the Worker
+   secrets are written from a `chmod 600` temp file at deploy time.
 2. Build for production:
 
    ```bash

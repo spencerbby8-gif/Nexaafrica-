@@ -25,6 +25,8 @@ names exist on both Workers with different values.
 | `SUPABASE_SERVICE_ROLE_KEY` | staging project → API → service_role key (**secret**) | production project → API → service_role key (**secret**) |
 | `CRON_SECRET` | generated per environment (`openssl rand -hex 24`) | **existing production value** (from Vercel env / password manager) |
 | `INGEST_TOKEN` | generated per environment (`openssl rand -hex 24`) | **existing production value** (from Vercel env / password manager) |
+| `ADMIN_EMAILS` | operator allowlist, comma separated (staging worker) | operator allowlist, comma separated |
+| `CLOUDFLARE_ACCOUNT_ID` | `8e44f6301bfbbddd4070922ded95239b` (public; Workers AI provider path) | `8e44f6301bfbbddd4070922ded95239b` |
 
 > The anon key is public by design (it ships to the browser), but it is still
 > supplied as a Worker secret rather than a text var so that the *staging*
@@ -41,6 +43,15 @@ names exist on both Workers with different values.
 | `NEXA_SITE_ORIGIN` | same | same |
 | `NEXA_GIT_REPO` | `https://github.com/spencerbby8-gif/Nexaafrica-` | same |
 | `NEXA_BUILD_COMMIT` | `github.sha` at deploy | `github.sha` at deploy |
+| `CLOUDFLARE_ACCOUNT_ID` | `8e44f6301bfbbddd4070922ded95239b` | same |
+
+> `ADMIN_EMAILS` is *not* a text var: it is bound as a Worker secret
+> (`bindings.secret()` in `cloudflare.config.ts`) so the operator allowlist is
+> never committed to this public repository. It is read by
+> `lib/server/admin.ts` (`isAdminUser`) and gates `/admin/*`; unset, admin
+> routes fail closed (404). `CLOUDFLARE_ACCOUNT_ID` is the public account
+> identifier used by the Workers AI provider path (`lib/ai/gateway.ts`,
+> `lib/ai/model-discovery.ts`).
 
 ## GitHub Actions repository secrets
 
@@ -55,10 +66,48 @@ variables → Actions → New repository secret):
 | `STAGING_SUPABASE_SERVICE_ROLE_KEY` | staging Worker secret only (never inlined into the browser bundle) |
 | `STAGING_CRON_SECRET` | staging Worker secret |
 | `STAGING_INGEST_TOKEN` | staging Worker secret |
+| `STAGING_ADMIN_EMAILS` | staging Worker secret (`ADMIN_EMAILS` binding) |
 
-For a future production workflow, add the parallel `PRODUCTION_*` set plus a
-production deploy job — do **not** reuse the staging secrets. Production
-promotion is deliberately **not automated** yet (see `cutover.md`).
+### Prepared GitHub Actions Environment: `production`
+
+Production credentials are **not** stored as repository secrets. They belong to
+a separate GitHub Actions Environment named `production`, which is **prepared
+but not yet created by CI** (it is created, and its values entered, by the
+operator with a token that can manage Environments):
+
+| Environment entry | Kind | Value source |
+| --- | --- | --- |
+| `PROD_SUPABASE_ANON_KEY` | secret | production project `ydjnobnddcevbwytdvyw` → API → anon key |
+| `PROD_SUPABASE_SERVICE_ROLE_KEY` | secret | production project → service_role key |
+| `PROD_CRON_SECRET` | secret | **existing production value** (Vercel env / password manager) |
+| `PROD_INGEST_TOKEN` | secret | **existing production value** (Vercel env / password manager) |
+| `PROD_ADMIN_EMAILS` | secret | operator allowlist |
+| `CLOUDFLARE_API_TOKEN` | secret | same account-scoped token already used by staging |
+| `CLOUDFLARE_ACCOUNT_ID` | secret | `8e44f6301bfbbddd4070922ded95239b` |
+| `PROD_SITE_ORIGIN` | variable | production origin (set at cutover) |
+| `PROD_SUPABASE_URL` | variable | `https://ydjnobnddcevbwytdvyw.supabase.co` |
+| `PROD_SUPABASE_REF` | variable | `ydjnobnddcevbwytdvyw` |
+| `PROD_DEPLOYMENT_ENV` | variable | `production` |
+
+Create it with:
+
+```bash
+gh auth login                       # token needs Environments + Secrets write
+bash scripts/cloudflare/setup-github-production-env.sh
+```
+
+The script refuses staging values (any key whose JWT `ref` is
+`kvqldixbjdtrdfsxbdgz`), prompts for secrets without echo, and writes nothing
+to disk. A `workflow_dispatch`-only validation workflow
+(`.github/workflows/cloudflare-production-env-check.yml`) checks the
+environment without deploying anything: it asserts the production ref, that no
+secret carries the staging ref, and runs the app's own
+`assertEnvironmentIsolation()` — and it never runs `cf deploy`. It is
+deliberately manual so a push cannot auto-create an empty `production`
+environment.
+
+Production promotion is deliberately **not automated** yet (see `cutover.md`);
+no `nexa-web-production` Worker exists.
 
 ## Setting a Worker secret manually (break-glass)
 

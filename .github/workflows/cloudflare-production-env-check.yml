@@ -1,0 +1,133 @@
+name: Cloudflare production environment check (settings only)
+
+# Validates the GitHub Actions Environment `production` WITHOUT deploying
+# anything and without creating a Cloudflare Worker.
+#
+# Purpose: give the isolated production credential set a CI check of its own
+# before production hosting is ever authorized. This workflow:
+#   - runs only on manual workflow_dispatch;
+#   - requires manual approval if the `production` Environment has required
+#     reviewers configured;
+#   - asserts that every production secret/variable is present, that the values
+#     are the PRODUCTION ones (Supabase ref ydjnobnddcevbwytdvyw — never the
+#     staging ref), and that production and staging are distinct;
+#   - never prints secret values and never runs `cf deploy`.
+#
+# Required in the `production` Environment (see docs/cloudflare/secrets.md):
+#   Secrets   : PROD_SUPABASE_ANON_KEY, PROD_SUPABASE_SERVICE_ROLE_KEY,
+#               PROD_CRON_SECRET, PROD_INGEST_TOKEN, PROD_ADMIN_EMAILS,
+#               CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID
+#   Variables : PROD_SITE_ORIGIN, PROD_SUPABASE_URL, PROD_SUPABASE_REF,
+#               PROD_DEPLOYMENT_ENV
+#
+# Prepare it with: scripts/cloudflare/setup-github-production-env.sh
+
+# Manual only: a push trigger would let GitHub auto-create an empty `production`
+# Environment before the operator has configured its secrets and reviewers.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-production-env-check
+  cancel-in-progress: true
+
+jobs:
+  validate-production-environment:
+    name: validate · production Environment (no deploy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    env:
+      # Environment-scoped values. Secrets are only ever referenced by name in
+      # shell comparisons below — never echoed.
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.PROD_SUPABASE_URL }}
+      SUPABASE_URL: ${{ vars.PROD_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.PROD_SUPABASE_ANON_KEY }}
+      SUPABASE_ANON_KEY: ${{ secrets.PROD_SUPABASE_ANON_KEY }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.PROD_SUPABASE_SERVICE_ROLE_KEY }}
+      CRON_SECRET: ${{ secrets.PROD_CRON_SECRET }}
+      INGEST_TOKEN: ${{ secrets.PROD_INGEST_TOKEN }}
+      ADMIN_EMAILS: ${{ secrets.PROD_ADMIN_EMAILS }}
+      NEXA_DEPLOYMENT_ENV: production
+      NEXA_SITE_ORIGIN: ${{ vars.PROD_SITE_ORIGIN }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.PROD_SITE_ORIGIN }}
+      NEXA_BUILD_COMMIT: ${{ github.sha }}
+      PROD_ORIGIN: ${{ vars.PROD_SITE_ORIGIN }}
+      PROD_REF_VAR: ${{ vars.PROD_SUPABASE_REF }}
+      PROD_DEPLOYMENT_ENV_VAR: ${{ vars.PROD_DEPLOYMENT_ENV }}
+      CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Report which names are configured (names only)
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in \
+            NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_ANON_KEY SUPABASE_ANON_KEY \
+            SUPABASE_SERVICE_ROLE_KEY CRON_SECRET INGEST_TOKEN ADMIN_EMAILS \
+            NEXA_SITE_ORIGIN PROD_REF_VAR PROD_DEPLOYMENT_ENV_VAR CF_ACCOUNT_ID; do
+            if [ -n "${!name:-}" ]; then echo "  configured: $name"; else echo "  MISSING:    $name"; missing=1; fi
+          done
+          [ "$missing" -eq 0 ] || { echo "::error::production Environment is not fully configured"; exit 1; }
+
+      - name: Assert the production credential set is isolated from staging
+        run: |
+          set -euo pipefail
+          ref="${PROD_REF_VAR}"
+          if [ "$ref" != "ydjnobnddcevbwytdvyw" ]; then
+            echo "::error::PROD_SUPABASE_REF is '$ref' — it must be the production project ydjnobnddcevbwytdvyw"; exit 1
+          fi
+          if echo "$NEXT_PUBLIC_SUPABASE_URL" | grep -q 'kvqldixbjdtrdfsxbdgz'; then
+            echo "::error::production SUPABASE_URL points at the STAGING project"; exit 1
+          fi
+          if [ "$PROD_DEPLOYMENT_ENV_VAR" != "production" ]; then
+            echo "::error::PROD_DEPLOYMENT_ENV must be 'production'"; exit 1
+          fi
+          # No secret may carry the staging project ref.
+          for name in NEXT_PUBLIC_SUPABASE_ANON_KEY SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY; do
+            if printf '%s' "${!name}" | grep -q 'kvqldixbjdtrdfsxbdgz'; then
+              echo "::error::$name in the production Environment references the STAGING project"; exit 1
+            fi
+          done
+          # No secret may carry an opaque Supabase secret key for the anon slot.
+          if printf '%s' "$NEXT_PUBLIC_SUPABASE_ANON_KEY" | grep -q '^sb_secret_'; then
+            echo "::error::NEXT_PUBLIC_SUPABASE_ANON_KEY is an opaque secret key — it would be inlined into the browser bundle"; exit 1
+          fi
+          echo "Production credential set is isolated from staging."
+
+      - name: Validate with the app's own isolation guard (fail-closed)
+        run: |
+          set -euo pipefail
+          # lib/nexa-env.ts has no imports, so Node 24's type stripping runs it
+          # directly — no install step, no Vercel, no build.
+          cat > /tmp/validate-prod-env.mjs <<'EOF'
+          import { pathToFileURL } from 'node:url'
+          import { join } from 'node:path'
+          // Resolve the app module against the repository root (process.cwd()).
+          const mod = await import(pathToFileURL(join(process.cwd(), 'lib/nexa-env.ts')).href)
+          const { assertEnvironmentIsolation, configuredSupabaseRef } = mod
+          console.log('configured Supabase project ref:', configuredSupabaseRef())
+          const env = assertEnvironmentIsolation()
+          console.log('assertEnvironmentIsolation →', env)
+          if (env !== 'production') { throw new Error(`expected production, got ${env}`) }
+          const keys = ['NEXT_PUBLIC_SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'CRON_SECRET', 'INGEST_TOKEN', 'ADMIN_EMAILS']
+          for (const k of keys) { if (!process.env[k]) throw new Error(`${k} is empty`) }
+          console.log('Production environment validation passed (no Worker deployed).')
+          EOF
+          node /tmp/validate-prod-env.mjs
+
+      - name: Confirm no Cloudflare Worker was created (boundary check)
+        run: |
+          set -euo pipefail
+          # This workflow must never create nexa-web-production. If it already
+          # exists, report it for the record; it must not have been created here.
+          code=$(curl -s -o /dev/null -w '%{http_code}' -m 30 \
+            -H "Authorization: Bearer ${{ secrets.CLOUDFLARE_API_TOKEN }}" \
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/workers/scripts/nexa-web-production" || echo 000)
+          echo "nexa-web-production lookup HTTP $code (404 = not created, as expected)"
+          echo "This workflow never deploys; production hosting still requires explicit authorization."

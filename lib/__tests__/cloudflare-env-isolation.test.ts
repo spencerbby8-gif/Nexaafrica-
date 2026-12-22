@@ -198,4 +198,19 @@ describe('Cloudflare config declares the right per-environment values', () => {
     expect(prodCfg.worker.name).toBe('nexa-web-production')
     expect(prodCfg.worker.workersDev).toBe(false)
   })
+
+  it('staging config declares the admin allowlist as a secret and never inlines the operator email', async () => {
+    const configSpecifier = ['..', '..', 'cloudflare.config'].join('/')
+    const mod = (await import(/* @vite-ignore */ configSpecifier)) as { default: unknown }
+    const resolve = mod.default as unknown as (ctx: { mode: string | undefined; isPreview: boolean }) => Promise<{ worker: { env: Record<string, unknown> } }>
+    const cfg = await resolve({ mode: 'staging', isPreview: false })
+    // ADMIN_EMAILS is bound (a secret, not a plain-text var) …
+    expect(Object.prototype.hasOwnProperty.call(cfg.worker.env, 'ADMIN_EMAILS')).toBe(true)
+    // … and its value is not committed to source: the binding stays a secret
+    // reference, so the serialised config must not contain an email address.
+    const serialised = JSON.stringify(cfg.worker.env)
+    expect(serialised).not.toMatch(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/)
+    // CLOUDFLARE_ACCOUNT_ID is public config and must resolve to the real id.
+    expect(serialised).toContain('8e44f6301bfbbddd4070922ded95239b')
+  })
 })

@@ -19,6 +19,8 @@ name: Cloudflare web (vinext · staging)
 #   STAGING_SUPABASE_SERVICE_ROLE_KEY   staging service_role key (SECRET)
 #   STAGING_CRON_SECRET                 staging CRON_SECRET
 #   STAGING_INGEST_TOKEN                staging INGEST_TOKEN
+#   STAGING_ADMIN_EMAILS                operator allowlist (comma-separated)
+#   CLOUDFLARE_ACCOUNT_ID               public account id (Workers AI provider path)
 #
 # Node versions: 22 for install/lint/typecheck/tests (matches ci.yml), 24 for
 # the vinext build and `cf` CLI (they need Node >= 22.19 and the cf loader hook
@@ -155,6 +157,8 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
           CRON_SECRET: ${{ secrets.STAGING_CRON_SECRET }}
           INGEST_TOKEN: ${{ secrets.STAGING_INGEST_TOKEN }}
+          ADMIN_EMAILS: ${{ secrets.STAGING_ADMIN_EMAILS }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           npx vite preview --port 8788 > /tmp/preview.log 2>&1 &
@@ -190,13 +194,19 @@ jobs:
           umask 077
           SECRETS_FILE="$(mktemp)"
           trap 'rm -f "$SECRETS_FILE"' EXIT
-          {
-            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=${STAGING_ANON}"
-            echo "SUPABASE_ANON_KEY=${STAGING_ANON}"
-            echo "SUPABASE_SERVICE_ROLE_KEY=${STAGING_SERVICE}"
-            echo "CRON_SECRET=${STAGING_CRON}"
-            echo "INGEST_TOKEN=${STAGING_INGEST}"
-          } > "$SECRETS_FILE"
+          : > "$SECRETS_FILE"
+          # Only write secrets that are actually set. Writing an empty value
+          # would overwrite a good value on the Worker with an empty secret.
+          emit() {
+            if [ -n "$2" ]; then printf '%s=%s\n' "$1" "$2" >> "$SECRETS_FILE";
+            else echo "::warning::secret $1 is empty — existing Worker value left untouched"; fi
+          }
+          emit NEXT_PUBLIC_SUPABASE_ANON_KEY "${STAGING_ANON}"
+          emit SUPABASE_ANON_KEY            "${STAGING_ANON}"
+          emit SUPABASE_SERVICE_ROLE_KEY    "${STAGING_SERVICE}"
+          emit CRON_SECRET                  "${STAGING_CRON}"
+          emit INGEST_TOKEN                 "${STAGING_INGEST}"
+          emit ADMIN_EMAILS                 "${STAGING_ADMIN_EMAILS}"
           # --prebuilt uploads the Build Output produced by the build step above.
           npx cf deploy --mode staging --prebuilt --secrets-file "$SECRETS_FILE"
         env:
@@ -204,6 +214,7 @@ jobs:
           STAGING_SERVICE: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
           STAGING_CRON: ${{ secrets.STAGING_CRON_SECRET }}
           STAGING_INGEST: ${{ secrets.STAGING_INGEST_TOKEN }}
+          STAGING_ADMIN_EMAILS: ${{ secrets.STAGING_ADMIN_EMAILS }}
 
       - name: Verify the live staging URL
         if: github.event_name != 'pull_request'

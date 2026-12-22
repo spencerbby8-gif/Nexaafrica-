@@ -115,6 +115,17 @@ export default defineConfig(async (ctx) => {
         // them keeps the operational visibility routes usable on staging.
         CRON_SECRET: bindings.secret(),
         INGEST_TOKEN: bindings.secret(),
+        // Admin allowlist (lib/server/admin.ts → isAdminUser). Read as
+        // process.env.ADMIN_EMAILS; kept as a secret binding so the operator
+        // allowlist is not committed to this public repository. Carried over
+        // from the Vercel Preview + Production environments.
+        ADMIN_EMAILS: bindings.secret(),
+
+        // Public account identifier (not a credential) used by the Workers AI
+        // provider path (lib/ai/model-discovery.ts, lib/ai/gateway.ts). The
+        // matching CLOUDFLARE_API_TOKEN is a separate secret and is only
+        // configured where it is authorised.
+        CLOUDFLARE_ACCOUNT_ID: bindings.text("8e44f6301bfbbddd4070922ded95239b"),
         // Deployment provenance (plain text, non-secret). Overridden at deploy.
         NEXA_BUILD_COMMIT: bindings.text(process.env.NEXA_BUILD_COMMIT || ""),
       },

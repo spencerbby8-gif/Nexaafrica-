@@ -108,6 +108,42 @@ audit) is also green on this commit.
 - a mismatch throws at boot rather than silently serving staging data with
   production credentials (or vice-versa).
 
-The 17 tests in `lib/__tests__/cloudflare-env-isolation.test.ts` prove this and
+The 18 tests in `lib/__tests__/cloudflare-env-isolation.test.ts` prove this and
 the mode→Worker mapping (dev/staging → `nexa-web-staging`; explicit production →
 `nexa-web-production`, `workersDev:false`).
+
+## Environment-variable migration (Vercel → Cloudflare)
+
+Vercel env inventory was audited in three scopes (Production, Preview,
+Development) and classified against real code usage before anything was moved:
+
+- **AI provider keys** (`lib/ai/provider-env.ts` `PROVIDER_ENV_KEYS`) → Worker
+  secrets per environment; `CLOUDFLARE_ACCOUNT_ID` is a public text var.
+- **Supabase** keys → Worker secrets (staging anon/service keys already on
+  `nexa-web-staging`; production keys prepared in the `production` GitHub
+  Environment, not yet deployed).
+- **Pipeline auth** (`CRON_SECRET`, `INGEST_TOKEN`) → Worker secrets.
+- **Admin allowlist** `ADMIN_EMAILS` → Worker secret (`bindings.secret()` in
+  `cloudflare.config.ts`), set on `nexa-web-staging`; never committed.
+- **SEO verification** (`GOOGLE_SITE_VERIFICATION`, `BING_SITE_VERIFICATION`,
+  `YANDEX_VERIFICATION`) → read by `app/layout.tsx` / `app/api/seo-status`;
+  currently unset on staging (the Vercel values were `sensitive` and are
+  write-only).
+- **Tuning knobs** (`AI_PACING_MS`, `AI_QUEUE_CONCURRENCY`, `REVERIFY_MAX_AGE_DAYS`,
+  `AI_MAX_MODEL_REQUESTS_PER_CHAIN`, …) → optional Worker text vars; the code
+  has defaults.
+- **Pipeline switches** (`PIPELINE_*_ENABLED`) → default **false**; left unset
+  so staging/background automation stays inert.
+- **Excluded**: `DIAG_TOKEN` (docs only), `NEXA_PREVIEW_SUPABASE_REF` (legacy
+  fallback), `NEXA_PREVIEW`, `VERCEL_ENV`/`VERCEL_URL`/`VERCEL_GIT_COMMIT_SHA`
+  (retired hosting), `POSTGRES_URL_NON_POOLING` (direct Postgres, forbidden on
+  Workers), script-only vars (`SUPABASE_PAT`, `SB_DSN`, `POSTGRES_URL`, …).
+
+The deploy step in `.github/workflows/cloudflare-web.yml` only writes secrets
+that are actually set — an empty GitHub secret can no longer blank a live
+Worker secret. `CLOUDFLARE_ACCOUNT_ID` is a plain Worker var in
+`cloudflare.config.ts`; `ADMIN_EMAILS` is bound as a secret.
+
+Production credentials live in a separate GitHub Actions Environment named
+`production` (see `secrets.md` and `cutover.md` §1a). No `nexa-web-production`
+Worker exists; the environment is prepared, not deployed.

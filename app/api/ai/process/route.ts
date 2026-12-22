@@ -342,9 +342,17 @@ export async function POST(req: Request) {
       cooldownWaited = true
     }
     try {
-      const host = process.env.VERCEL_URL
-      if (!host || !/^[a-z0-9-]+\.vercel\.app$/i.test(host)) throw new Error('No trusted chain origin')
-      const nextUrl = new URL('/api/ai/process', `https://${host}`)
+      // Trusted chain origin. Historically the Vercel-injected deployment URL;
+      // on Cloudflare it is the Worker's own origin (NEXA_SITE_ORIGIN var, e.g.
+      // https://nexa-web-staging.coldtruthstechnologies.workers.dev). Only an
+      // explicitly configured https origin (or the legacy *.vercel.app host) is
+      // accepted so the signed chain budget can never be posted elsewhere.
+      const configuredOrigin = process.env.NEXA_SITE_ORIGIN || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '')
+      const originUrl = configuredOrigin ? new URL(configuredOrigin) : null
+      const trustedOrigin = !!originUrl && originUrl.protocol === 'https:' &&
+        (/^[a-z0-9-]+\.workers\.dev$/i.test(originUrl.hostname) || /^[a-z0-9-]+\.vercel\.app$/i.test(originUrl.hostname))
+      if (!trustedOrigin || !originUrl) throw new Error('No trusted chain origin')
+      const nextUrl = new URL('/api/ai/process', originUrl.origin)
       nextUrl.search = url.search
       nextUrl.searchParams.set('batch', String(plan.batch))
       nextUrl.searchParams.set('chain', 'true')

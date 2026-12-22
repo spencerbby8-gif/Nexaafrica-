@@ -1,0 +1,123 @@
+import { bindings, defineConfig, defineWorker } from "cf/config";
+import { createWorkersResponseStoreSelfContainedConfig } from "@vinext/cloudflare/cache/config";
+
+/**
+ * NEXA web application — Cloudflare Workers configuration.
+ *
+ * Two isolated Workers are declared in this single file and selected by the
+ * `cf` CLI mode (`--mode staging` / `--mode production`):
+ *
+ *   nexa-web-staging      Supabase kvqldixbjdtrdfsxbdgz  (workers.dev URL enabled)
+ *   nexa-web-production   Supabase ydjnobnddcevbwytdvyw  (no workers.dev, no routes yet)
+ *
+ * Values below are PUBLIC, non-secret configuration only. Private credentials
+ * (SUPABASE_SERVICE_ROLE_KEY and the AI provider keys) are declared with
+ * `bindings.secret()` and their values are uploaded out-of-band — never in this
+ * file, never in git. See docs/cloudflare/README.md for the secret list.
+ *
+ * `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` are also
+ * inlined at BUILD time (vinext scans process.env for NEXT_PUBLIC_*), so the
+ * build environment and the Worker var must agree; lib/nexa-env.ts fails
+ * closed when they do not.
+ */
+
+const CI = "https://github.com/spencerbby8-gif/Nexaafrica-";
+
+type Mode = "staging" | "production";
+
+const ENVS: Record<
+  Mode,
+  {
+    worker: string;
+    bucket: string;
+    supabaseRef: string;
+    origin: string;
+    workersDev: boolean;
+  }
+> = {
+  staging: {
+    worker: "nexa-web-staging",
+    bucket: "nexa-web-staging-response-store-cache-bodies",
+    supabaseRef: "kvqldixbjdtrdfsxbdgz",
+    origin: "https://nexa-web-staging.coldtruthstechnologies.workers.dev",
+    workersDev: true,
+  },
+  production: {
+    worker: "nexa-web-production",
+    bucket: "nexa-web-production-response-store-cache-bodies",
+    supabaseRef: "ydjnobnddcevbwytdvyw",
+    // Production has no workers.dev hostname. The canonical origin stays the
+    // verified Search Console property until an approved DNS cutover.
+    origin: "https://v0-nexaafrica.vercel.app",
+    workersDev: false,
+  },
+};
+
+// `cf`/Vite pass `--mode <m>` through ctx.mode. Local development and tests
+// must resolve the staging Worker (never the production one): dev mode has no
+// production secrets and must never talk to the production Supabase project.
+// Only an explicit production deploy (`--mode production`, or the Vite build
+// default when NEXA_DEPLOYMENT_ENV=production) selects nexa-web-production.
+const PRODUCTION_MODES = new Set(["production", "prod"]);
+const resolveMode = (mode: string | undefined): Mode => {
+  const m = (mode ?? "").toLowerCase();
+  if (PRODUCTION_MODES.has(m)) return "production";
+  if (m === "" && (process.env.NEXA_DEPLOYMENT_ENV ?? "").toLowerCase() === "production") return "production";
+  return "staging";
+};
+
+export default defineConfig(async (ctx) => {
+  const mode = resolveMode(ctx.mode);
+  const env = ENVS[mode];
+  // NOTE: the helper is async (it returns { cache, exports, env } with the R2
+  // bucket, the SQLite Durable Object and the cache-enabled export). It MUST be
+  // awaited — spreading the unresolved Promise silently yields {} and the
+  // Worker would deploy without any Response Store bindings (ISR → BYPASS).
+  const cache = await createWorkersResponseStoreSelfContainedConfig({
+    worker: env.worker,
+    bucket: env.bucket,
+  });
+
+  return {
+    worker: defineWorker({
+      ...cache,
+      name: env.worker,
+      entrypoint: "vinext/server/fetch-handler",
+      compatibilityDate: "2026-12-22",
+      workersDev: env.workersDev,
+      assets: {
+        htmlHandling: "none",
+        notFoundHandling: "none",
+        runWorkerFirst: ["/*", "!/_next/static/*", "!/*/_next/static/*"],
+      },
+      env: {
+        ...cache.env,
+        ASSETS: bindings.assets(),
+
+        // ---- Public, non-secret deployment configuration -----------------
+        NEXA_DEPLOYMENT_ENV: bindings.text(mode),
+        NEXT_PUBLIC_SUPABASE_URL: bindings.text(`https://${env.supabaseRef}.supabase.co`),
+        // Non-public twins read by lib/supabase/public.ts (cookie-free client).
+        SUPABASE_URL: bindings.text(`https://${env.supabaseRef}.supabase.co`),
+        NEXT_PUBLIC_SITE_URL: bindings.text(env.origin),
+        NEXA_SITE_ORIGIN: bindings.text(env.origin),
+        NEXA_GIT_REPO: bindings.text(CI),
+
+        // ---- Private credentials: declared here, values uploaded as secrets
+        // See docs/cloudflare/README.md § Secrets for the exact names.
+        // (The browser anon key is public by design; it is uploaded as a
+        // secret only so the config file never carries a credential string.)
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: bindings.secret(),
+        SUPABASE_ANON_KEY: bindings.secret(),
+        SUPABASE_SERVICE_ROLE_KEY: bindings.secret(),
+        // Pipeline/admin bearer auth (lib/server/auth.ts). Without these the
+        // status endpoints answer 500 "No auth secret configured" — declaring
+        // them keeps the operational visibility routes usable on staging.
+        CRON_SECRET: bindings.secret(),
+        INGEST_TOKEN: bindings.secret(),
+        // Deployment provenance (plain text, non-secret). Overridden at deploy.
+        NEXA_BUILD_COMMIT: bindings.text(process.env.NEXA_BUILD_COMMIT || ""),
+      },
+    }),
+  };
+});

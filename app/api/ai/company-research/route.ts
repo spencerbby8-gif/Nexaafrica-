@@ -1,3 +1,4 @@
+import { getCommitSha } from '@/lib/nexa-build-info'
 import {NextResponse} from 'next/server'
 import {isPipelineAuthorized} from '@/lib/server/auth'
 import {investigateCompany} from '@/lib/research/investigate'
@@ -8,7 +9,7 @@ export const maxDuration=300
 export async function POST(req:Request){
  if(!isPipelineAuthorized(req))return NextResponse.json({error:'Unauthorized'},{status:401})
  const expected=req.headers.get('x-nexa-expected-commit')
- if(expected && expected!==process.env.VERCEL_GIT_COMMIT_SHA)return NextResponse.json({error:'Deployment mismatch'},{status:409})
+ if(expected && expected!==getCommitSha())return NextResponse.json({error:'Deployment mismatch'},{status:409})
  const input=researchInput.safeParse(await req.json().catch(()=>null))
  if(!input.success)return NextResponse.json({error:'Invalid investigation request'},{status:400})
  try{return NextResponse.json(await investigateCompany(input.data))}
@@ -17,5 +18,5 @@ export async function POST(req:Request){
 
 export async function GET(req:Request){
  if(!isPipelineAuthorized(req))return NextResponse.json({error:'Unauthorized'},{status:401})
- return NextResponse.json({commit:process.env.VERCEL_GIT_COMMIT_SHA||null,publication:'editorial_gate',version:'research-v4.6'})
+ return NextResponse.json({commit:getCommitSha()||null,publication:'editorial_gate',version:'research-v4.6'})
 }

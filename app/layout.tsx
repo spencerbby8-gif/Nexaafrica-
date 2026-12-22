@@ -1,6 +1,5 @@
 import type { Metadata, Viewport } from 'next'
 import { Inter, Geist_Mono } from 'next/font/google'
-import { Analytics } from '@vercel/analytics/next'
 import { ogImage } from '@/lib/og'
 import { siteUrl } from '@/lib/site'
 import './globals.css'
@@ -94,7 +93,7 @@ export default function RootLayout({
     >
       <body className="font-sans antialiased min-h-dvh">
         {children}
-        {process.env.NODE_ENV === 'production' && <Analytics />}
+        {/* Cloudflare Web Analytics is beacon-only and not configured for this account; @vercel/analytics removed. */}
       </body>
     </html>
   )

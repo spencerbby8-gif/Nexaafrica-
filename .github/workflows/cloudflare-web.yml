@@ -1,0 +1,231 @@
+name: Cloudflare web (vinext · staging)
+
+# NEXA web app on Cloudflare Workers via vinext (Cloudflare's Next.js runtime).
+#
+# This is the Vercel-independent pipeline: install → lint → typecheck → tests →
+# build the Cloudflare Worker → run the built Worker locally under workerd →
+# deploy to the staging Worker (nexa-web-staging) → verify the live staging URL.
+# No step in this file calls Vercel.
+#
+# Triggers:
+#   pull_request  : build + local Worker verification only (no deploy)
+#   push          : additionally deploys staging and verifies the live URL
+#   workflow_dispatch: same as push (manual deploy)
+#
+# Repository secrets required for the deploy/verify steps:
+#   CLOUDFLARE_API_TOKEN                Workers Scripts:Edit, Workers R2 Storage:Edit
+#   CLOUDFLARE_ACCOUNT_ID               Cloudflare account id
+#   STAGING_SUPABASE_ANON_KEY           staging anon key (public by design)
+#   STAGING_SUPABASE_SERVICE_ROLE_KEY   staging service_role key (SECRET)
+#   STAGING_CRON_SECRET                 staging CRON_SECRET
+#   STAGING_INGEST_TOKEN                staging INGEST_TOKEN
+#
+# Node versions: 22 for install/lint/typecheck/tests (matches ci.yml), 24 for
+# the vinext build and `cf` CLI (they need Node >= 22.19 and the cf loader hook
+# is only stable on Node 24).
+# Worker name, buckets and origins come from cloudflare.config.ts (--mode staging).
+
+on:
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'components/**'
+      - 'hooks/**'
+      - 'lib/**'
+      - 'public/**'
+      - 'middleware.ts'
+      - 'next.config.mjs'
+      - 'vite.config.ts'
+      - 'cloudflare.config.ts'
+      - 'eslint.config.mjs'
+      - 'tsconfig*.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/cloudflare-web.yml'
+  push:
+    branches: [main, arena/019f4801-freeborn, 'recovery/**']
+    paths:
+      - 'app/**'
+      - 'components/**'
+      - 'hooks/**'
+      - 'lib/**'
+      - 'public/**'
+      - 'middleware.ts'
+      - 'next.config.mjs'
+      - 'vite.config.ts'
+      - 'cloudflare.config.ts'
+      - 'eslint.config.mjs'
+      - 'tsconfig*.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/cloudflare-web.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: cloudflare-web-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    name: verify · build Worker · local run · deploy staging · verify URL
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # Build-time env for the staging target. NEXT_PUBLIC_* values are INLINED
+      # by vinext at build time, so they must be present here (not only at
+      # runtime). Public values only — the service_role key is passed as a
+      # Worker secret at deploy time via the secrets file, never as a build var.
+      NEXA_DEPLOYMENT_ENV: staging
+      NEXT_PUBLIC_SUPABASE_URL: https://kvqldixbjdtrdfsxbdgz.supabase.co
+      SUPABASE_URL: https://kvqldixbjdtrdfsxbdgz.supabase.co
+      NEXT_PUBLIC_SITE_URL: https://nexa-web-staging.coldtruthstechnologies.workers.dev
+      NEXA_SITE_ORIGIN: https://nexa-web-staging.coldtruthstechnologies.workers.dev
+      NEXA_BUILD_COMMIT: ${{ github.sha }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+      SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # Local-only placeholders so the built Worker can boot under `vite preview`
+      # (dev mode) even if a repository secret is unset. They are NOT used by the
+      # deploy step, which reads the real values from STAGING_* into a temp file.
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY || 'local-preview-placeholder' }}
+      CRON_SECRET: ${{ secrets.STAGING_CRON_SECRET || 'local-preview-placeholder' }}
+      INGEST_TOKEN: ${{ secrets.STAGING_INGEST_TOKEN || 'local-preview-placeholder' }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node 22 (install · lint · typecheck · tests)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install (lockfile-pinned, no lifecycle scripts)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck (app)
+        run: npm run typecheck
+
+      - name: Tests (includes strict environment-isolation suite)
+        run: npm test
+
+      - name: Fail on any remaining Vercel hosting dependency
+        run: |
+          set -e
+          # No @vercel/* import may remain in application code, and no @vercel/*
+          # dependency may remain in package.json. (The only VERCEL_* env reads
+          # left are documented legacy fallbacks in lib/nexa-env.ts and
+          # lib/nexa-build-info.ts.)
+          if grep -rnE "from ['\"]@vercel/" app lib components hooks 2>/dev/null; then
+            echo "::error::@vercel/* import found in application code"; exit 1
+          fi
+          if grep -n '"@vercel/' package.json; then
+            echo "::error::@vercel/* dependency still in package.json"; exit 1
+          fi
+          echo "OK: no Vercel hosting dependency in application code."
+
+      - name: Setup Node 24 (vinext build · cf CLI)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Generate Cloudflare Worker types + typecheck Cloudflare config
+        run: |
+          npx cf workers types --mode staging
+          npx tsc --noEmit -p tsconfig.cloudflare.json
+
+      - name: Build Cloudflare Worker (staging)
+        run: npm run build:vinext -- --mode staging
+
+      - name: Run the built Worker locally under workerd
+        run: |
+          set -euo pipefail
+          npx vite preview --port 8788 > /tmp/preview.log 2>&1 &
+          PREVIEW_PID=$!
+          trap 'kill $PREVIEW_PID 2>/dev/null || true' EXIT
+          up=0
+          for i in $(seq 1 60); do
+            if curl -sf -o /dev/null -m 20 http://localhost:8788/robots.txt; then up=1; break; fi
+            sleep 3
+          done
+          if [ "$up" -ne 1 ]; then echo "::error::local Worker did not start"; tail -60 /tmp/preview.log; exit 1; fi
+          fail=0
+          check() { # path expected-status
+            code=$(curl -s -o /dev/null -w '%{http_code}' -m 60 "http://localhost:8788$1" || echo 000)
+            echo "  $1 -> $code (expected $2)"
+            [ "$code" = "$2" ] || fail=1
+          }
+          # `/` (homepage) needs the real service-role key, so it is verified
+          # live after deploy, not here. These routes exercise RSC render,
+          # route handlers, static assets and auth middleware without it.
+          check /robots.txt 200
+          check /jobs 200
+          check /api/jobs 200
+          check /companies 200
+          check /guides 200
+          check /sign-in 200
+          if [ "$fail" -ne 0 ]; then echo "::error::local Worker route check failed"; tail -60 /tmp/preview.log; exit 1; fi
+          echo "Local workerd verification passed."
+
+      - name: Deploy staging Worker (nexa-web-staging)
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          umask 077
+          SECRETS_FILE="$(mktemp)"
+          trap 'rm -f "$SECRETS_FILE"' EXIT
+          {
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=${STAGING_ANON}"
+            echo "SUPABASE_ANON_KEY=${STAGING_ANON}"
+            echo "SUPABASE_SERVICE_ROLE_KEY=${STAGING_SERVICE}"
+            echo "CRON_SECRET=${STAGING_CRON}"
+            echo "INGEST_TOKEN=${STAGING_INGEST}"
+          } > "$SECRETS_FILE"
+          # --prebuilt uploads the Build Output produced by the build step above.
+          npx cf deploy --mode staging --prebuilt --secrets-file "$SECRETS_FILE"
+        env:
+          STAGING_ANON: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          STAGING_SERVICE: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          STAGING_CRON: ${{ secrets.STAGING_CRON_SECRET }}
+          STAGING_INGEST: ${{ secrets.STAGING_INGEST_TOKEN }}
+
+      - name: Verify the live staging URL
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          BASE="https://nexa-web-staging.coldtruthstechnologies.workers.dev"
+          # A new Worker version takes a short time to propagate to the edge.
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -m 60 "$BASE/robots.txt" || echo 000)
+            [ "$code" = "200" ] && break
+            sleep 4
+          done
+          fail=0
+          check() {
+            code=$(curl -s -o /dev/null -w '%{http_code}' -m 60 "$BASE$1" || echo 000)
+            echo "  $1 -> $code (expected $2)"
+            [ "$code" = "$2" ] || fail=1
+          }
+          check /robots.txt 200
+          check / 200
+          check /jobs 200
+          check /api/jobs 200
+          check /companies 200
+          check /guides 200
+          check /how-it-works 200
+          check /sign-in 200
+          check /sitemaps.xml 200
+          check /sitemaps/core 200
+          check /admin/ai 307
+          check /saved 307
+          if [ "$fail" -ne 0 ]; then echo "::error::staging verification failed"; exit 1; fi
+          echo "Staging verified: $BASE"

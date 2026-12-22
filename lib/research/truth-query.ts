@@ -1,9 +1,13 @@
 import "server-only";
+import { getDeploymentEnv } from "@/lib/nexa-env";
 import { createServiceClient } from "@/lib/supabase/service";
+// Replaces the Vercel-only `VERCEL_ENV !== "production"` guard: stagingTruth is
+// true only when this deployment targets the staging Supabase project AND is
+// not the production Worker (lib/nexa-env.ts). Fail-closed on any mismatch.
 export const stagingTruth =
   process.env.NEXT_PUBLIC_SUPABASE_URL ===
     "https://kvqldixbjdtrdfsxbdgz.supabase.co" &&
-  process.env.VERCEL_ENV !== "production";
+  getDeploymentEnv() !== "production";
 // A pilot can only veto verified placement; it can never make a job public.
 export async function truthVeto(ids: string[]) {
   const blocked = new Set<string>();

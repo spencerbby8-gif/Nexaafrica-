@@ -1,0 +1,201 @@
+import { describe, it, expect, afterEach } from 'vitest'
+import {
+  SUPABASE_STAGING_REF,
+  SUPABASE_PRODUCTION_REF,
+  getDeploymentEnv,
+  isIsolatedDeployment,
+  supabaseRefFromUrl,
+  jwtRefClaim,
+  configuredSupabaseRef,
+  assertEnvironmentIsolation,
+} from '@/lib/nexa-env'
+
+/**
+ * Strict environment isolation for the Cloudflare Workers deployment.
+ *
+ * The web app runs as two isolated Workers:
+ *   nexa-web-staging    → Supabase kvqldixbjdtrdfsxbdgz
+ *   nexa-web-production → Supabase ydjnobnddcevbwytdvyw
+ *
+ * A staging/preview deployment MUST fail closed if it is handed production
+ * credentials or a URL that points at the production database.
+ */
+
+const ORIGINAL = { ...process.env }
+
+afterEach(() => {
+  for (const k of Object.keys(process.env)) {
+    if (!(k in ORIGINAL)) delete process.env[k]
+  }
+  Object.assign(process.env, ORIGINAL)
+})
+
+const setEnv = (patch: Record<string, string | undefined>) => {
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
+  }
+}
+
+// Legacy JWTs shaped like Supabase's, with only the claims we inspect.
+const jwt = (payload: Record<string, unknown>) =>
+  ['hdr', Buffer.from(JSON.stringify(payload)).toString('base64url'), 'sig'].join('.')
+
+const stagingAnon = jwt({ ref: SUPABASE_STAGING_REF, role: 'anon' })
+const stagingService = jwt({ ref: SUPABASE_STAGING_REF, role: 'service_role' })
+const prodAnon = jwt({ ref: SUPABASE_PRODUCTION_REF, role: 'anon' })
+const prodService = jwt({ ref: SUPABASE_PRODUCTION_REF, role: 'service_role' })
+
+describe('deployment environment resolution', () => {
+  it('reads NEXA_DEPLOYMENT_ENV first', () => {
+    setEnv({ NEXA_DEPLOYMENT_ENV: 'staging', VERCEL_ENV: 'production' })
+    expect(getDeploymentEnv()).toBe('staging')
+    expect(isIsolatedDeployment()).toBe(true)
+  })
+
+  it('falls back to VERCEL_ENV only as a legacy alias', () => {
+    setEnv({ NEXA_DEPLOYMENT_ENV: undefined, VERCEL_ENV: 'production' })
+    expect(getDeploymentEnv()).toBe('production')
+    expect(isIsolatedDeployment()).toBe(false)
+  })
+
+  it('infers the environment from the Supabase URL project ref', () => {
+    setEnv({ NEXA_DEPLOYMENT_ENV: undefined, VERCEL_ENV: undefined, NEXT_PUBLIC_SUPABASE_URL: `https://${SUPABASE_STAGING_REF}.supabase.co` })
+    expect(getDeploymentEnv()).toBe('staging')
+    setEnv({ NEXT_PUBLIC_SUPABASE_URL: `https://${SUPABASE_PRODUCTION_REF}.supabase.co` })
+    expect(getDeploymentEnv()).toBe('production')
+  })
+
+  it('defaults to development locally', () => {
+    setEnv({ NEXA_DEPLOYMENT_ENV: undefined, VERCEL_ENV: undefined, NEXT_PUBLIC_SUPABASE_URL: undefined, SUPABASE_URL: undefined })
+    expect(getDeploymentEnv()).toBe('development')
+    expect(isIsolatedDeployment()).toBe(false)
+  })
+})
+
+describe('supabase URL/ref parsing', () => {
+  it('extracts project refs from api and db hosts', () => {
+    expect(supabaseRefFromUrl(`https://${SUPABASE_STAGING_REF}.supabase.co`)).toBe(SUPABASE_STAGING_REF)
+    expect(supabaseRefFromUrl(`https://db.${SUPABASE_PRODUCTION_REF}.supabase.co`)).toBe(SUPABASE_PRODUCTION_REF)
+    expect(supabaseRefFromUrl('https://example.com')).toBeNull()
+    expect(supabaseRefFromUrl(undefined)).toBeNull()
+  })
+
+  it('reads JWT ref/role claims and ignores opaque keys', () => {
+    expect(jwtRefClaim(stagingService)).toEqual({ ref: SUPABASE_STAGING_REF, role: 'service_role' })
+    expect(jwtRefClaim('sb_secret_abc123')).toBeNull()
+    expect(jwtRefClaim('sb_publishable_xyz')).toBeNull()
+    expect(jwtRefClaim('')).toBeNull()
+  })
+})
+
+describe('fail-closed credential isolation', () => {
+  it('accepts a correctly wired staging deployment', () => {
+    setEnv({
+      NEXA_DEPLOYMENT_ENV: 'staging',
+      NEXT_PUBLIC_SUPABASE_URL: `https://${SUPABASE_STAGING_REF}.supabase.co`,
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: stagingAnon,
+      SUPABASE_ANON_KEY: stagingAnon,
+      SUPABASE_SERVICE_ROLE_KEY: stagingService,
+    })
+    expect(() => assertEnvironmentIsolation()).not.toThrow()
+  })
+
+  it('REFUSES a staging deployment pointed at the production project', () => {
+    setEnv({
+      NEXA_DEPLOYMENT_ENV: 'staging',
+      NEXT_PUBLIC_SUPABASE_URL: `https://${SUPABASE_PRODUCTION_REF}.supabase.co`,
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: prodAnon,
+    })
+    expect(() => assertEnvironmentIsolation()).toThrow(/PRODUCTION Supabase project/)
+  })
+
+  it('REFUSES a preview deployment pointed at the production project', () => {
+    setEnv({
+      NEXA_DEPLOYMENT_ENV: 'preview',
+      NEXT_PUBLIC_SUPABASE_URL: `https://${SUPABASE_PRODUCTION_REF}.supabase.co`,
+    })
+    expect(() => assertEnvironmentIsolation()).toThrow(/PRODUCTION Supabase project/)
+  })
+
+  it('REFUSES a staging URL with production service credentials', () => {
+    setEnv({
+      NEXA_DEPLOYMENT_ENV: 'staging',
+      NEXT_PUBLIC_SUPABASE_URL: `https://${SUPABASE_STAGING_REF}.supabase.co`,
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: stagingAnon,
+      SUPABASE_SERVICE_ROLE_KEY: prodService,
+    })
+    expect(() => assertEnvironmentIsolation()).toThrow(/does not match configured Supabase project/)
+  })
+
+  it('REFUSES a staging URL with a foreign project key', () => {
+    setEnv({
+      NEXA_DEPLOYMENT_ENV: 'staging',
+      NEXT_PUBLIC_SUPABASE_URL: `https://${SUPABASE_STAGING_REF}.supabase.co`,
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: jwt({ ref: 'aaaaaaaaaaaaaaaaaaaa', role: 'anon' }),
+    })
+    expect(() => assertEnvironmentIsolation()).toThrow(/does not match configured Supabase project/)
+  })
+
+  it('REFUSES a staging deployment with no Supabase URL at all', () => {
+    setEnv({ NEXA_DEPLOYMENT_ENV: 'staging', NEXT_PUBLIC_SUPABASE_URL: undefined, SUPABASE_URL: undefined })
+    expect(() => assertEnvironmentIsolation()).toThrow(/no Supabase project URL/)
+  })
+
+  it('REFUSES a staging deployment pointing at some other project', () => {
+    setEnv({
+      NEXA_DEPLOYMENT_ENV: 'staging',
+      NEXT_PUBLIC_SUPABASE_URL: 'https://aaaaaaaaaaaaaaaaaaaa.supabase.co',
+    })
+    expect(() => assertEnvironmentIsolation()).toThrow(/must use the staging Supabase project/)
+  })
+
+  it('REFUSES a production deployment pointed at staging', () => {
+    setEnv({
+      NEXA_DEPLOYMENT_ENV: 'production',
+      NEXT_PUBLIC_SUPABASE_URL: `https://${SUPABASE_STAGING_REF}.supabase.co`,
+    })
+    expect(() => assertEnvironmentIsolation()).toThrow(/production deployment is pointed at non-production/)
+  })
+
+  it('accepts a production deployment with production credentials', () => {
+    setEnv({
+      NEXA_DEPLOYMENT_ENV: 'production',
+      NEXT_PUBLIC_SUPABASE_URL: `https://${SUPABASE_PRODUCTION_REF}.supabase.co`,
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: prodAnon,
+      SUPABASE_ANON_KEY: prodAnon,
+      SUPABASE_SERVICE_ROLE_KEY: prodService,
+    })
+    expect(() => assertEnvironmentIsolation()).not.toThrow()
+  })
+
+  it('configuredSupabaseRef sees SUPABASE_URL when NEXT_PUBLIC is absent', () => {
+    setEnv({ NEXT_PUBLIC_SUPABASE_URL: undefined, SUPABASE_URL: `https://${SUPABASE_STAGING_REF}.supabase.co` })
+    expect(configuredSupabaseRef()).toBe(SUPABASE_STAGING_REF)
+  })
+})
+
+describe('Cloudflare config declares the right per-environment values', () => {
+  it('cloudflare.config.ts targets the staging project with workers.dev in staging mode and production project otherwise', async () => {
+    // The config is a function of the cf CLI mode; evaluate it in both modes.
+    // NOTE: computed specifier on purpose — a literal import would pull
+    // cf/config's recursive `UnwrapConfig` generics into `tsc`, which stalls
+    // the root typecheck. Runtime behaviour (vitest) is identical.
+    const configSpecifier = ['..', '..', 'cloudflare.config'].join('/')
+    const mod = (await import(/* @vite-ignore */ configSpecifier)) as { default: unknown }
+    const resolve = mod.default as unknown as (ctx: { mode: string | undefined; isPreview: boolean }) => Promise<{ worker: { name: string; workersDev?: boolean; env: Record<string, unknown> } }>
+    const stagingCfg = await resolve({ mode: 'staging', isPreview: false })
+    expect(stagingCfg.worker.name).toBe('nexa-web-staging')
+    expect(stagingCfg.worker.workersDev).toBe(true)
+
+    // dev/test/undefined → staging Worker (never production)
+    const devCfg = await resolve({ mode: 'development', isPreview: false })
+    expect(devCfg.worker.name).toBe('nexa-web-staging')
+    expect(devCfg.worker.workersDev).toBe(true)
+
+    // explicit production mode → production Worker, no workers.dev
+    const prodCfg = await resolve({ mode: 'production', isPreview: false })
+    expect(prodCfg.worker.name).toBe('nexa-web-production')
+    expect(prodCfg.worker.workersDev).toBe(false)
+  })
+})

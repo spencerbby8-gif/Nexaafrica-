@@ -147,12 +147,14 @@ jobs:
 
       - name: Run the built Worker locally under workerd
         env:
-          # Local-preview-only placeholders so the built Worker boots under
-          # `vite preview` (dev mode) even if a deploy secret is unset. Data
-          # routes that need the real service-role key are verified live.
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY || 'local-preview-placeholder' }}
-          CRON_SECRET: ${{ secrets.STAGING_CRON_SECRET || 'local-preview-placeholder' }}
-          INGEST_TOKEN: ${{ secrets.STAGING_INGEST_TOKEN || 'local-preview-placeholder' }}
+          # The built Worker boots under `vite preview` (dev mode), which also
+          # re-reads next.config.mjs — its staging credential gate validates
+          # every SUPABASE_*KEY present, so the real staging values (not
+          # placeholders) are supplied here. If any is unset the build step
+          # above would already have failed.
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          CRON_SECRET: ${{ secrets.STAGING_CRON_SECRET }}
+          INGEST_TOKEN: ${{ secrets.STAGING_INGEST_TOKEN }}
         run: |
           set -euo pipefail
           npx vite preview --port 8788 > /tmp/preview.log 2>&1 &
@@ -170,15 +172,14 @@ jobs:
             echo "  $1 -> $code (expected $2)"
             [ "$code" = "$2" ] || fail=1
           }
-          # `/` (homepage) needs the real service-role key, so it is verified
-          # live after deploy, not here. These routes exercise RSC render,
-          # route handlers, static assets and auth middleware without it.
           check /robots.txt 200
+          check / 200
           check /jobs 200
           check /api/jobs 200
           check /companies 200
           check /guides 200
           check /sign-in 200
+          check /sitemaps.xml 200
           if [ "$fail" -ne 0 ]; then echo "::error::local Worker route check failed"; tail -60 /tmp/preview.log; exit 1; fi
           echo "Local workerd verification passed."
 

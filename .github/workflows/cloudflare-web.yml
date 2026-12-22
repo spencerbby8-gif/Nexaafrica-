@@ -90,12 +90,11 @@ jobs:
       SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      # Local-only placeholders so the built Worker can boot under `vite preview`
-      # (dev mode) even if a repository secret is unset. They are NOT used by the
-      # deploy step, which reads the real values from STAGING_* into a temp file.
-      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY || 'local-preview-placeholder' }}
-      CRON_SECRET: ${{ secrets.STAGING_CRON_SECRET || 'local-preview-placeholder' }}
-      INGEST_TOKEN: ${{ secrets.STAGING_INGEST_TOKEN || 'local-preview-placeholder' }}
+      # NOTE: no service-role / CRON / INGEST value is set at job level. The
+      # build-time credential gate (next.config.mjs) validates any
+      # SUPABASE_*KEY present during a staging build and would reject a
+      # placeholder; real values are supplied only to the deploy step (as
+      # Worker secrets) and to the local-preview step below.
 
     steps:
       - uses: actions/checkout@v4
@@ -147,6 +146,13 @@ jobs:
         run: npm run build:vinext -- --mode staging
 
       - name: Run the built Worker locally under workerd
+        env:
+          # Local-preview-only placeholders so the built Worker boots under
+          # `vite preview` (dev mode) even if a deploy secret is unset. Data
+          # routes that need the real service-role key are verified live.
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY || 'local-preview-placeholder' }}
+          CRON_SECRET: ${{ secrets.STAGING_CRON_SECRET || 'local-preview-placeholder' }}
+          INGEST_TOKEN: ${{ secrets.STAGING_INGEST_TOKEN || 'local-preview-placeholder' }}
         run: |
           set -euo pipefail
           npx vite preview --port 8788 > /tmp/preview.log 2>&1 &

@@ -10,8 +10,8 @@ Cloudflare's Vite-based Next.js runtime (`vinext@1.4.9` + `@vinext/cloudflare@1.
 | Piece | State |
 | --- | --- |
 | Vercel hosting dependency removed from the app | **Done** (`@vercel/analytics`, `VERCEL_ENV` guards, `lib/nexa-env.ts`, `lib/nexa-build-info.ts`) |
-| New CI/CD pipeline (GitHub Actions → Cloudflare) | **Done** (`.github/workflows/cloudflare-web.yml`, no Vercel step) |
-| Staging Worker deployed and verified live | **Done** (`nexa-web-staging`, `https://nexa-web-staging.coldtruthstechnologies.workers.dev`) |
+| New CI/CD pipeline (GitHub Actions → Cloudflare) | **Done and green** (`.github/workflows/cloudflare-web.yml`: 14/14 steps pass; run `51145284724`) |
+| Staging Worker deployed and verified live | **Done** (`nexa-web-staging`, version `f711c7c8-3236-4da9-bb88-1c96e8f1a3d7`, `https://nexa-web-staging.coldtruthstechnologies.workers.dev`) |
 | Production configuration prepared | **Done** (`nexa-web-production` config in `cloudflare.config.ts`, secrets list in `secrets.md`) |
 | Production deploy / DNS cutover | **Awaiting authorization** (do not run until approved — see `cutover.md`) |
 

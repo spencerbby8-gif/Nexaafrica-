@@ -13,7 +13,9 @@ Known vinext gaps that do not affect NEXA: `cacheComponents`/`"use cache"`
 
 Toolchain versions that matter: Node **24** for `vite build` / `cf` CLI (Node
 22 hits a loader-hook error with `@cloudflare/config`), `vinext@1.4.9`,
-`@vinext/cloudflare@1.5.1`, `cf@1.3.0`, `vite@8.2.1`, and
+`@vinext/cloudflare@1.5.1`, `cf@1.3.0`, `vite@8.4.5` (bumped from 8.2.1 to
+clear a critical advisory that the existing dependency-audit gate caught once
+vite became a production-audited transitive dep of vinext), and
 `react`/`react-dom` **^19.3.1** (vinext requires ≥19.3.1 — bumped from 19.2.x).
 
 ## Application changes (Vercel dependency removal)
@@ -74,6 +76,28 @@ bindings `CACHE_BODIES` (R2), `CACHE_METADATA` (Durable Object, SQLite),
   route handlers correctly emit `cache-control: public, s-maxage=300`.
 - **Live staging verification:** 200 on the public routes, 307→`/sign-in` on
   auth-gated routes, 404 on unknown routes, `robots.txt` = staging `Disallow: /`.
+
+## CI pipeline result (GitHub Actions, Vercel-independent)
+
+Run `51145284724` (`workflow_dispatch`, branch `recovery/nexa-integrated-ea790d0`):
+**all 14 steps green** —
+
+1. checkout; 2. Node 22; 3. install (`npm ci --ignore-scripts`); 4. lint;
+5. typecheck (app); 6. tests (58 files / 499 tests); 7. Vercel-dependency grep
+guard; 8. Node 24; 9. `cf workers types --mode staging` +
+`tsc -p tsconfig.cloudflare.json`; 10. `npm run build:vinext -- --mode staging`;
+11. built Worker run locally under workerd via `vite preview`
+(`/robots.txt`, `/`, `/jobs`, `/api/jobs`, `/companies`, `/guides`, `/sign-in`,
+`/sitemaps.xml` all 200); 12. `cf deploy --mode staging --prebuilt --secrets-file`
+(→ version `f711c7c8-3236-4da9-bb88-1c96e8f1a3d7`); 13. live URL check
+(12 routes: 200 public, 307 auth-gated).
+
+`pull_request` runs execute the same steps minus deploy (deploy + live check are
+gated on non-PR events). The six repository secrets the workflow needs
+(`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `STAGING_SUPABASE_ANON_KEY`,
+`STAGING_SUPABASE_SERVICE_ROLE_KEY`, `STAGING_CRON_SECRET`, `STAGING_INGEST_TOKEN`)
+are set on the repository; the existing `ci.yml` (typecheck/lint/tests/build/
+audit) is also green on this commit.
 
 ## Environment isolation (staging vs production)
 

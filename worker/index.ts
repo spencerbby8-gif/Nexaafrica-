@@ -64,27 +64,42 @@ function withCacheState(res: Response, state: CacheState): Response {
   }
 }
 
-/** Render through vinext and, when eligible, store the result for the next visitor. */
-async function renderAndStore(
+/**
+ * Render through vinext and, when eligible, store the result.
+ *
+ * Returns the ENTRY (immutable text + headers), never a `Response`: a Response
+ * body can be consumed once, so handing the same instance to every request that
+ * joined this flight produced "Body has already been used". Each caller builds
+ * its own Response from the entry instead.
+ *
+ * Returns null when the response is not storable (redirect, 404, Set-Cookie,
+ * oversized, stream) — the caller then renders for itself, because such a
+ * response cannot be shared at all.
+ */
+async function renderToEntry(
   plan: Plan,
   request: Request,
   env: HandlerEnv,
   ctx: WorkerContext,
   generation: number,
-): Promise<Entry | Response> {
+): Promise<Entry | null> {
   const res = await handler.fetch(request as never, env as never, ctx as never);
-  let body: string | null = null;
-  try {
-    if (isStorableCandidate(res)) body = await res.clone().text();
-  } catch {
-    body = null;
+  if (!isStorableCandidate(res)) {
+    // Nothing to store, and this body belongs to the caller: drain it there.
+    return null;
   }
-  if (body === null || !isStorable(res, body.length)) return withCacheState(res, "MISS");
+  let body: string;
+  try {
+    body = await res.clone().text();
+  } catch {
+    return null;
+  }
+  if (!isStorable(res, body.length)) return null;
 
   const entry: Entry = {
     body,
     status: res.status,
-    contentType: res.headers.get("content-type") ?? "text/html; charset=utf-8",
+    contentType: res.headers.get('content-type') ?? 'text/html; charset=utf-8',
     headers: replayableHeaders(res),
     storedAt: Date.now(),
     generation,
@@ -92,7 +107,13 @@ async function renderAndStore(
   };
   memory.set(plan.key, entry);
   ctx.waitUntil(writeEntry(env.CACHE_BODIES, plan.key, entry));
-  return withCacheState(res, "MISS");
+  return entry;
+}
+
+/** Render without sharing the response with anyone else in this flight. */
+async function renderDirect(request: Request, env: HandlerEnv, ctx: WorkerContext): Promise<Response> {
+  const res = await handler.fetch(request as never, env as never, ctx as never);
+  return withCacheState(res, 'MISS');
 }
 
 function isStorableCandidate(res: Response): boolean {
@@ -107,7 +128,7 @@ async function refresh(plan: Plan, env: HandlerEnv, ctx: WorkerContext, generati
     const request = new Request(plan.url, {
       headers: { accept: "text/html,application/xhtml+xml", "x-nexa-cache-refresh": "1" },
     });
-    await renderAndStore(plan, request, env, ctx, generation);
+    await renderToEntry(plan, request, env, ctx, generation);
   });
 }
 
@@ -135,10 +156,11 @@ async function handle(request: Request, env: HandlerEnv, ctx: WorkerContext): Pr
     // Cache infrastructure problems must degrade to a plain render, never a 5xx.
   }
 
-  const outcome = await singleFlight(plan.key, () => renderAndStore(plan, request, env, ctx, generation));
-  if (outcome instanceof Response) return outcome;
-  // Another request in this flight produced the entry; answer from it.
-  return toResponse(outcome, "MISS");
+  const outcome = await singleFlight(plan.key, () => renderToEntry(plan, request, env, ctx, generation));
+  if (outcome) return toResponse(outcome, "MISS");
+  // Not storable (redirect / 404 / Set-Cookie / too large): this response is the
+  // caller's own, so render it here rather than sharing one body.
+  return renderDirect(request, env, ctx);
 }
 
 export default {

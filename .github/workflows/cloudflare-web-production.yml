@@ -29,7 +29,7 @@ on:
       site_origin:
         description: 'Origin baked into the build (must resolve to this Worker)'
         required: false
-        default: 'https://nexa-web-production.coldtruthstechnologies.workers.dev'
+        default: 'https://nexajobsafrica.com'
 
 permissions:
   contents: read

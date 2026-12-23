@@ -109,7 +109,10 @@ export default defineConfig(async (ctx) => {
     worker: defineWorker({
       ...cache,
       name: env.worker,
-      entrypoint: "vinext/server/fetch-handler",
+      // Custom entry: delegates to vinext's fetch handler but serves public,
+      // anonymous pages from the R2 response cache first (worker/index.ts).
+      // Rendering is what exceeds the account's CPU budget; cache hits cost ~1ms.
+      entrypoint: "./worker/index.ts",
       compatibilityDate: "2026-12-22",
       workersDev: env.workersDev,
       // Custom domains (applied at deploy time only — no DNS change on a

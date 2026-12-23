@@ -12,7 +12,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['lib/**/__tests__/**/*.test.ts'],
+    include: ['lib/**/__tests__/**/*.test.ts', 'worker/**/__tests__/**/*.test.ts'],
     testTimeout: 20_000,
   },
 })

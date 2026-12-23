@@ -16,4 +16,5 @@ file_size_limit = "50MiB"
 [storage.buckets.cvs]
 public = false
 file_size_limit = "50MiB"
-allowed_mime_types = ["application/pdf"]
+# The app stores tailored-CV versions as JSON documents in this bucket.
+allowed_mime_types = ["application/pdf", "application/json"]

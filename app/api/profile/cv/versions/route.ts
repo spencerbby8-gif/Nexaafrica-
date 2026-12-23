@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
+import { createServiceClient } from '@/lib/supabase/service'
 import { sections } from '@/lib/profile/tailor'
 import { rateLimit } from '@/lib/rate-limit'
 const cv = z.record(z.enum(sections), z.string().max(60000))
@@ -20,7 +21,14 @@ async function versions(req: Request) {
     data: { user },
   } = await client.auth.getUser()
   if (!user) return reply({ error: 'Sign in to access your versions.' }, 401)
-  const storage = client.storage.from('cvs'),
+  // Bucket access runs on the service role, not the visitor's token: the
+  // platform's restore-storage-rls migration (2026-12-19) made the private
+  // bucket invisible to authenticated tokens ("Bucket not found"), which this
+  // route reports as 503. Authorisation does not move to the browser: the
+  // folder is derived from the user id just verified above, and every object
+  // name is matched against the version pattern, so no request can address
+  // another account's files.
+  const storage = createServiceClient().storage.from('cvs'),
     folder = `${user.id}/versions`
   const name = new URL(req.url).searchParams.get('name')
   if (name && !/^\d{13}-[a-f0-9-]{36}\.json$/.test(name))

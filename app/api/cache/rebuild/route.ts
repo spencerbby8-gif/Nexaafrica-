@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { isPipelineAuthorized, pipelineAuthConfigured } from '@/lib/server/auth'
-import { bumpGeneration, readGeneration } from '@/worker/r2-cache-store'
+import { bumpGeneration, cacheBucket, readGeneration } from '@/worker/r2-cache-store'
 
 /**
  * Publish a new public-cache generation.
@@ -27,14 +27,29 @@ const MAX_WARM = 20
 type Bucket = Parameters<typeof bumpGeneration>[0]
 
 function bucket(): Bucket {
-  return (process.env as unknown as { CACHE_BODIES?: Bucket }).CACHE_BODIES
+  // Prefer the binding the Worker entry registered on this request; fall back to
+  // process.env in case the framework mirrors object bindings there.
+  return (process.env as unknown as { CACHE_BODIES?: Bucket }).CACHE_BODIES ?? cacheBucket()
+}
+
+/**
+ * Two callers may publish: the operator (CRON_SECRET, like every other pipeline
+ * endpoint) and the background engine, which holds CACHE_PUBLISH_TOKEN — a
+ * dedicated secret so the engine never needs the cron credential.
+ */
+function publishAuthorized(req: NextRequest): boolean {
+  if (isPipelineAuthorized(req)) return true
+  const token = (process.env as unknown as { CACHE_PUBLISH_TOKEN?: string }).CACHE_PUBLISH_TOKEN
+  if (!token) return false
+  const auth = req.headers.get('authorization') ?? ''
+  return auth.length === `Bearer ${token}`.length && auth === `Bearer ${token}`
 }
 
 export async function POST(req: NextRequest) {
-  if (!pipelineAuthConfigured()) {
+  if (!pipelineAuthConfigured() && !(process.env as unknown as { CACHE_PUBLISH_TOKEN?: string }).CACHE_PUBLISH_TOKEN) {
     return NextResponse.json({ error: 'No auth secret configured' }, { status: 500 })
   }
-  if (!isPipelineAuthorized(req)) {
+  if (!publishAuthorized(req)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
@@ -94,7 +109,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
-  if (!isPipelineAuthorized(req)) {
+  if (!publishAuthorized(req)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
   return NextResponse.json({ ok: true, generation: await readGeneration(bucket()) })

@@ -19,6 +19,11 @@ INGEST_DB_BATCH_SIZE = "25"
 INGEST_DB_MAX_REQUESTS = "300"
 PERSIST_TO_SUPABASE = "on"
 ALLOWED_SUPABASE_PROJECT_REFS = "ydjnobnddcevbwytdvyw"
+# Public cache publication: after a SUCCESSFUL weekly ingest this engine POSTs
+# to the web Worker's /api/cache/rebuild so visitors get the new snapshot. A
+# failed run never calls it, which is what preserves the last known-good
+# snapshot. The bearer token is the CACHE_PUBLISH_TOKEN secret (not a var).
+NEXA_WEB_ORIGIN = "https://nexa-web-production.coldtruthstechnologies.workers.dev"
 [[r2_buckets]]
 binding = "NEXA_OBJECTS"
 bucket_name = "nexa-production-objects"

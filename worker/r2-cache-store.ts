@@ -43,6 +43,23 @@ const UNWRITTEN_GENERATION = 0;
 
 let generationMemo: { value: number; at: number } | null = null;
 
+/**
+ * The Worker entry registers the live R2 binding here on every request. Next
+ * route handlers cannot receive the Worker's `env`, and whether an *object*
+ * binding is mirrored onto `process.env` is an implementation detail of the
+ * framework — so the rebuild endpoint reads the binding through this seam
+ * instead of guessing.
+ */
+let registeredBucket: R2BucketLike | undefined;
+
+export function registerCacheBucket(bucket: R2BucketLike | undefined): void {
+  if (bucket) registeredBucket = bucket;
+}
+
+export function cacheBucket(): R2BucketLike | undefined {
+  return registeredBucket;
+}
+
 function bytes(s: string): number {
   return s.length;
 }

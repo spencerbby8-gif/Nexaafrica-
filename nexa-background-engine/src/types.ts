@@ -126,6 +126,8 @@ export interface RunDbSummary {
 }
 
 export interface ShadowIngestResult {
+  /** Outcome of asking the web Worker to publish the new public-cache snapshot. */
+  cachePublication?: { published: boolean; generation?: number; status?: number; detail?: string };
   continuation?: {cursor:number; bytes:number; fetchedAt:number};
   source: ShadowSource;
   feedUrl: string;

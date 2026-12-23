@@ -35,7 +35,7 @@ import {
   type Entry,
   type Plan,
 } from "./edge-cache";
-import { readEntry, readGeneration, writeEntry, type Env } from "./r2-cache-store";
+import { readEntry, readGeneration, registerCacheBucket, writeEntry, type Env } from "./r2-cache-store";
 
 export interface WorkerContext {
   waitUntil(promise: Promise<unknown>): void;
@@ -112,6 +112,8 @@ async function refresh(plan: Plan, env: HandlerEnv, ctx: WorkerContext, generati
 }
 
 async function handle(request: Request, env: HandlerEnv, ctx: WorkerContext): Promise<Response> {
+  // Expose the binding to Next route handlers (app/api/cache/rebuild).
+  registerCacheBucket(env.CACHE_BODIES);
   const plan = planRequest(request, buildId(env));
   if (!plan) return handler.fetch(request as never, env as never, ctx as never);
 

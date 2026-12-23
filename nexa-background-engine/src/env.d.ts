@@ -71,6 +71,11 @@ declare global {
      */
     BUILD_ID?: string;
 
+    /** Base URL of the web Worker whose public cache this engine publishes. */
+    NEXA_WEB_ORIGIN?: string;
+    /** Bearer token for POST /api/cache/rebuild (secret). */
+    CACHE_PUBLISH_TOKEN?: string;
+
     // --- Secret (set via `wrangler secret put` / `.dev.vars`) ---
     // Shared secret used to authorize internal trigger calls.
     INTERNAL_API_TOKEN: string;

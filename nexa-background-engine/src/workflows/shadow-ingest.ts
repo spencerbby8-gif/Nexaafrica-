@@ -771,6 +771,20 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     stepTimings.push({ name: "write-summary", wallMs: Date.now() - summaryStepStart });
 
     if (audit?.error) throw new Error("Persistence failed; inspect the private run summary");
+
+    // ── Publish the new snapshot to the public cache ────────────────────────
+    // Reached only when this source's ingest genuinely succeeded (a failed
+    // persistence step throws above). The web Worker bumps its cache
+    // generation, so visitors see the new data; entries from the previous
+    // generation keep being served while they re-render one at a time, and a
+    // failed run never reaches this point — that is what preserves the last
+    // known-good snapshot.
+    //
+    // Best-effort by design: the data is already durable, so a publication
+    // failure must not fail the run. It is logged and recorded in the summary.
+    const cachePublication = await publishPublicCache(env, step, logger);
+    summary.cachePublication = cachePublication;
+    logger.info("public cache publication", { source: entry.source, ...cachePublication });
     logger.info("shadow ingest complete", {
       source: entry.source,
       items: totalItems,
@@ -784,5 +798,39 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     });
 
     return summary;
+  }
+}
+
+/**
+ * Ask the web Worker to publish a new public-cache generation.
+ *
+ * Runs as a durable step so a retry cannot double-publish (the generation is a
+ * monotonic counter, so even a replay is harmless). Returns a record instead of
+ * throwing: ingestion success is what this workflow is accountable for.
+ */
+async function publishPublicCache(
+  env: Env,
+  step: WorkflowStep,
+  logger: { info: (message: string, context?: LogContext) => void },
+): Promise<{ published: boolean; generation?: number; status?: number; detail?: string }> {
+  const origin = env.NEXA_WEB_ORIGIN;
+  const token = env.CACHE_PUBLISH_TOKEN;
+  if (!origin || !token) return { published: false, detail: "cache publication not configured" };
+  try {
+    return await step.do(
+      "publish-public-cache",
+      { retries: { limit: 2, delay: "15 seconds", backoff: "linear" }, timeout: "2 minutes" },
+      async () => {
+        const res = await fetch(`${origin}/api/cache/rebuild?warm=1`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+        });
+        const body = (await res.json().catch(() => ({}))) as { generation?: number };
+        return { published: res.ok, status: res.status, generation: body.generation };
+      },
+    );
+  } catch (error) {
+    logger.info("public cache publication failed", { detail: String(error) });
+    return { published: false, detail: String(error) };
   }
 }

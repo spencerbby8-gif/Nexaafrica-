@@ -148,6 +148,9 @@ export default defineConfig(async (ctx) => {
         // them keeps the operational visibility routes usable on staging.
         CRON_SECRET: bindings.secret(),
         INGEST_TOKEN: bindings.secret(),
+        // Shared with the background engine: it publishes a new public-cache
+        // generation after a successful weekly ingest (see app/api/cache/rebuild).
+        CACHE_PUBLISH_TOKEN: bindings.secret(),
         // Admin allowlist (lib/server/admin.ts → isAdminUser). Read as
         // process.env.ADMIN_EMAILS; kept as a secret binding so the operator
         // allowlist is not committed to this public repository. Carried over

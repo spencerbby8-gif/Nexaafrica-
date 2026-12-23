@@ -55,7 +55,10 @@ const ENVS: Record<
     // workers.dev while advertising it as the canonical host would have told
     // Google to index the workers.dev origin, so this must not drift back.
     origin: "https://nexajobsafrica.com",
-    workersDev: true,
+    // The apex is the canonical host, so the workers.dev hostname is switched
+    // off: a second origin would let crawlers and users reach the same content
+    // under a host we do not advertise (the isolation test enforces this pair).
+    workersDev: false,
   },
 };
 

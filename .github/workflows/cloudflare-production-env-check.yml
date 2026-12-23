@@ -121,7 +121,7 @@ jobs:
           EOF
           node /tmp/validate-prod-env.mjs
 
-      - name: Report the production Worker state (boundary check: this workflow never deploys)
+      - name: 'Report the production Worker state (boundary check: this workflow never deploys)'
         run: |
           set -euo pipefail
           # This workflow must never create nexa-web-production. If it already

@@ -151,17 +151,30 @@ describe('production deploys exist but a merge can never trigger one', () => {
     const text = workflowText('cloudflare-web-production.yml')
     expect(text).not.toContain('--mode staging')
     expect(text).not.toMatch(/STAGING_[A-Z_]+/)
-    expect(text).not.toContain('kvqldixbjdtrdfsxbdgz')
+    // The staging project ref may appear ONLY inside the isolation assertion
+    // that fails the build if it is ever found in the production env.
+    const stagingRefLines = text
+      .split('\n')
+      .filter((line) => line.includes('kvqldixbjdtrdfsxbdgz'))
+    expect(stagingRefLines.length).toBeLessThanOrEqual(1)
+    if (stagingRefLines.length === 1) expect(stagingRefLines[0]).toContain('error')
   })
 
-  it('no other workflow names the production Worker', () => {
+  it('no other workflow can deploy the production Worker', () => {
+    // Read-only lookups (e.g. the environment check reporting whether the
+    // Worker exists) are fine. Deploy commands are not.
     const offenders: string[] = []
     for (const file of workflowFiles) {
       if (file === 'cloudflare-web-production.yml') continue
-      for (const line of workflowText(file).split('\n')) {
-        const trimmed = line.trim()
-        if (trimmed.startsWith('#')) continue
-        if (/nexa-web-production/.test(trimmed)) offenders.push(`${file}: ${trimmed}`)
+      const text = workflowText(file)
+      const mentionsWorker = text.includes('nexa-web-production')
+      // Comments that merely describe a deploy are not a deploy.
+      const deployLines = text
+        .split('\n')
+        .filter((line) => !line.trim().startsWith('#') && /(cf deploy|wrangler deploy)/.test(line))
+      if (mentionsWorker && deployLines.length > 0) offenders.push(`${file}: names the Worker and can deploy`)
+      if (/--mode production/.test(text) || /--env production/.test(text)) {
+        offenders.push(`${file}: production deploy flags`)
       }
     }
     expect(offenders).toEqual([])

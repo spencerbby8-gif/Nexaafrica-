@@ -121,7 +121,7 @@ jobs:
           EOF
           node /tmp/validate-prod-env.mjs
 
-      - name: Confirm no Cloudflare Worker was created (boundary check)
+      - name: Report the production Worker state (boundary check: this workflow never deploys)
         run: |
           set -euo pipefail
           # This workflow must never create nexa-web-production. If it already
@@ -129,5 +129,8 @@ jobs:
           code=$(curl -s -o /dev/null -w '%{http_code}' -m 30 \
             -H "Authorization: Bearer ${{ secrets.CLOUDFLARE_API_TOKEN }}" \
             "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/workers/scripts/nexa-web-production" || echo 000)
-          echo "nexa-web-production lookup HTTP $code (404 = not created, as expected)"
-          echo "This workflow never deploys; production hosting still requires explicit authorization."
+          # 200 = deployed by cloudflare-web-production.yml (workflow_dispatch only);
+          # 404 = not deployed yet. Either way THIS workflow never creates or
+          # deploys it, and never fails the check on the Worker's existence.
+          echo "nexa-web-production lookup HTTP $code (200 = deployed, 404 = not deployed)"
+          echo "This workflow never deploys; production hosting requires the manual production workflow."

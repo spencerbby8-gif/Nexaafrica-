@@ -193,10 +193,19 @@ describe('Cloudflare config declares the right per-environment values', () => {
     expect(devCfg.worker.name).toBe('nexa-web-staging')
     expect(devCfg.worker.workersDev).toBe(true)
 
-    // explicit production mode → production Worker, no workers.dev
+    // explicit production mode → production Worker, and never the staging one
     const prodCfg = await resolve({ mode: 'production', isPreview: false })
     expect(prodCfg.worker.name).toBe('nexa-web-production')
-    expect(prodCfg.worker.workersDev).toBe(false)
+    expect(prodCfg.worker.name).not.toBe(stagingCfg.worker.name)
+    // NEXA_DEPLOYMENT_ENV=production during a *build* also selects production
+    // (the deploy workflow relies on this) — and nothing else does.
+    process.env.NEXA_DEPLOYMENT_ENV = 'production'
+    try {
+      const inferred = await resolve({ mode: undefined, isPreview: false })
+      expect(inferred.worker.name).toBe('nexa-web-production')
+    } finally {
+      delete process.env.NEXA_DEPLOYMENT_ENV
+    }
   })
 
   it('staging config declares the admin allowlist as a secret and never inlines the operator email', async () => {
@@ -214,21 +223,45 @@ describe('Cloudflare config declares the right per-environment values', () => {
     expect(serialised).toContain('8e44f6301bfbbddd4070922ded95239b')
   })
 
-  it('production config targets nexajobsafrica.com with custom domains prepared, and staging attaches none', async () => {
+  it('production config points at the production Supabase project and pairs its origin with real hosting', async () => {
     const configSpecifier = ['..', '..', 'cloudflare.config'].join('/')
     const mod = (await import(/* @vite-ignore */ configSpecifier)) as { default: unknown }
     type Resolved = { worker: { environ?: string; env: Record<string, unknown>; domains?: string[]; workersDev?: boolean } }
     const resolve = mod.default as unknown as (ctx: { mode: string | undefined; isPreview: boolean }) => Promise<Resolved>
 
     const prod = await resolve({ mode: 'production', isPreview: false })
-    // Canonical production origin is the intended custom domain.
-    expect(JSON.stringify(prod.worker.env.NEXT_PUBLIC_SITE_URL)).toContain('https://nexajobsafrica.com')
-    expect(JSON.stringify(prod.worker.env.NEXA_SITE_ORIGIN)).toContain('https://nexajobsafrica.com')
-    // Custom domains are declared for the production Worker only (applied at
-    // deploy time; no DNS is touched by reading this config).
-    expect(prod.worker.domains).toEqual(['nexajobsafrica.com', 'www.nexajobsafrica.com'])
-    // Production never has a workers.dev hostname.
-    expect(prod.worker.workersDev).toBe(false)
+
+    // The production Worker must never be wired to the staging database.
+    for (const key of ['NEXT_PUBLIC_SUPABASE_URL', 'SUPABASE_URL']) {
+      const value = JSON.stringify(prod.worker.env[key])
+      expect(value).toContain(SUPABASE_PRODUCTION_REF)
+      expect(value).not.toContain(SUPABASE_STAGING_REF)
+    }
+
+    // Origin must be a hostname this Worker can actually serve, and the
+    // hosting declarations must agree with it. Two consistent states exist:
+    //
+    //   prepared (phase 1, no DNS yet)  apex origin  ⇒ domains attached, workersDev off
+    //   ...but the apex cannot be attached while the zone is not in the account,
+    //   so the live state is:
+    //   serving  (phase 1, verified)    workers.dev origin ⇒ no custom domains, workersDev on
+    //
+    // A half-cutover (apex origin with no domain attached, or a workers.dev
+    // origin with the apex still declared) fails here.
+    const origin = (JSON.stringify(prod.worker.env.NEXT_PUBLIC_SITE_URL))
+    const isApex = origin.includes('https://nexajobsafrica.com')
+    const isWorkersDev = origin.includes('nexa-web-production')&&origin.includes('workers.dev')
+    expect(isApex || isWorkersDev).toBe(true)
+    expect(JSON.stringify(prod.worker.env.NEXA_SITE_ORIGIN)).toBe(
+      JSON.stringify(prod.worker.env.NEXT_PUBLIC_SITE_URL),
+    )
+    if (isApex) {
+      expect(prod.worker.domains).toEqual(['nexajobsafrica.com', 'www.nexajobsafrica.com'])
+      expect(prod.worker.workersDev).toBe(false)
+    } else {
+      expect(prod.worker.domains).toBeUndefined()
+      expect(prod.worker.workersDev).toBe(true)
+    }
 
     const staging = await resolve({ mode: 'staging', isPreview: false })
     // Staging stays on its workers.dev origin and declares no custom domains.

@@ -9,6 +9,16 @@ import { normalizeIdempotencyKey } from "./lib/idempotency";
 import { Semaphore, ConcurrencyExceededError } from "./lib/concurrency";
 import { jsonResponse, readJsonBody } from "./lib/http";
 import { createOrGetInstance, getInstanceSnapshot } from "./lib/workflow";
+import {
+  REFRESH_SOURCES,
+  WEEK_MS,
+  refreshInstanceId,
+  refreshWindow,
+  runRefreshWindow,
+  windowEndIso,
+  windowRecordCeiling,
+  windowStartIso,
+} from "./lib/refresh-window";
 
 const VERSION = "0.1.0-phase1";
 const WORKFLOW_NAME = "nexa-test-object-lifecycle";
@@ -23,17 +33,19 @@ function limiter(env: Env): Semaphore {
 
 export default {
   async scheduled(event: ScheduledController, env: Env): Promise<void> {
-    if (!env.NEXA_SHADOW_WORKFLOW) throw new Error("missing ingest workflow");
-    if (env.ENVIRONMENT === "production" && !decidePersistence(env).enabled) {
-      throw new Error("scheduled production persistence is not authorized");
+    // Weekly cadence: the cron is "0 2 * * 1" (Monday 03:00 Africa/Lagos) and
+    // the window below is what actually enforces once-per-seven-days. A
+    // re-delivered event re-derives the SAME window and is therefore skipped.
+    const window = refreshWindow(event.scheduledTime > 0 ? event.scheduledTime : Date.now());
+    const events = await runRefreshWindow(env, window);
+    console.info(JSON.stringify({ event: "refresh_window", trigger: "cron", window, windowStart: windowStartIso(window), events }));
+
+    const exhausted = events.filter((e) => e.action === "skipped" && e.reason === "retry_exhausted");
+    if (exhausted.length > 0) {
+      // Surfaced as a failed scheduled invocation so it is visible in Workers
+      // logs/metrics; the next tick cannot amplify it (same window => skipped).
+      throw new Error(`refresh retries exhausted for ${exhausted.map((e) => e.source).join(",")}`);
     }
-    // Stagger sources to avoid concurrent writers; redelivery reuses the same ID.
-    const slot = Math.floor(event.scheduledTime / 3600000);
-    const source = ["wwr-sales", "remoteok", "himalayas", "remotive", "greenhouse-cloudflare"][slot % 5];
-    const id = `shadow-cron-${slot}-${source}`;
-    const { snapshot } = await createOrGetInstance(env.NEXA_SHADOW_WORKFLOW as Workflow<never>, id, { source });
-    console.info(JSON.stringify({ event: "scheduled_ingest", id, status: snapshot.status }));
-    if (["errored", "terminated"].includes(snapshot.status)) throw new Error(`failed workflow ${id}`);
   },
 
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -58,6 +70,63 @@ export default {
             workflow: !!env.NEXA_TEST_WORKFLOW,
             internalTokenConfigured: !!env.INTERNAL_API_TOKEN,
           },
+        });
+      }
+
+      // ---- Weekly refresh: manual trigger, same cooldown as the cron ----------
+      // No window/force parameter exists: the window is derived here, so a
+      // manual trigger CANNOT bypass the 7-day cooldown or start an extra run.
+      if (request.method === "POST" && url.pathname === "/internal/v1/trigger/refresh") {
+        if (!verifyInternalToken(request, env)) {
+          logger.warn("unauthorized refresh trigger attempt", logCtx);
+          return jsonResponse({ error: "unauthorized" }, 401);
+        }
+        const window = refreshWindow(Date.now());
+        const events = await runRefreshWindow(env, window);
+        const started = events.filter((e) => e.action !== "skipped").length;
+        logger.info("refresh window evaluated", { ...logCtx, window, started });
+        return jsonResponse(
+          {
+            ok: true,
+            trigger: "manual",
+            window,
+            windowStart: windowStartIso(window),
+            cooldownMs: WEEK_MS,
+            recordCeiling: windowRecordCeiling(env),
+            started,
+            skipped: events.length - started,
+            events,
+          },
+          started > 0 ? 202 : 200,
+        );
+      }
+
+      // ---- Weekly refresh: read-only view of the current window --------------
+      if (request.method === "GET" && url.pathname === "/internal/v1/refresh/window") {
+        if (!verifyInternalToken(request, env)) {
+          logger.warn("unauthorized refresh status attempt", logCtx);
+          return jsonResponse({ error: "unauthorized" }, 401);
+        }
+        const client = env.NEXA_SHADOW_WORKFLOW;
+        if (!client) return jsonResponse({ error: "workflow binding not configured" }, 503);
+        const window = refreshWindow(Date.now());
+        const sources: Array<{ source: string; instanceId: string; status: string; error?: string }> = [];
+        for (const source of REFRESH_SOURCES) {
+          const id = refreshInstanceId(window, source, 0);
+          try {
+            const snap = await getInstanceSnapshot(client as unknown as Workflow<unknown>, id);
+            sources.push({ source, instanceId: id, status: snap.status });
+          } catch (e) {
+            sources.push({ source, instanceId: id, status: "absent", error: String(e) });
+          }
+        }
+        return jsonResponse({
+          window,
+          windowStart: windowStartIso(window),
+          windowEnd: windowEndIso(window),
+          cooldownMs: WEEK_MS,
+          recordCeiling: windowRecordCeiling(env),
+          sources,
         });
       }
 

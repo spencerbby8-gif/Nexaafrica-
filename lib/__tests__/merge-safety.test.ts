@@ -10,8 +10,11 @@ import { join, resolve } from 'node:path'
  * push-triggered integration runs again at that moment. These tests pin the
  * guarantees that make the merge safe:
  *
- *   1. No workflow in this repository can deploy to production, push migrations
- *      to a hosted database, or otherwise mutate production on a merge.
+ *   1. No workflow triggered by a merge (push / pull_request) can deploy to
+ *      production, push migrations to a hosted database, or otherwise mutate
+ *      production. Production deploys exist, but only in a workflow that is
+ *      manual (`workflow_dispatch`), gated by the `Production` GitHub
+ *      Environment, and never cancelable mid-flight.
  *   2. Vercel's Git integration cannot create a production deployment from a
  *      push to the default branch (NEXA's hosting target is Cloudflare; the
  *      legacy Vercel project must not be redeployed by a merge).
@@ -29,11 +32,11 @@ const BASE_BRANCH = 'arena/019f4801-freeborn'
 const workflowFiles = readdirSync(WORKFLOWS).filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'))
 const workflowText = (name: string) => readFileSync(join(WORKFLOWS, name), 'utf8')
 
-/** Commands that would mutate a hosted/production environment. */
+/**
+ * Commands that must never appear in ANY workflow: they mutate a hosted
+ * database or the legacy host directly, with no environment gate in front.
+ */
 const FORBIDDEN_COMMANDS = [
-  'cf deploy --mode production',
-  'cf deploy --mode=production',
-  '--mode production',
   'supabase db push',
   'supabase link',
   'supabase migration up --linked',
@@ -43,6 +46,15 @@ const FORBIDDEN_COMMANDS = [
   'wrangler deploy --env production',
 ]
 
+/** Marks a workflow as able to deploy the production Worker. */
+const PRODUCTION_DEPLOY_MARKER = 'cf deploy --mode production'
+
+/** The `on:` block of a workflow file. */
+const onBlock = (text: string) => text.split('\non:')[1]?.split('\npermissions:')[0] ?? ''
+
+/** Files that can deploy production. */
+const productionDeployers = workflowFiles.filter((f) => workflowText(f).includes(PRODUCTION_DEPLOY_MARKER))
+
 describe('merging into the default branch cannot deploy to production', () => {
   it('no workflow issues a production deploy or hosted migration command', () => {
     const offenders: string[] = []
@@ -51,12 +63,12 @@ describe('merging into the default branch cannot deploy to production', () => {
       for (const forbidden of FORBIDDEN_COMMANDS) {
         if (text.includes(forbidden)) offenders.push(`${file}: ${forbidden}`)
       }
-      // A bare `cf deploy` without an explicit --mode is ambiguous; require the
-      // explicit staging flag wherever cf deploy appears.
+      // A bare `cf deploy` without an explicit --mode is ambiguous; require an
+      // explicit --mode that matches the file's declared purpose.
       for (const line of text.split('\n')) {
         if (line.trim().startsWith('#')) continue
-        if (line.includes('cf deploy') && !line.includes('--mode staging')) {
-          offenders.push(`${file}: cf deploy without --mode staging -> ${line.trim()}`)
+        if (line.includes('cf deploy') && !/--mode (staging|production)/.test(line)) {
+          offenders.push(`${file}: cf deploy without an explicit --mode -> ${line.trim()}`)
         }
       }
       // wrangler deploy must always be a dry run in CI.
@@ -110,17 +122,46 @@ describe('the legacy Vercel project is not redeployed by a merge', () => {
   })
 })
 
-describe('production Worker is not created by any workflow', () => {
-  it('no workflow targets a production Worker name', () => {
+describe('production deploys exist but a merge can never trigger one', () => {
+  it('exactly one workflow can deploy the production Worker', () => {
+    expect(productionDeployers).toEqual(['cloudflare-web-production.yml'])
+  })
+
+  it('that workflow is manual-only: no push, no pull_request, no schedule', () => {
+    const text = workflowText('cloudflare-web-production.yml')
+    const on = onBlock(text)
+    expect(on).toContain('workflow_dispatch')
+    expect(on).not.toContain('push:')
+    expect(on).not.toContain('pull_request:')
+    expect(on).not.toContain('schedule:')
+  })
+
+  it('that workflow is gated by the Production environment', () => {
+    const text = workflowText('cloudflare-web-production.yml')
+    expect(text).toMatch(/environment:\s*Production/)
+  })
+
+  it('that workflow never cancels a production deploy in flight', () => {
+    const text = workflowText('cloudflare-web-production.yml')
+    const concurrency = text.split('concurrency:')[1]?.split('permissions:')[0] ?? ''
+    expect(concurrency).toContain('cancel-in-progress: false')
+  })
+
+  it('that workflow cannot deploy staging by accident', () => {
+    const text = workflowText('cloudflare-web-production.yml')
+    expect(text).not.toContain('--mode staging')
+    expect(text).not.toMatch(/STAGING_[A-Z_]+/)
+    expect(text).not.toContain('kvqldixbjdtrdfsxbdgz')
+  })
+
+  it('no other workflow names the production Worker', () => {
     const offenders: string[] = []
     for (const file of workflowFiles) {
-      const text = workflowText(file)
-      for (const line of text.split('\n')) {
+      if (file === 'cloudflare-web-production.yml') continue
+      for (const line of workflowText(file).split('\n')) {
         const trimmed = line.trim()
         if (trimmed.startsWith('#')) continue
-        if (/nexa-web-production/.test(trimmed) && !/warn|echo|description|name:/.test(trimmed)) {
-          offenders.push(`${file}: ${trimmed}`)
-        }
+        if (/nexa-web-production/.test(trimmed)) offenders.push(`${file}: ${trimmed}`)
       }
     }
     expect(offenders).toEqual([])

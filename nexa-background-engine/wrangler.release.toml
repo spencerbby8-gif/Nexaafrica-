@@ -8,7 +8,7 @@ preview_urls = false
 enabled = true
 [vars]
 ENVIRONMENT = "production"
-BUILD_ID = "production-2026-12-19-fenced-2"
+BUILD_ID = "production-2026-12-23-weekly-refresh-1"
 SERVICE_NAME = "nexa-background-engine"
 LOG_LEVEL = "info"
 MAX_CONCURRENCY = "3"
@@ -26,5 +26,10 @@ bucket_name = "nexa-production-objects"
 name = "nexa-production-ingest"
 binding = "NEXA_SHADOW_WORKFLOW"
 class_name = "ShadowIngestWorkflow"
+# SEVEN-DAY CADENCE. Monday 02:00 UTC = Monday 03:00 Africa/Lagos (WAT, UTC+1,
+# no DST). NOT hourly and NOT daily: the requirement is one refresh per week.
+# The cron is only the tick — the once-per-seven-days guarantee is enforced in
+# code by the window in src/lib/refresh-window.ts (durable Workflows instance id
+# = lock, window = cooldown), which also stops manual triggers and retries.
 [triggers]
-crons = ["17 * * * *"]
+crons = ["0 2 * * 1"]

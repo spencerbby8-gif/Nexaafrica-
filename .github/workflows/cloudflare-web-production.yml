@@ -1,0 +1,206 @@
+name: Cloudflare web (vinext · production)
+
+# Production deploy of the NEXA web app to Cloudflare Workers.
+#
+# Same pipeline shape as cloudflare-web.yml (staging), but every value is the
+# PRODUCTION one and the Worker name/bucket/origin come from
+# `cloudflare.config.ts --mode production` (nexa-web-production,
+# nexa-web-production-response-store-cache-bodies, Supabase ydjnobnddcevbwytdvyw).
+#
+# Triggers: workflow_dispatch ONLY.
+#   No push trigger on purpose: a production deploy must be an explicit act, and
+#   an automatic deploy on every push to the default branch would also race the
+#   Supabase GitHub integration's migration apply.
+#
+# Environment-scoped credentials (GitHub Environment `Production`, branch policy
+# allows the default branch `arena/019f4801-freeborn`):
+#   secrets   : PROD_SUPABASE_ANON_KEY, PROD_SUPABASE_SERVICE_ROLE_KEY,
+#               PROD_CRON_SECRET, PROD_INGEST_TOKEN, PROD_ADMIN_EMAILS,
+#               CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID
+# Values are never printed; the deploy hands them to `cf` through a mode-600
+# temp file and deletes it.
+#
+# Isolation: this workflow never references a STAGING_* secret or the staging
+# Supabase ref, and `npm test` includes the strict environment-isolation suite.
+
+on:
+  workflow_dispatch:
+    inputs:
+      site_origin:
+        description: 'Origin baked into the build (must resolve to this Worker)'
+        required: false
+        default: 'https://nexa-web-production.coldtruthstechnologies.workers.dev'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-web-production
+  # Never cancel a production deploy half-way: a cancelled `cf deploy` can leave
+  # a Worker on a partially uploaded version.
+  cancel-in-progress: false
+
+jobs:
+  deploy-production:
+    name: verify · build Worker · deploy production · verify live URL
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: Production
+    env:
+      NEXA_DEPLOYMENT_ENV: production
+      NEXT_PUBLIC_SITE_URL: ${{ github.event.inputs.site_origin }}
+      NEXA_SITE_ORIGIN: ${{ github.event.inputs.site_origin }}
+      NEXT_PUBLIC_SUPABASE_URL: https://ydjnobnddcevbwytdvyw.supabase.co
+      SUPABASE_URL: https://ydjnobnddcevbwytdvyw.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.PROD_SUPABASE_ANON_KEY }}
+      SUPABASE_ANON_KEY: ${{ secrets.PROD_SUPABASE_ANON_KEY }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      NEXA_BUILD_COMMIT: ${{ github.sha }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assert production isolation (no staging value anywhere)
+        run: |
+          set -euo pipefail
+          fail=0
+          case "${NEXT_PUBLIC_SUPABASE_URL}" in
+            *kvqldixbjdtrdfsxbdgz*) echo "::error::staging Supabase ref in production build"; fail=1 ;;
+            *ydjnobnddcevbwytdvyw*) echo "  Supabase ref: production (ydjnobnddcevbwytdvyw)" ;;
+            *) echo "::error::unexpected Supabase URL"; fail=1 ;;
+          esac
+          [ -n "${NEXT_PUBLIC_SUPABASE_ANON_KEY}" ] || { echo "::error::missing PROD_SUPABASE_ANON_KEY"; fail=1; }
+          [ -n "${CLOUDFLARE_API_TOKEN}" ] || { echo "::error::missing CLOUDFLARE_API_TOKEN"; fail=1; }
+          [ -n "${CLOUDFLARE_ACCOUNT_ID}" ] || { echo "::error::missing CLOUDFLARE_ACCOUNT_ID"; fail=1; }
+          [ "${fail}" -eq 0 ] || exit 1
+
+      - name: Setup Node 22 (install · lint · typecheck · tests)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install (lockfile-pinned, no lifecycle scripts)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck (app)
+        run: npm run typecheck
+
+      - name: Tests (includes strict environment-isolation suite)
+        run: npm test
+
+      - name: Setup Node 24 (vinext build · cf CLI)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Generate Cloudflare Worker types + typecheck Cloudflare config
+        run: |
+          npx cf workers types --mode production
+          npx tsc --noEmit -p tsconfig.cloudflare.json
+
+      - name: Build Cloudflare Worker (production)
+        run: npm run build:vinext -- --mode production
+
+      - name: Run the built Worker locally under workerd (production env)
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.PROD_SUPABASE_SERVICE_ROLE_KEY }}
+          CRON_SECRET: ${{ secrets.PROD_CRON_SECRET }}
+          INGEST_TOKEN: ${{ secrets.PROD_INGEST_TOKEN }}
+          ADMIN_EMAILS: ${{ secrets.PROD_ADMIN_EMAILS }}
+        run: |
+          set -euo pipefail
+          npx vite preview --port 8789 > /tmp/preview-prod.log 2>&1 &
+          PREVIEW_PID=$!
+          trap 'kill $PREVIEW_PID 2>/dev/null || true' EXIT
+          up=0
+          for i in $(seq 1 60); do
+            if curl -sf -o /dev/null -m 20 http://localhost:8789/robots.txt; then up=1; break; fi
+            sleep 3
+          done
+          if [ "$up" -ne 1 ]; then echo "::error::local production Worker did not start"; tail -60 /tmp/preview-prod.log; exit 1; fi
+          fail=0
+          check() {
+            code=$(curl -s -o /dev/null -w '%{http_code}' -m 60 "http://localhost:8789$1" || echo 000)
+            echo "  $1 -> $code (expected $2)"
+            [ "$code" = "$2" ] || fail=1
+          }
+          check /robots.txt 200
+          check / 200
+          check /jobs 200
+          check /api/jobs 200
+          check /companies 200
+          check /guides 200
+          check /sign-in 200
+          check /sitemaps.xml 200
+          if [ "$fail" -ne 0 ]; then echo "::error::local production Worker route check failed"; tail -60 /tmp/preview-prod.log; exit 1; fi
+          echo "Local workerd verification passed (production build)."
+
+      - name: Deploy production Worker (nexa-web-production)
+        run: |
+          set -euo pipefail
+          umask 077
+          SECRETS_FILE="$(mktemp)"
+          trap 'rm -f "$SECRETS_FILE"' EXIT
+          : > "$SECRETS_FILE"
+          emit() {
+            if [ -n "$2" ]; then printf '%s=%s\n' "$1" "$2" >> "$SECRETS_FILE";
+            else echo "::error::secret $1 is empty — refusing to deploy production"; exit 1; fi
+          }
+          emit NEXT_PUBLIC_SUPABASE_ANON_KEY "${PROD_ANON}"
+          emit SUPABASE_ANON_KEY            "${PROD_ANON}"
+          emit SUPABASE_SERVICE_ROLE_KEY    "${PROD_SERVICE}"
+          emit CRON_SECRET                  "${PROD_CRON}"
+          emit INGEST_TOKEN                 "${PROD_INGEST}"
+          emit ADMIN_EMAILS                 "${PROD_ADMIN_EMAILS}"
+          npx cf deploy --mode production --prebuilt --secrets-file "$SECRETS_FILE"
+        env:
+          PROD_ANON: ${{ secrets.PROD_SUPABASE_ANON_KEY }}
+          PROD_SERVICE: ${{ secrets.PROD_SUPABASE_SERVICE_ROLE_KEY }}
+          PROD_CRON: ${{ secrets.PROD_CRON_SECRET }}
+          PROD_INGEST: ${{ secrets.PROD_INGEST_TOKEN }}
+          PROD_ADMIN_EMAILS: ${{ secrets.PROD_ADMIN_EMAILS }}
+
+      - name: Verify the live production URL
+        run: |
+          set -euo pipefail
+          BASE="${{ github.event.inputs.site_origin }}"
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -m 60 "$BASE/robots.txt" || echo 000)
+            [ "$code" = "200" ] && break
+            sleep 4
+          done
+          fail=0
+          check() {
+            code=$(curl -s -o /dev/null -w '%{http_code}' -m 60 "$BASE$1" || echo 000)
+            echo "  $1 -> $code (expected $2)"
+            [ "$code" = "$2" ] || fail=1
+          }
+          check /robots.txt 200
+          check / 200
+          check /jobs 200
+          check /api/jobs 200
+          check /companies 200
+          check /guides 200
+          check /how-it-works 200
+          check /sign-in 200
+          check /sitemaps.xml 200
+          check /sitemaps/core 200
+          # Auth-gated routes must redirect an anonymous visitor, not 500.
+          check /admin/ai 307
+          check /saved 307
+          if [ "$fail" -ne 0 ]; then echo "::error::production verification failed"; exit 1; fi
+          echo "Production verified: $BASE"
+
+      - name: Record deployment provenance
+        if: always()
+        run: |
+          echo "### Production deployment" >> "$GITHUB_STEP_SUMMARY"
+          echo "- commit: \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- worker: \`nexa-web-production\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- supabase: \`ydjnobnddcevbwytdvyw\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- origin: \`${{ github.event.inputs.site_origin }}\`" >> "$GITHUB_STEP_SUMMARY"

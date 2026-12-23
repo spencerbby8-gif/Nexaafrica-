@@ -8,7 +8,7 @@ import { createWorkersResponseStoreSelfContainedConfig } from "@vinext/cloudflar
  * `cf` CLI mode (`--mode staging` / `--mode production`):
  *
  *   nexa-web-staging      Supabase kvqldixbjdtrdfsxbdgz  (workers.dev URL enabled)
- *   nexa-web-production   Supabase ydjnobnddcevbwytdvyw  (no workers.dev, no routes yet)
+ *   nexa-web-production   Supabase ydjnobnddcevbwytdvyw  (workers.dev host; apex domain pending DNS cutover)
  *
  * Values below are PUBLIC, non-secret configuration only. Private credentials
  * (SUPABASE_SERVICE_ROLE_KEY and the AI provider keys) are declared with
@@ -46,27 +46,38 @@ const ENVS: Record<
     worker: "nexa-web-production",
     bucket: "nexa-web-production-response-store-cache-bodies",
     supabaseRef: "ydjnobnddcevbwytdvyw",
-    // Intended production origin. It was pinned to the legacy Vercel hostname
-    // until the operator chose the production domain (2026-12-23). The Worker
-    // still has no workers.dev hostname and no DNS is attached until an
-    // approved cutover — see docs/cloudflare/cutover.md §3a.
-    origin: "https://nexajobsafrica.com",
-    workersDev: false,
+    // Phase 1 of the production cutover (2026-12-23): the Worker is deployed and
+    // served on its own workers.dev hostname so it can be verified end-to-end
+    // WITHOUT touching DNS. `nexajobsafrica.com` keeps pointing at the legacy
+    // host until the operator changes nameservers at the registrar (the domain
+    // is not a zone in this Cloudflare account, so no DNS record can be created
+    // here). Flip `origin` back to https://nexajobsafrica.com and restore
+    // DOMAINS.production at that moment — one-line change, plus redeploy.
+    //
+    // `origin` is inlined as NEXT_PUBLIC_SITE_URL / NEXA_SITE_ORIGIN and is also
+    // the base for the Worker's internal self-calls (app/api/ai/process), so it
+    // must be the hostname that actually resolves to this Worker right now.
+    origin: "https://nexa-web-production.coldtruthstechnologies.workers.dev",
+    workersDev: true,
   },
 };
 
 /**
  * Custom-domain hostnames served by each Worker. Declared as Cloudflare
  * "custom domains": the zone must exist in this account, and the records are
- * applied at deploy time, so this is PREPARED configuration — it does not
- * change any DNS until a production deploy runs (which is not authorized yet).
+ * applied at deploy time.
  *
- * `www.nexajobsafrica.com` is the current live host (matched by a redirect to
- * the apex once the custom domain exists); the apex is the canonical host.
+ * Production hostnames are intentionally EMPTY for now: `nexajobsafrica.com`
+ * is not a zone in Cloudflare account 8e44f6301bfbbddd4070922ded95239b (the
+ * account has zero zones) and its nameservers still point at the registrar
+ * (ns1/ns2.hosting.businessidentity.llc). Declaring a custom domain whose zone
+ * is absent makes `cf deploy` fail, so attachment waits for the registrar-side
+ * nameserver change. Restore ["nexajobsafrica.com","www.nexajobsafrica.com"]
+ * in the same commit that flips ENVS.production.origin back to the apex.
  */
 const DOMAINS: Record<Mode, string[]> = {
   staging: [],
-  production: ["nexajobsafrica.com", "www.nexajobsafrica.com"],
+  production: [],
 };
 
 // `cf`/Vite pass `--mode <m>` through ctx.mode. Local development and tests

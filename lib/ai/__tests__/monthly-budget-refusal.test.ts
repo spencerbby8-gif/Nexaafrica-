@@ -61,14 +61,23 @@ describe('monthly provider budget is a hard ceiling', () => {
     expect(ledger.rpcCalls).toBe(0)
   })
 
-  it('refuses one request over the ceiling, not just far over it', async () => {
-    ledger.monthToDate = DEFAULT_MONTHLY_REQUEST_LIMIT - 1
+  it('refuses as soon as the month is exactly at the ceiling (used === limit)', async () => {
+    ledger.monthToDate = DEFAULT_MONTHLY_REQUEST_LIMIT
     await withQueueLedger(async () => {
       await expect(
         reserveModelRequest({ jobId: 'job-2', provider: 'mistral', model: 'm', agentId: 'scorer' }),
       ).rejects.toBeInstanceOf(MonthlyBudgetExceededError)
     })
     expect(ledger.rpcCalls).toBe(0)
+  })
+
+  it('lets the last request of the month through (used === limit - 1)', async () => {
+    ledger.monthToDate = DEFAULT_MONTHLY_REQUEST_LIMIT - 1
+    const reserved = await withQueueLedger(() =>
+      reserveModelRequest({ jobId: 'job-2b', provider: 'mistral', model: 'm', agentId: 'scorer' }),
+    )
+    expect(reserved.id).toBeTruthy()
+    expect(ledger.rpcCalls).toBe(1)
   })
 
   it('still allows a request when the month has room', async () => {

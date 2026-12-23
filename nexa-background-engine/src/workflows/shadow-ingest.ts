@@ -50,7 +50,7 @@ import { reconcile } from "../persistence/reconcile";
 import { createPersistenceSink } from "../persistence/sink";
 import { initialReceipts, type Receipt } from "../persistence/supabase";
 import type { SliceDbCounters } from "../types";
-import { makeLogger } from "../lib/log";
+import { makeLogger, type LogContext } from "../lib/log";
 import { validatePreConvertedRecord, extractPreSplitItem } from "../ingest/pre-split-validate";
 
 const SHADOW_PREFIX = "shadow";

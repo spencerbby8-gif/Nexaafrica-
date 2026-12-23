@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { activeProviderBudget } from './provider-budget'
-import { assertMonthlyBudget, type BudgetLedgerClient } from './monthly-budget'
+import { assertMonthlyBudget, MonthlyBudgetExceededError, type BudgetLedgerClient } from './monthly-budget'
 import { randomUUID } from 'node:crypto'
 const context = new AsyncLocalStorage<{runId:string;queue?:boolean}>()
 export class PilotBudgetError extends Error { constructor() {super('Pilot request budget unavailable or exhausted');this.name='PilotBudgetError'} }
@@ -27,9 +27,13 @@ export async function reserveModelRequest(input:{jobId?:string;provider:string;m
     })
     if (error || data !== id) throw new Error('unconfirmed reservation')
     return { id, runId: scope.queue ? id : scope.runId }
-  } catch {
+  } catch (error) {
     if (!scope.queue) throw new PilotBudgetError()
     activeProviderBudget()?.release()
+    // A deliberate monthly-ceiling refusal keeps its identity: callers (and
+    // metrics) must be able to tell "we hit the hard budget" apart from
+    // "the ledger could not be read".
+    if (error instanceof MonthlyBudgetExceededError) throw error
     throw Object.assign(new Error('Queue provider budget unavailable or exhausted'), { name: 'ProviderBudgetError' })
   }
 }

@@ -26,9 +26,13 @@ export const CANONICAL_SITE_URL = 'https://v0-nexaafrica.vercel.app'
 
 // Cloudflare Workers deployment origins. `cloudflare.config.ts` sets
 // NEXT_PUBLIC_SITE_URL to the staging workers.dev origin for the staging
-// Worker; the production Worker keeps the verified production host above until
-// an approved DNS cutover. These constants exist so the isolation is testable.
+// Worker and to the intended production origin (https://nexajobsafrica.com)
+// for the production Worker. CANONICAL_SITE_URL stays the historical Vercel
+// host only as the last-resort fallback when no origin env var is present
+// (e.g. an old Vercel deployment); every Cloudflare Worker supplies
+// NEXT_PUBLIC_SITE_URL. These constants exist so the isolation is testable.
 export const STAGING_SITE_URL = 'https://nexa-web-staging.coldtruthstechnologies.workers.dev'
+export const PRODUCTION_SITE_URL = 'https://nexajobsafrica.com'
 
 function resolveBase(): string {
   const raw = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXA_SITE_ORIGIN || CANONICAL_SITE_URL

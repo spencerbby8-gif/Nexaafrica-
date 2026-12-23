@@ -20,15 +20,53 @@
       `nexa-web-production`, (b) DNS cutover, (c) production ingestion/AI.
 - [ ] Rollback plan (`rollback.md`) read and understood.
 
-## 1. Decide the production hostname
+## 1. Production hostname — DECIDED: `https://nexajobsafrica.com`
 
-`cloudflare.config.ts` currently pins the production origin to the legacy
-Vercel hostname as a placeholder (`workersDev: false`, so the Worker is not
-exposed on `*.workers.dev`). At cutover, set the real production origin (the
-value of `NEXT_PUBLIC_SITE_URL` / `NEXA_SITE_ORIGIN` for production) and add
-the custom-domain route in `cloudflare.config.ts`. Keep the origin and the
-custom domain identical so canonical URLs, sitemaps, `robots.txt` and OG tags
-stay stable.
+The operator chose `https://nexajobsafrica.com` as the intended production
+origin (2026-12-23). It is now **prepared in code** (nothing is live yet):
+
+- `cloudflare.config.ts` → `ENVS.production.origin = "https://nexajobsafrica.com"`
+  (drives `NEXT_PUBLIC_SITE_URL` / `NEXA_SITE_ORIGIN` on the production Worker,
+  so canonical tags, sitemap `<loc>`, `robots.txt` Host and OG URLs agree).
+- `DOMAINS.production = ["nexajobsafrica.com", "www.nexajobsafrica.com"]` —
+  declared as Cloudflare *custom domains* on the production Worker. These are
+  applied **only when the production Worker is deployed** (which is not
+  authorized yet); reading/testing the config touches no DNS.
+- `lib/site.ts` exports `PRODUCTION_SITE_URL` for tests/docs; the legacy
+  `CANONICAL_SITE_URL` (Vercel host) remains only as the last-resort fallback.
+- Locked by a test: production config must resolve to `nexajobsafrica.com` with
+  both custom domains declared and `workersDev: false`; staging must stay on
+  `workers.dev` with **no** custom domains.
+
+### 1.1 Domain readiness — state observed 2026-12-23 (read-only checks)
+
+| Check | Result |
+| --- | --- |
+| Zone `nexajobsafrica.com` in Cloudflare account `8e44f6301bfbbddd4070922ded95239b` | **No** — account has **0 zones** (`GET /zones` → `total_count: 0`) |
+| Authoritative nameservers | `ns1.hosting.businessidentity.llc`, `ns2.hosting.businessidentity.llc` (not Cloudflare) |
+| `nexajobsafrica.com` A record | **none** (NOANSWER) |
+| `www.nexajobsafrica.com` A record | `66.223.49.89` (existing host — the current live deployment) |
+| SPF TXT | `v=spf1 a mx include:spf.postal.businessidentity.llc ~all` — **must be preserved** when the zone is created |
+
+**No DNS, nameserver, zone or routing change was made.** Everything below is a
+gated checklist for the operator; do not start until production hosting is
+authorized.
+
+1. Add the zone `nexajobsafrica.com` to the Cloudflare account (dashboard →
+   Add a domain; or API `POST /zones`). Recreate the existing mail records
+   (SPF TXT, MX) **before** changing nameservers so email keeps working.
+2. At the registrar, replace the `businessidentity.llc` nameservers with the
+   two Cloudflare nameservers shown for the zone. This is the DNS cutover
+   point — lower TTLs first, snapshot the old records (`rollback.md`).
+3. Only after the zone is Active: deploy `nexa-web-production`
+   (`cf deploy --mode production`) — `domains` in `cloudflare.config.ts`
+   creates the Worker custom domains for the apex and `www`.
+4. Keep `www` → apex redirect (Cloudflare Redirect Rule) and the canonical
+   host on the apex. Re-verify in Search Console (`next.config.mjs` /
+   `app/layout.tsx` pick up `GOOGLE_SITE_VERIFICATION`, `BING_SITE_VERIFICATION`,
+   `YANDEX_VERIFICATION` when set).
+5. Rollback: re-point nameservers at the old host, or (before the NS change)
+   simply do nothing — nothing was modified.
 
 ## 1a. Prepare the GitHub Actions Environment `production` (settings only)
 

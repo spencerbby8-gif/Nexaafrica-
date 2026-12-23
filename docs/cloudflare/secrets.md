@@ -71,9 +71,10 @@ variables → Actions → New repository secret):
 ### Prepared GitHub Actions Environment: `production`
 
 Production credentials are **not** stored as repository secrets. They belong to
-a separate GitHub Actions Environment named `production`, which is **prepared
-but not yet created by CI** (it is created, and its values entered, by the
-operator with a token that can manage Environments):
+a separate GitHub Actions Environment named `production`, created 2026-12-23
+with a deployment branch policy limited to `recovery/nexa-integrated-ea790d0`
+(all seven secrets + four variables below are set; the names are listed, the
+values never leave GitHub). It contains:
 
 | Environment entry | Kind | Value source |
 | --- | --- | --- |

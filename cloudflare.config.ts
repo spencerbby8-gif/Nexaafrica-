@@ -46,11 +46,27 @@ const ENVS: Record<
     worker: "nexa-web-production",
     bucket: "nexa-web-production-response-store-cache-bodies",
     supabaseRef: "ydjnobnddcevbwytdvyw",
-    // Production has no workers.dev hostname. The canonical origin stays the
-    // verified Search Console property until an approved DNS cutover.
-    origin: "https://v0-nexaafrica.vercel.app",
+    // Intended production origin. It was pinned to the legacy Vercel hostname
+    // until the operator chose the production domain (2026-12-23). The Worker
+    // still has no workers.dev hostname and no DNS is attached until an
+    // approved cutover — see docs/cloudflare/cutover.md §3a.
+    origin: "https://nexajobsafrica.com",
     workersDev: false,
   },
+};
+
+/**
+ * Custom-domain hostnames served by each Worker. Declared as Cloudflare
+ * "custom domains": the zone must exist in this account, and the records are
+ * applied at deploy time, so this is PREPARED configuration — it does not
+ * change any DNS until a production deploy runs (which is not authorized yet).
+ *
+ * `www.nexajobsafrica.com` is the current live host (matched by a redirect to
+ * the apex once the custom domain exists); the apex is the canonical host.
+ */
+const DOMAINS: Record<Mode, string[]> = {
+  staging: [],
+  production: ["nexajobsafrica.com", "www.nexajobsafrica.com"],
 };
 
 // `cf`/Vite pass `--mode <m>` through ctx.mode. Local development and tests
@@ -85,6 +101,9 @@ export default defineConfig(async (ctx) => {
       entrypoint: "vinext/server/fetch-handler",
       compatibilityDate: "2026-12-22",
       workersDev: env.workersDev,
+      // Custom domains (applied at deploy time only — no DNS change on a
+      // config read/test, and staging has none).
+      ...(DOMAINS[mode].length > 0 ? { domains: DOMAINS[mode] } : {}),
       assets: {
         htmlHandling: "none",
         notFoundHandling: "none",

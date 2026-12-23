@@ -213,4 +213,26 @@ describe('Cloudflare config declares the right per-environment values', () => {
     // CLOUDFLARE_ACCOUNT_ID is public config and must resolve to the real id.
     expect(serialised).toContain('8e44f6301bfbbddd4070922ded95239b')
   })
+
+  it('production config targets nexajobsafrica.com with custom domains prepared, and staging attaches none', async () => {
+    const configSpecifier = ['..', '..', 'cloudflare.config'].join('/')
+    const mod = (await import(/* @vite-ignore */ configSpecifier)) as { default: unknown }
+    type Resolved = { worker: { environ?: string; env: Record<string, unknown>; domains?: string[]; workersDev?: boolean } }
+    const resolve = mod.default as unknown as (ctx: { mode: string | undefined; isPreview: boolean }) => Promise<Resolved>
+
+    const prod = await resolve({ mode: 'production', isPreview: false })
+    // Canonical production origin is the intended custom domain.
+    expect(JSON.stringify(prod.worker.env.NEXT_PUBLIC_SITE_URL)).toContain('https://nexajobsafrica.com')
+    expect(JSON.stringify(prod.worker.env.NEXA_SITE_ORIGIN)).toContain('https://nexajobsafrica.com')
+    // Custom domains are declared for the production Worker only (applied at
+    // deploy time; no DNS is touched by reading this config).
+    expect(prod.worker.domains).toEqual(['nexajobsafrica.com', 'www.nexajobsafrica.com'])
+    // Production never has a workers.dev hostname.
+    expect(prod.worker.workersDev).toBe(false)
+
+    const staging = await resolve({ mode: 'staging', isPreview: false })
+    // Staging stays on its workers.dev origin and declares no custom domains.
+    expect(JSON.stringify(staging.worker.env.NEXT_PUBLIC_SITE_URL)).toContain('workers.dev')
+    expect(staging.worker.domains).toBeUndefined()
+  })
 })

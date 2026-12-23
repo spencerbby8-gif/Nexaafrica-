@@ -162,7 +162,7 @@ jobs:
         run: supabase stop --no-backup || true
 
   production-replay:
-    name: Production drift · 42P13 reproduction · 15-file replay + isolated pilot
+    name: Production drift · 42P13 reproduction · 16-file replay + isolated pilot
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -190,7 +190,7 @@ jobs:
           trap 'node nexa-background-engine/scripts/staging-stack.mjs down || true' EXIT
           node nexa-background-engine/scripts/staging-stack.mjs up
           node scripts/ci/replay-production-pending.mjs
-          node -e "const e=require('/tmp/production-replay-evidence.json');if(!e.ok||e.migrations.length!==15||e.contracts.length!==8||e.contracts.some(c=>c.pass!==true)||!e.stagingPilot?.passed||e.reproduction.code!=='42P13')process.exit(1)"
+          node -e "const e=require('/tmp/production-replay-evidence.json');if(!e.ok||e.migrations.length!==16||e.contracts.length!==9||e.contracts.some(c=>c.pass!==true)||!e.stagingPilot?.passed||e.reproduction.code!=='42P13')process.exit(1)"
       - name: Publish replay evidence
         if: always()
         uses: actions/upload-artifact@v4

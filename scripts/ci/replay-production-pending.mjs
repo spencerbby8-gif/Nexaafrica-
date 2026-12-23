@@ -52,7 +52,7 @@ try{
  assert.equal(await hash(),initialHash)
  const applied=new Set(baseline.versions.map(v=>v.version))
  const dir=join(root,'supabase/migrations'),files=readdirSync(dir).filter(f=>f.endsWith('.sql')&&!applied.has(f.split('_')[0])).sort()
- assert.equal(files.length,15)
+ assert.equal(files.length,16)
  assert(!files.some(f=>f.startsWith('20261219040000_')))
  for(const file of files){
   const version=file.split('_')[0],name=file.slice(version.length+1,-4),sql=readFileSync(join(dir,file),'utf8'),started=Date.now()
@@ -61,8 +61,8 @@ try{
   const row={version,name,sha256:createHash('sha256').update(sql).digest('hex'),ms:Date.now()-started,aggregateUnchanged:true}
   evidence.migrations.push(row);console.log('MIGRATION_PASS',version,name)
  }
- assert.equal(await scalar('select count(*)::int from supabase_migrations.schema_migrations'),67)
- pass('all 15 pending migrations recorded in order',evidence.migrations.map(x=>x.version))
+ assert.equal(await scalar('select count(*)::int from supabase_migrations.schema_migrations'),68)
+ pass('all 16 pending migrations recorded in order',evidence.migrations.map(x=>x.version))
  pass('production aggregate definition preserved',await hash())
  assert.equal(await scalar(`select count(*)::int from pg_proc where proname='refresh_company_intelligence'`),1)
  // Exercise the existing aggregate and its caller on controlled, rolled-back rows.
@@ -89,6 +89,13 @@ try{
  for(const table of ['job_evidence','job_scores','job_moderation','job_investigations'])assert(await scalar(`select has_table_privilege('service_role','public.${table}','insert,update,delete')`))
  assert(!(await scalar(`select has_table_privilege('service_role','public.job_intelligence_summary','insert')`)))
  pass('service DML restricted to the four tables')
+ for(const fn of ['deactivate_stale_jobs(integer,integer)','refresh_company_intelligence()','aggregate_company_intelligence()']){
+  assert(!(await scalar(`select has_function_privilege('anon','public.${fn}','execute')`)),`anon still executes ${fn}`)
+  assert(!(await scalar(`select has_function_privilege('authenticated','public.${fn}','execute')`)),`authenticated still executes ${fn}`)
+  assert(await scalar(`select has_function_privilege('service_role','public.${fn}','execute')`),`service_role lost ${fn}`)
+  await denied('anon',`select public.${fn.replace(/\(.*\)$/,'')}(${fn.includes('integer')?'60,14':''})`)
+ }
+ pass('mutating intelligence RPCs are service-role only')
  const a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222'
  // Local-only shim parity: hosted auth admin owns signup; it is not a service-role table grant.
  await q('grant usage on schema auth to supabase_auth_admin;grant insert on auth.users to supabase_auth_admin')

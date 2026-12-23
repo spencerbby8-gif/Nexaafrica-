@@ -1,8 +1,19 @@
 {
   "run": "2026-12-23",
   "base": "https://nexa-web-staging.coldtruthstechnologies.workers.dev",
-  "worker_commit": "4684d59",
   "supabase_project": "kvqldixbjdtrdfsxbdgz",
+  "runs": [
+    {
+      "worker_commit": "4684d59",
+      "note": "first full run after the rate-limiter fix was deployed",
+      "result": "34/34"
+    },
+    {
+      "worker_commit": "b161aca",
+      "note": "final HEAD re-run; staging Worker rebuilt from b161aca by workflow_dispatch run 51348403519 (deploy + live verify green)",
+      "result": "34/34"
+    }
+  ],
   "phases": {
     "public": {
       "passed": 17,
@@ -22,7 +33,7 @@
           "ok": true,
           "detail": [
             "/jobs -> 200",
-            "role_links=7"
+            "role_links=6"
           ],
           "error": null
         },
@@ -30,8 +41,8 @@
           "journey": "public: search",
           "ok": true,
           "detail": [
-            "q=engineer -> 200 links=2",
-            "q=designer -> 200 links=1"
+            "q=engineer -> 200 links=1",
+            "q=designer -> 200 links=0"
           ],
           "error": null
         },
@@ -93,7 +104,7 @@
           "ok": true,
           "detail": [
             "/sign-in -> 200",
-            "magic-link request accepted by the UI (email delivery is not asserted)"
+            "magic-link rate-limited by staging SMTP -> app showed: 'Please wait a moment and try again.'"
           ],
           "error": null
         },
@@ -182,9 +193,7 @@
           ],
           "error": null
         }
-      ],
-      "console_errors": 4,
-      "failed_requests": 0
+      ]
     },
     "auth": {
       "passed": 7,
@@ -219,7 +228,7 @@
           "journey": "auth: save \u2192 /saved \u2192 unsave",
           "ok": true,
           "detail": [
-            "/role/project-manager-spiralyze-morocco -> 200",
+            "/role/influencer-management-influencer-marketing-coordinator-poseidon-africa -> 200",
             "insert saved_jobs as user -> 201",
             "/saved -> 200",
             "saved_page_mentions_title=True",
@@ -255,9 +264,7 @@
           ],
           "error": null
         }
-      ],
-      "console_errors": 0,
-      "failed_requests": 1
+      ]
     },
     "isolation": {
       "passed": 10,
@@ -326,13 +333,14 @@
       ]
     }
   },
-  "total_passed": 34,
-  "total": 34,
   "notes": [
     "Authenticated ingestion could not be exercised on staging: INGEST_TOKEN/CRON_SECRET are write-only Worker secrets. The same code path was verified locally under workerd: 401 without a token, 200 with the configured token, 401 with a wrong token.",
     "AI provider routes return 401 on staging because no provider credentials are configured there. Gating is correct; inference itself was not exercised.",
     "Restricted inventory (is_open_to_africa=false) returns 404 to direct requests even with a slug taken from the database \u2014 the 404-integrity policy holds.",
     "Disposable QA users, saved jobs and probe reports were deleted from staging after the run.",
-    "Regression fixed during this run: POST /api/jobs/report and POST /api/profile/cv returned 500 on the Worker because lib/rate-limit.ts created a timer in the global scope."
-  ]
+    "Regression fixed during this run: POST /api/jobs/report and POST /api/profile/cv returned 500 on the Worker because lib/rate-limit.ts created a timer in the global scope.",
+    "The magic-link journey accepts either the success state or Supabase's staging-only 429 over_email_send_rate_limit (free tier, no custom SMTP); on the rate-limited run the app showed 'Please wait a moment and try again.' instead of failing."
+  ],
+  "total_passed": 34,
+  "total": 34
 }

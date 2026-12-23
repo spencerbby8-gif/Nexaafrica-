@@ -156,6 +156,10 @@ export default defineConfig(async (ctx) => {
         // matching CLOUDFLARE_API_TOKEN is a separate secret and is only
         // configured where it is authorised.
         CLOUDFLARE_ACCOUNT_ID: bindings.text("8e44f6301bfbbddd4070922ded95239b"),
+        // Monthly provider request ceiling (hard, see lib/ai/monthly-budget.ts).
+        // The DAILY ceiling lives in the database (`ai_queue_daily_budget
+        // .request_limit`, enforced atomically by reserve_queue_request).
+        AI_MONTHLY_REQUEST_LIMIT: bindings.text("2000"),
         // Deployment provenance (plain text, non-secret). Overridden at deploy.
         NEXA_BUILD_COMMIT: bindings.text(process.env.NEXA_BUILD_COMMIT || ""),
       },

@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { activeProviderBudget } from './provider-budget'
+import { assertMonthlyBudget, type BudgetLedgerClient } from './monthly-budget'
 import { randomUUID } from 'node:crypto'
 const context = new AsyncLocalStorage<{runId:string;queue?:boolean}>()
 export class PilotBudgetError extends Error { constructor() {super('Pilot request budget unavailable or exhausted');this.name='PilotBudgetError'} }
@@ -15,7 +16,12 @@ export async function reserveModelRequest(input:{jobId?:string;provider:string;m
   try {
     if (!input.jobId) throw new Error('missing job')
     const { createServiceClient } = await import('@/lib/supabase/service')
-    const { data, error } = await createServiceClient().rpc(scope.queue ? 'reserve_queue_request' : 'reserve_pilot_request', {
+    const client = createServiceClient()
+    // Monthly ceiling BEFORE the atomic daily reservation: the daily cap alone
+    // still allows limit x 31 in a month. Queue scope only — a pilot carries
+    // its own explicit max_requests cap.
+    if (scope.queue) await assertMonthlyBudget(client as unknown as BudgetLedgerClient)
+    const { data, error } = await client.rpc(scope.queue ? 'reserve_queue_request' : 'reserve_pilot_request', {
       p_run_id: scope.runId, p_request_id: id, p_job_id: input.jobId,
       p_provider: input.provider, p_model: input.model, p_agent_id: input.agentId,
     })

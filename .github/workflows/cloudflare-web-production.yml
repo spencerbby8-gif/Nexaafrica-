@@ -169,11 +169,17 @@ jobs:
         run: |
           set -euo pipefail
           BASE="${{ github.event.inputs.site_origin }}"
-          for i in $(seq 1 30); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' -m 60 "$BASE/robots.txt" || echo 000)
-            [ "$code" = "200" ] && break
-            sleep 4
+          # A freshly deployed version propagates per-edge-pop. `/robots.txt`
+          # can answer from the asset layer while the page renderer is still on
+          # the previous (absent) version, so wait for a RENDERED route.
+          ready=0
+          for i in $(seq 1 40); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -m 60 "$BASE/" || echo 000)
+            echo "  propagation probe / -> $code (attempt $i)"
+            if [ "$code" = "200" ]; then ready=1; break; fi
+            sleep 5
           done
+          if [ "$ready" -ne 1 ]; then echo "::error::production Worker never served / as 200"; exit 1; fi
           fail=0
           check() {
             code=$(curl -s -o /dev/null -w '%{http_code}' -m 60 "$BASE$1" || echo 000)

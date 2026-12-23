@@ -1,0 +1,338 @@
+{
+  "run": "2026-12-23",
+  "base": "https://nexa-web-staging.coldtruthstechnologies.workers.dev",
+  "worker_commit": "4684d59",
+  "supabase_project": "kvqldixbjdtrdfsxbdgz",
+  "phases": {
+    "public": {
+      "passed": 17,
+      "total": 17,
+      "journeys": [
+        {
+          "journey": "public: home",
+          "ok": true,
+          "detail": [
+            "/ -> 200",
+            "title='Nexa \u2014 Remote work for African talent'"
+          ],
+          "error": null
+        },
+        {
+          "journey": "public: /jobs listing",
+          "ok": true,
+          "detail": [
+            "/jobs -> 200",
+            "role_links=7"
+          ],
+          "error": null
+        },
+        {
+          "journey": "public: search",
+          "ok": true,
+          "detail": [
+            "q=engineer -> 200 links=2",
+            "q=designer -> 200 links=1"
+          ],
+          "error": null
+        },
+        {
+          "journey": "public: filters",
+          "ok": true,
+          "detail": [
+            "/jobs?remote=1 -> 200",
+            "/jobs?africa=1 -> 200",
+            "/jobs?usd=1 -> 200",
+            "/jobs?verified=1 -> 200",
+            "/jobs?fresh=7 -> 200",
+            "/jobs?employment_type=full_time -> 200",
+            "/jobs?sort=oldest -> 200",
+            "/jobs?level=senior -> 200"
+          ],
+          "error": null
+        },
+        {
+          "journey": "public: job detail",
+          "ok": true,
+          "detail": [
+            "/role/fundraising-specialist-fully-remote-upto-120-hr-mercor-africa -> 200",
+            "detail_chars=6101",
+            "external_links=4"
+          ],
+          "error": null
+        },
+        {
+          "journey": "public: restricted jobs 404 (404-integrity)",
+          "ok": true,
+          "detail": [
+            "/role/senior-frontend-engineer-react-finstrat-management-worldwide (restricted) -> 404",
+            "/role/analyst-relations-director-cloudflare-worldwide (restricted) -> 404",
+            "/role/inside-sales-contractor-credit-wellness-llc-worldwide (restricted) -> 404"
+          ],
+          "error": null
+        },
+        {
+          "journey": "public: /companies",
+          "ok": true,
+          "detail": [
+            "/companies -> 200"
+          ],
+          "error": null
+        },
+        {
+          "journey": "public: company detail + 404",
+          "ok": true,
+          "detail": [
+            "/companies/mercor -> 200",
+            "/companies/global-university-systems-gus -> 200",
+            "/companies/unknown -> 404"
+          ],
+          "error": null
+        },
+        {
+          "journey": "auth: magic-link sign-in UI",
+          "ok": true,
+          "detail": [
+            "/sign-in -> 200",
+            "magic-link request accepted by the UI (email delivery is not asserted)"
+          ],
+          "error": null
+        },
+        {
+          "journey": "public: static pages",
+          "ok": true,
+          "detail": [
+            "/how-it-works -> 200",
+            "/about -> 200",
+            "/trust-and-safety -> 200",
+            "/guides -> 200",
+            "/contact -> 200",
+            "/privacy -> 200",
+            "/terms -> 200"
+          ],
+          "error": null
+        },
+        {
+          "journey": "public: /api/jobs",
+          "ok": true,
+          "detail": [
+            "/api/jobs -> 200",
+            "api_jobs_count=5"
+          ],
+          "error": null
+        },
+        {
+          "journey": "public: SEO endpoints",
+          "ok": true,
+          "detail": [
+            "/robots.txt -> 200",
+            "/sitemaps.xml -> 200",
+            "/sitemaps/core -> 200",
+            "/api/seo-status -> 200"
+          ],
+          "error": null
+        },
+        {
+          "journey": "public: guest workspace renders",
+          "ok": true,
+          "detail": [
+            "/workspace (guest) -> 200"
+          ],
+          "error": null
+        },
+        {
+          "journey": "auth-guard: protected routes redirect",
+          "ok": true,
+          "detail": [
+            "/admin/ai -> 307 location=/sign-in?next=%2Fadmin%2Fai",
+            "/admin/trust -> 307 location=/sign-in?next=%2Fadmin%2Ftrust",
+            "/admin/refresh -> 307 location=/sign-in?next=%2Fadmin%2Frefresh",
+            "/saved -> 307 location=/sign-in?next=%2Fsaved"
+          ],
+          "error": null
+        },
+        {
+          "journey": "ingest: unauthenticated rejected",
+          "ok": true,
+          "detail": [
+            "GET /api/ingest/status -> 401",
+            "POST /api/ingest/run -> 401",
+            "POST /api/ingest -> 401",
+            "POST /api/ai/process -> 401"
+          ],
+          "error": null
+        },
+        {
+          "journey": "ai: status endpoints degrade gracefully",
+          "ok": true,
+          "detail": [
+            "/api/ai/health -> 401",
+            "  /api/ai/health body={\"error\":\"Unauthorized\"}",
+            "/api/providers/status -> 401",
+            "  /api/providers/status body={\"error\":\"Unauthorized\"}",
+            "/api/pipeline/status -> 401",
+            "  /api/pipeline/status body={\"error\":\"Unauthorized\"}"
+          ],
+          "error": null
+        },
+        {
+          "journey": "public: job report",
+          "ok": true,
+          "detail": [
+            "POST /api/jobs/report -> 200 {\"ok\":true}"
+          ],
+          "error": null
+        }
+      ],
+      "console_errors": 4,
+      "failed_requests": 0
+    },
+    "auth": {
+      "passed": 7,
+      "total": 7,
+      "journeys": [
+        {
+          "journey": "auth: profile page reachable",
+          "ok": true,
+          "detail": [
+            "/profile -> 200 url=https://nexa-web-staging.coldtruthstechnologies.workers.dev/profile"
+          ],
+          "error": null
+        },
+        {
+          "journey": "auth: onboarding page",
+          "ok": true,
+          "detail": [
+            "/onboarding -> 200"
+          ],
+          "error": null
+        },
+        {
+          "journey": "auth: profile create/edit + persistence",
+          "ok": true,
+          "detail": [
+            "PATCH profiles (as user) -> 204 None",
+            "/profile after edit -> 200"
+          ],
+          "error": null
+        },
+        {
+          "journey": "auth: save \u2192 /saved \u2192 unsave",
+          "ok": true,
+          "detail": [
+            "/role/project-manager-spiralyze-morocco -> 200",
+            "insert saved_jobs as user -> 201",
+            "/saved -> 200",
+            "saved_page_mentions_title=True",
+            "delete saved_jobs as user -> 204",
+            "/saved after unsave -> 200"
+          ],
+          "error": null
+        },
+        {
+          "journey": "auth: admin pages denied for non-admin",
+          "ok": true,
+          "detail": [
+            "/admin/ai as non-admin -> 404 loc=",
+            "/admin/trust as non-admin -> 404 loc="
+          ],
+          "error": null
+        },
+        {
+          "journey": "auth: workspace + settings",
+          "ok": true,
+          "detail": [
+            "/workspace -> 200",
+            "/settings -> 200"
+          ],
+          "error": null
+        },
+        {
+          "journey": "auth: sign-out clears session",
+          "ok": true,
+          "detail": [
+            "POST /auth/sign-out -> 303",
+            "/saved after sign-out -> 307"
+          ],
+          "error": null
+        }
+      ],
+      "console_errors": 0,
+      "failed_requests": 1
+    },
+    "isolation": {
+      "passed": 10,
+      "total": 10,
+      "journeys": [
+        {
+          "journey": "isolation: user B cannot read user A saved_jobs",
+          "ok": true,
+          "detail": "status=200 leaked=0",
+          "error": null
+        },
+        {
+          "journey": "isolation: user B cannot write rows as user A",
+          "ok": true,
+          "detail": "status=403 body={'code': '42501', 'details': None, 'hint': None, 'message': 'saved_jobs.insert: user_id must equal the authenticated sub",
+          "error": null
+        },
+        {
+          "journey": "isolation: user B cannot read user A profile",
+          "ok": true,
+          "detail": "status=200 rows=0",
+          "error": null
+        },
+        {
+          "journey": "isolation: anon cannot read saved_jobs",
+          "ok": true,
+          "detail": "status=401 rows=0",
+          "error": null
+        },
+        {
+          "journey": "isolation: service_role retains read access",
+          "ok": true,
+          "detail": "status=200",
+          "error": null
+        },
+        {
+          "journey": "isolation: anon denied on job_scores",
+          "ok": true,
+          "detail": "status=401",
+          "error": null
+        },
+        {
+          "journey": "isolation: anon denied on job_evidence",
+          "ok": true,
+          "detail": "status=401",
+          "error": null
+        },
+        {
+          "journey": "isolation: anon denied on job_moderation",
+          "ok": true,
+          "detail": "status=401",
+          "error": null
+        },
+        {
+          "journey": "isolation: anon denied on job_investigations",
+          "ok": true,
+          "detail": "status=401",
+          "error": null
+        },
+        {
+          "journey": "isolation: anon cannot execute ingest reservation RPC",
+          "ok": true,
+          "detail": "status=404",
+          "error": null
+        }
+      ]
+    }
+  },
+  "total_passed": 34,
+  "total": 34,
+  "notes": [
+    "Authenticated ingestion could not be exercised on staging: INGEST_TOKEN/CRON_SECRET are write-only Worker secrets. The same code path was verified locally under workerd: 401 without a token, 200 with the configured token, 401 with a wrong token.",
+    "AI provider routes return 401 on staging because no provider credentials are configured there. Gating is correct; inference itself was not exercised.",
+    "Restricted inventory (is_open_to_africa=false) returns 404 to direct requests even with a slug taken from the database \u2014 the 404-integrity policy holds.",
+    "Disposable QA users, saved jobs and probe reports were deleted from staging after the run.",
+    "Regression fixed during this run: POST /api/jobs/report and POST /api/profile/cv returned 500 on the Worker because lib/rate-limit.ts created a timer in the global scope."
+  ]
+}

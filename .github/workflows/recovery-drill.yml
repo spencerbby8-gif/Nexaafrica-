@@ -1,0 +1,21 @@
+name: Synthetic PostgreSQL recovery
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['scripts/recovery/**', 'scripts/ci/**', 'supabase/migrations/**', '.github/workflows/recovery-drill.yml']
+  push:
+    branches: ['recovery/**']
+    paths: ['scripts/recovery/**', 'scripts/ci/**', 'supabase/migrations/**', '.github/workflows/recovery-drill.yml']
+permissions:
+  contents: read
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y age postgresql postgresql-contrib
+      - run: PATH="$(pg_config --bindir):$PATH" bash scripts/recovery/test.sh
+      - run: PATH="$(pg_config --bindir):$PATH" bash scripts/ci/isolated.sh

@@ -429,7 +429,7 @@ export async function aiGateway(req: AIRequest): Promise<GatewayResult> {
     }
     try {
       const { logAudit } = await import("./audit/logger")
-      await logAudit({ decision: `AI Gateway success via ${result.response.provider}`, evidence:[req.prompt.slice(0,200)], model:result.response.model, confidence:80, action:"allow", jobId:req.jobId })
+      await logAudit({ decision: `AI Gateway success via ${result.response.provider}`, evidence:[], model:result.response.model, confidence:null, action:"transport_success", jobId:req.jobId })
     } catch {}
     return { ...result, servedFrom: 'provider', cacheBypassed: Boolean(req.bypassCache), cacheAgeMs: null }
   } catch (e: any) {

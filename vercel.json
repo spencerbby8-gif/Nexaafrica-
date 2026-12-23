@@ -1,4 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "crons": []
+  "crons": [],
+  "git": {
+    "deploymentEnabled": {
+      "arena/019f4801-freeborn": false,
+      "main": false
+    }
+  }
 }

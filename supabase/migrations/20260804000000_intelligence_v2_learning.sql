@@ -21,6 +21,14 @@ alter table public.source_intelligence
   add column if not exists trust_score real not null default 0;
 
 -- Extended company aggregation (replaces v1 — same name, richer output).
+DO $nexa_preserve_newer$
+BEGIN
+  -- Recovery: an unapplied legacy migration must not downgrade a newer production contract.
+  IF to_regprocedure('public.aggregate_company_intelligence()') IS NOT NULL
+     AND pg_get_function_result(to_regprocedure('public.aggregate_company_intelligence()')) LIKE '%remote_friendliness%' THEN
+    RAISE NOTICE 'Preserving newer aggregate_company_intelligence: v2 skipped when v4+ exists';
+  ELSE
+    EXECUTE $nexa_legacy$
 drop function if exists public.aggregate_company_intelligence();
 create function public.aggregate_company_intelligence()
 returns table (
@@ -91,3 +99,7 @@ as $$
     GROUP BY j.company
   ) r ON r.company = a.company;
 $$;
+$nexa_legacy$;
+  END IF;
+END
+$nexa_preserve_newer$;

@@ -1,7 +1,5 @@
 'use client'
 
-import { track as vercelTrack } from '@vercel/analytics'
-
 /**
  * Centralised, type-safe product analytics for Nexa.
  *
@@ -24,10 +22,13 @@ import { track as vercelTrack } from '@vercel/analytics'
  *
  * Backend
  * -------
- * Currently routed through `@vercel/analytics`'s `track()` (already a
- * project dependency, zero new SDK weight, respects DNT). Swapping in
- * PostHog or an additional sink later means changing one function — call
- * sites stay identical.
+ * Cloudflare migration: `@vercel/analytics` was removed from the dependency
+ * tree and is no longer imported anywhere. Cloudflare Web Analytics is a
+ * script-tag product (no npm SDK) and requires a site token that this account
+ * does not yet have, so — per the migration decision — `track()` is now a
+ * local, dependency-free, no-op sink that respects Do Not Track and never
+ * throws. Swapping in Cloudflare Web Analytics' beacon call or another sink is
+ * a one-function change here; call sites stay identical.
  */
 
 // Discriminated event union — the source of truth for what Nexa tracks.
@@ -78,12 +79,16 @@ type NexaEvent =
 export function track<E extends NexaEvent>(event: E): void {
   if (typeof window === 'undefined') return
 
-  // Defensive: respect Do Not Track. Vercel Analytics already does this,
-  // but we double-check so future sinks inherit the same behaviour.
+  // Defensive: respect Do Not Track.
   if (typeof navigator !== 'undefined' && (navigator as Navigator & { doNotTrack?: string }).doNotTrack === '1') return
 
   try {
-    vercelTrack(event.name, (event.props ?? {}) as Record<string, string | number | boolean | null>)
+    // No vendor SDK is loaded on Cloudflare. Structured, non-identifying
+    // events are still surfaced on the client console in development so the
+    // funnel remains debuggable; production is silent until a sink is wired.
+    if (process.env.NODE_ENV !== 'production') {
+      console.debug('[nexa-analytics]', event.name, event.props ?? {})
+    }
   } catch {
     // Analytics must never break the app — swallow.
   }

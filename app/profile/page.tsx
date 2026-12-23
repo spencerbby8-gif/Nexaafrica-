@@ -1,3 +1,4 @@
+import { Settings } from "lucide-react"
 import type { Metadata } from "next"
 import Link from "next/link"
 import { redirect } from "next/navigation"
@@ -22,6 +23,7 @@ export default async function ProfilePage() {
   if (!profile || profile.status === "incomplete") {
     return (
       <SiteShell>
+        <ProfileTools />
         <div className="mx-auto max-w-2xl px-4 py-12 sm:px-6">
           <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
             Your profile
@@ -30,9 +32,7 @@ export default async function ProfilePage() {
             Build your remote-ready profile
           </h1>
           <p className="mt-3 text-pretty leading-relaxed text-muted-foreground">
-            Upload your CV and Nexa will format it for global remote applications. We standardize
-            titles, organize your experience, and remove local fields that aren&apos;t relevant for
-            international hiring. You can review and edit everything before sharing.
+            Check your extracted sections, tailor a private version to a role, then choose what to add to your profile.
           </p>
           <div className="mt-6">
             <Button asChild>
@@ -50,6 +50,7 @@ export default async function ProfilePage() {
   if (profile.status === "parsing") {
     return (
       <SiteShell>
+        <ProfileTools />
         <div className="mx-auto max-w-2xl px-4 py-16 text-center sm:px-6">
           <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full border border-border">
             <span className="h-2 w-2 animate-pulse rounded-full bg-accent" aria-hidden />
@@ -68,6 +69,7 @@ export default async function ProfilePage() {
   if (profile.status === "failed") {
     return (
       <SiteShell>
+        <ProfileTools />
         <div className="mx-auto max-w-2xl px-4 py-12 sm:px-6">
           <h1 className="text-2xl font-semibold tracking-tight">
             We couldn&apos;t format your CV this time
@@ -81,7 +83,7 @@ export default async function ProfilePage() {
               <Link href="/onboarding">Try again</Link>
             </Button>
             <Button asChild variant="outline">
-              <Link href="/profile/edit">Edit manually</Link>
+              <Link href="/onboarding?reupload=1">Open CV editor</Link>
             </Button>
           </div>
         </div>
@@ -91,7 +93,14 @@ export default async function ProfilePage() {
 
   return (
     <SiteShell>
+        <ProfileTools />
       <ProfileView profile={profile} skills={skills} experience={experience} email={user.email} />
     </SiteShell>
   )
 }
+
+function ProfileTools(){return (<div className="mx-auto flex max-w-5xl items-center justify-end gap-4 px-4 pt-4">
+          <Link href="/workspace" className="text-sm text-muted-foreground hover:text-foreground">Workspace</Link>
+          <Link href="/onboarding?reupload=1" className="nx-link">My CVs</Link>
+          <Button asChild variant="outline" size="icon"><Link href="/settings" aria-label="Settings" title="Settings"><Settings className="size-5" /></Link></Button>
+        </div>)}

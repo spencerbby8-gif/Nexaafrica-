@@ -1,6 +1,4 @@
-import { jobChunkEntries, urlsetXml, sitemapResponse, SITEMAP_REVALIDATE_SECONDS } from '@/app/sitemaps/shared'
-import { jobChunkCount } from '@/lib/sitemapPolicy'
-import { countIndexableJobs } from '@/app/sitemaps/shared'
+import { jobChunkEntries, urlsetXml, sitemapResponse } from '@/app/sitemaps/shared'
 
 /**
  * [PHASE-3] Job sitemap chunk — /sitemaps/jobs/[chunk]
@@ -18,14 +16,10 @@ export async function GET(
   const index = Number(chunk)
 
   // Never serve out-of-range chunks (crawlers hitting stale index entries).
-  if (!Number.isInteger(index) || index < 0) {
+  if (String(index) !== chunk || !Number.isSafeInteger(index) || index < 0) {
     return new Response('Not Found', { status: 404 })
   }
-  const total = await countIndexableJobs()
-  if (index >= jobChunkCount(total)) {
-    return new Response('Not Found', { status: 404 })
-  }
-
-  return sitemapResponse(urlsetXml(await jobChunkEntries(index)))
+  const entries = await jobChunkEntries(index)
+  if (!entries) return new Response('Not Found',{status:404})
+  return sitemapResponse(urlsetXml(entries))
 }
-

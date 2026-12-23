@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "incremental": false
+  },
+  "include": [
+    ".cloudflare/types/index.d.ts",
+    "cloudflare.config.ts",
+    "vite.config.ts",
+    "lib/nexa-env.ts"
+  ],
+  "exclude": ["node_modules", "nexa-background-engine"]
+}

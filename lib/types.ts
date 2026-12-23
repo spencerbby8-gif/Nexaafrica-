@@ -57,6 +57,9 @@ export interface Job {
   // Trust Engine + ingestion metadata (optional, not always selected)
   source?: string | null
   source_id?: string | null
+  materially_changed_at?: string | null
+  moderation_status?: string | null
+  contract_conflict?: boolean
   last_seen_at?: string | null
   is_active?: boolean | null
   trust_score?: number | null
@@ -84,6 +87,11 @@ export interface Company {
 }
 
 export interface JobFilters {
+  sort?: "oldest" | "company" | "title"
+  page?: number
+  location?: string
+  level?: string
+  annual?: number
   category?: string
   country?: string
   remoteOnly?: boolean

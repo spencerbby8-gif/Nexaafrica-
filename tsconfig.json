@@ -37,6 +37,12 @@
   ],
   "exclude": [
     "node_modules",
-    "nexa-background-engine"
+    "nexa-background-engine",
+    ".vinext",
+    "dist",
+    ".cloudflare/state",
+    ".cloudflare/types",
+    "cloudflare.config.ts",
+    "vite.config.ts"
   ]
 }

@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation'
 import { SiteShell } from '@/components/site-shell'
 import { CompanyAvatar } from '@/components/company-avatar'
 import { JobFeed } from '@/components/job-feed'
-import { TrustStrip } from '@/components/trust-strip'
+import { getPublishedInvestigations } from '@/lib/research/queries'
 import {
   breadcrumbJsonLd,
   itemListJsonLd,
@@ -87,6 +87,7 @@ export default async function CompanyDetailPage({
     })),
   )
 
+  const reports = await getPublishedInvestigations().then(rows=>rows.filter(r=>r.company===company.name)).catch(()=>null)
   return (
     <SiteShell>
       <script
@@ -128,9 +129,19 @@ export default async function CompanyDetailPage({
           </div>
         </header>
 
-        <div className="mt-5">
-          <TrustStrip />
-        </div>
+        <section className="mt-7 space-y-3 rounded-2xl bg-card p-5 text-sm">
+          <h2 className="text-lg font-semibold">What the listings establish</h2>
+          <dl className="grid gap-4 sm:grid-cols-3">
+            <div><dt className="text-muted-foreground">Source</dt><dd>Job listings grouped by name</dd></div>
+            <div><dt className="text-muted-foreground">Latest posting</dt><dd>{Date.parse(company.latestJobAt) ? new Date(company.latestJobAt).toLocaleDateString('en-GB') : 'Not stated'}</dd></div>
+            <div><dt className="text-muted-foreground">Ownership & legal identity</dt><dd>Not established by listings</dd></div>
+          </dl>
+          <div className="border-t pt-4">
+            <h3 className="font-semibold">Published investigations</h3>
+            {reports?.length ? reports.map(r=><Link className="nx-link block" key={r.id} href={`/research/${r.id}`}>Same-name report · {new Date(r.published_at).toLocaleDateString('en-GB')} →</Link>) : <p className="mt-1 text-muted-foreground">{reports?'No exact name match among recent editions. This is not a negative finding.':'Research currently unavailable.'}</p>}
+            <Link href="/research" className="nx-link">All research →</Link>
+          </div>
+        </section>
 
         <section className="mt-8">
           <h2 className="text-sm font-medium text-muted-foreground">

@@ -18,13 +18,11 @@ export default async function ObservabilityPage() {
   const sb = createServiceClient()
 
   const [
-    queueRes, providerAnalytics, providerLogRecent, orchHealth,
+    queueRes, completedRes, providerLogRecent, orchHealth,
     coverageRes, jaiRes, ingestRuns, sourceHealth, costStats, rejectsRes, failedRes, stalePageRes, stuckRes,
   ] = await Promise.all([
     sb.from("ai_processing_queue").select("status", { count: "exact", head: true }).eq("status", "pending"),
     sb.from("ai_processing_queue").select("status", { count: "exact", head: true }).eq("status", "completed"),
-    sb.from("ai_processing_queue").select("status", { count: "exact", head: true }).eq("status", "failed"),
-    sb.from("ai_provider_analytics").select("*").order("total_calls", { ascending: false }),
     sb.from("ai_provider_log").select("provider, event, duration_ms, created_at").order("created_at", { ascending: false }).limit(200),
     sb.from("ai_orch_health").select("*").order("provider"),
     sb.from("jobs").select("id", { count: "exact", head: true }).eq("is_active", true),
@@ -39,15 +37,15 @@ export default async function ObservabilityPage() {
     sb.from("ai_processing_queue").select("id", { count: "exact", head: true }).eq("status", "processing"),
   ])
 
+  const observed = new Date().toISOString()
+  const incomplete = [queueRes, completedRes, providerLogRecent, orchHealth, coverageRes, jaiRes,
+    ingestRuns, sourceHealth, costStats, rejectsRes, failedRes, stalePageRes, stuckRes].some(r => r.error)
   const queue = {
-    pending: queueRes.count ?? 0,
-    completed: queueRes.count ?? 0,
-    failed: failedRes.count ?? 0,
-    processing: stuckRes.count ?? 0,
+    pending: queueRes.count ?? 'Unknown', completed: completedRes.count ?? 'Unknown',
+    failed: failedRes.count ?? 'Unknown', processing: stuckRes.count ?? 'Unknown',
   }
-  const totalActive = coverageRes.count ?? 0
-  const verifiedActive = jaiRes.count ?? 0
-  const coveragePct = totalActive ? Math.round((verifiedActive / totalActive) * 100) : 0
+  const totalActive = coverageRes.count ?? 'Unknown'
+  const modelRows = jaiRes.count ?? 'Unknown'
 
   const recentLogs = (providerLogRecent.data || []) as any[]
   const latencyByProvider = new Map<string, { calls: number; okMs: number; ok: number; fail: number }>()
@@ -71,7 +69,7 @@ export default async function ObservabilityPage() {
   const ingestOk = ingestRecent.filter((r: any) => r.ok).length
   const ingestTotal = ingestRecent.length
 
-  const stalePages = (stalePageRes.data || []).length
+  const stalePages = stalePageRes.data?.length ?? 'Unknown'
   const costRows = (costStats.data || []) as any[]
   const costTracked = costRows.length > 0
 
@@ -81,18 +79,19 @@ export default async function ObservabilityPage() {
     <SiteShell>
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
         <h1 className="text-xl font-semibold tracking-tight">Observability</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Internal read-only view over live production state.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Database read at <time dateTime={observed}>{observed}</time>. Active database rows are not public counts.</p>
+        {incomplete && <p role="status">Some telemetry queries failed. Missing data does not indicate a healthy system.</p>}
 
         <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[
             ["Queue pending", queue.pending],
             ["Queue failed", queue.failed],
-            ["Queue processing (stuck check)", queue.processing],
+            ["Queue processing", queue.processing],
             ["Queue completed", queue.completed],
             ["Active jobs", totalActive],
-            ["Verified (AI) active", verifiedActive],
-            ["Coverage", `${coveragePct}%`],
-            ["Pages dead (403/404/410)", stalePages],
+            ["Model assessments (quality ≥ 40)", modelRows],
+            ["Recent ingest runs", ingestRuns.error ? "Unknown" : ingestTotal],
+            ["HTTP 403/404/410 responses (up to 1,000)", stalePages],
           ].map(([label, value]) => (
             <div key={String(label)} className="rounded-lg border border-border/60 bg-card p-4">
               <p className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</p>
@@ -113,7 +112,7 @@ export default async function ObservabilityPage() {
                   <td className="p-2 font-medium">{h.provider}</td>
                   <td className="p-2">{h.consecutive_failures ?? 0}</td>
                   <td className="p-2">{h.is_quota_exhausted ? "yes" : "no"}</td>
-                  <td className="p-2">{h.cooldown_until ? "yes" : "no"}</td>
+                  <td className="p-2">{h.cooldown_until && Date.parse(h.cooldown_until) > Date.now() ? "yes" : "no"}</td>
                   <td className="p-2">{h.total_successes ?? 0}</td>
                   <td className="p-2">{h.total_failures ?? 0}</td>
                   <td className="p-2 max-w-[240px] truncate text-muted-foreground">{h.last_error_message ? String(h.last_error_message).slice(0, 80) : "—"}</td>
@@ -164,7 +163,7 @@ export default async function ObservabilityPage() {
               <tr><th className="p-2">time (UTC)</th><th className="p-2">source</th><th className="p-2">ok</th><th className="p-2">fetched</th><th className="p-2">inserted</th><th className="p-2">rejected</th></tr>
             </thead>
             <tbody>
-              {ingestRecent.slice(0, 12).map((r: any, i: number) => (
+              {ingestRecent.map((r: any, i: number) => (
                 <tr key={i} className="border-b border-border/40">
                   <td className="p-2">{r.created_at ? new Date(r.created_at).toISOString().slice(0, 19) : "—"}</td>
                   <td className="p-2">{r.source}</td>
@@ -176,7 +175,7 @@ export default async function ObservabilityPage() {
               ))}
             </tbody>
           </table>
-          <p className="p-2 text-[11px] text-muted-foreground">Recent ingest success: {ingestOk}/{ingestTotal} runs.</p>
+          <p className="p-2 text-[11px] text-muted-foreground">Recent ingest success: {ingestTotal ? `${ingestOk}/${ingestTotal}` : 'Unknown'}.</p>
         </div>
 
         <h2 className="mt-8 text-sm font-semibold uppercase tracking-wide text-muted-foreground">Ingestion health by source</h2>
@@ -202,7 +201,7 @@ export default async function ObservabilityPage() {
 
         <h2 className="mt-8 text-sm font-semibold uppercase tracking-wide text-muted-foreground">AI costs</h2>
         <p className="mt-2 text-xs text-muted-foreground">
-          {costTracked
+          {costStats.error ? "Statistics unavailable" : costTracked
             ? `Daily stats tracked (latest ${costRows.length} days).`
             : "Not tracked — ai_processing_stats has no rows. Cost accounting is not implemented; nothing is claimed."}
         </p>

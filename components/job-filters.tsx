@@ -32,8 +32,10 @@ export function JobFilters({ categories }: { categories: Category[] }) {
   const searchParams = useSearchParams()
   const [open, setOpen] = useState(false)
 
+  const segment = pathname.split('/')
+  const categoryRoute = segment.length === 4 && segment[1] === 'jobs'
   const current = {
-    category: searchParams.get('category') ?? '',
+    category: categoryRoute ? segment[2] : searchParams.get('category') ?? '',
     employment_type: searchParams.get('employment_type') ?? '',
     remote: searchParams.get('remote') === '1',
     africa: searchParams.get('africa') === '1',
@@ -50,7 +52,7 @@ export function JobFilters({ categories }: { categories: Category[] }) {
       const params = new URLSearchParams(searchParams.toString())
       const merged = { ...current, ...next }
 
-      if (merged.category) params.set('category', merged.category)
+      if (!categoryRoute && merged.category) params.set('category', merged.category)
       else params.delete('category')
 
       if (merged.employment_type) params.set('employment_type', merged.employment_type)
@@ -63,9 +65,14 @@ export function JobFilters({ categories }: { categories: Category[] }) {
       else params.delete('africa')
 
       const qs = params.toString()
+      if (categoryRoute && merged.category !== current.category) {
+        const route = merged.category ? `/jobs/${encodeURIComponent(merged.category)}/${segment[3]}` : '/jobs'
+        router.push(qs ? `${route}?${qs}` : route)
+        return
+      }
       router.push(qs ? `${pathname}?${qs}` : pathname)
     },
-    [current, pathname, router, searchParams],
+    [current, pathname, router, searchParams, categoryRoute, segment],
   )
 
   const clear = () => {
@@ -75,7 +82,8 @@ export function JobFilters({ categories }: { categories: Category[] }) {
     params.delete('remote')
     params.delete('africa')
     const qs = params.toString()
-    router.push(qs ? `${pathname}?${qs}` : pathname)
+    const route = categoryRoute ? '/jobs' : pathname
+    router.push(qs ? `${route}?${qs}` : route)
   }
 
   return (
@@ -103,7 +111,7 @@ export function JobFilters({ categories }: { categories: Category[] }) {
               Category
             </label>
             <select
-              value={current.category}
+              aria-label="Category" value={current.category}
               onChange={(e) => apply({ category: e.target.value })}
               className="h-10 w-full rounded-md border border-border bg-card px-3 text-sm outline-none focus:border-foreground/30"
             >
@@ -121,7 +129,7 @@ export function JobFilters({ categories }: { categories: Category[] }) {
               Employment type
             </label>
             <select
-              value={current.employment_type}
+              aria-label="Employment type" value={current.employment_type}
               onChange={(e) => apply({ employment_type: e.target.value })}
               className="h-10 w-full rounded-md border border-border bg-card px-3 text-sm outline-none focus:border-foreground/30"
             >

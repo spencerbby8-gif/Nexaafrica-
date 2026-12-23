@@ -76,7 +76,7 @@ function pgClient() {
 }
 const NATIVE = join(TOOLING, "node_modules", "@embedded-postgres", "linux-x64", "native");
 const BIN = join(NATIVE, "bin");
-const PGDATA = process.env.NEXA_PGDATA || "/tmp/nexa-pgstage";
+const PGDATA = process.env.NEXA_PGDATA || "/tmp/nexa-pgstage-postgres";
 const SOCK = "/tmp/nexa-pgstage-sock";
 const PGPORT = Number(process.env.NEXA_PGPORT || 54331);
 const PGRST_PORT = Number(process.env.NEXA_PGRST_PORT || 55331);
@@ -86,7 +86,8 @@ const PGRST_PORT = Number(process.env.NEXA_PGRST_PORT || 55331);
 // Kong with a 30-line strip proxy instead of bending the Worker's URLs.
 const PGRST_INTERNAL = PGRST_PORT + 1;
 const DB = "nexa_staging";
-const SUPER = "nexa";
+// Match the expected relation owner in the Supabase intelligence contract.
+const SUPER = "postgres";
 const JWT_SECRET = "nexa-local-only-never-a-real-secret-0123456789abcdef";
 const PGRST_BIN = process.env.NEXA_PGRST_BIN || "/tmp/postgrest";
 const EVIDENCE = join("/tmp", "nexa-staging-stack.json");
@@ -96,6 +97,11 @@ const MIGRATIONS_DIRS = [
 ];
 // migrations/staging is applied separately, after the blanket grant pass — see up().
 const STAGING_DIR = join(engineRoot, "migrations", "staging");
+const PRODUCTION_BASELINE = process.env.NEXA_PRODUCTION_BASELINE
+  ? JSON.parse(readFileSync(process.env.NEXA_PRODUCTION_BASELINE, "utf8"))
+  : null;
+const BASELINE_VERSIONS = new Set((PRODUCTION_BASELINE?.versions ?? []).map((v) => v.version));
+const UNTRACKED_THROUGH = process.env.NEXA_UNTRACKED_THROUGH || "";
 const STATE = { pgPidFile: join(PGDATA, "postmaster.pid"), rgrstPid: "/tmp/nexa-postgrest.pid" };
 const PROXY_PID = "/tmp/nexa-pgrst-proxy.pid";
 
@@ -343,16 +349,20 @@ async function up() {
   await client.query(ROLE_GRANTS);
   console.log("roles created (cold-cluster safe) + Supabase shims + default privileges applied");
 
-  // The blanket "grant select on everything to anon" pass below exists because default
-  // privileges only cover objects created AFTER they were set. It must therefore run
-  // BEFORE migrations/staging, which is the directory that deliberately narrows anon back
-  // down to production's shape (20261216b_bootstrap_grant_parity.sql revokes anon's access
-  // to ai_processing_queue and ingest_runs). Run after, it would silently re-open exactly
-  // the exposure that file exists to close.
+  // Cover bootstrap objects created before ROLE_GRANTS, never override a migration's revokes.
+  await client.query(`
+    grant usage on schema public to anon, authenticated, service_role;
+    grant select on all tables in schema public to anon, authenticated;
+    grant all on all tables in schema public to service_role;
+    grant all on all sequences in schema public to service_role;
+    grant execute on all functions in schema public to service_role;
+  `);
+  console.log("Supabase-equivalent table/sequence/function grants applied");
+
   const perDir = [];
   for (const dir of MIGRATIONS_DIRS.filter((d) => d !== STAGING_DIR)) {
     if (!existsSync(dir)) throw new Error(`Missing migration directory: ${dir}`);
-    const files = readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
+    const files = readdirSync(dir).filter((f) => f.endsWith(".sql") && (!PRODUCTION_BASELINE || BASELINE_VERSIONS.has(f.split("_")[0]) || (UNTRACKED_THROUGH && f.split("_")[0] <= UNTRACKED_THROUGH))).sort();
     const results = [];
     for (const f of files) {
       const err = await applyFile(client, join(dir, f));
@@ -364,19 +374,8 @@ async function up() {
     console.log(`${dir}: ${results.length - failed.length}/${results.length} applied`);
   }
 
-  // Default privileges only cover objects created after they were set, so apply the
-  // same grants to everything the chain just created.
-  await client.query(`
-    grant usage on schema public to anon, authenticated, service_role;
-    grant select on all tables in schema public to anon, authenticated;
-    grant all on all tables in schema public to service_role;
-    grant all on all sequences in schema public to service_role;
-    grant execute on all functions in schema public to service_role;
-  `);
-  console.log("Supabase-equivalent table/sequence/function grants applied");
-
   // migrations/staging LAST: it is the only directory that knows production's grant shape.
-  for (const dir of MIGRATIONS_DIRS.filter((d) => d === STAGING_DIR)) {
+  for (const dir of MIGRATIONS_DIRS.filter((d) => d === STAGING_DIR && !PRODUCTION_BASELINE)) {
     if (!existsSync(dir)) throw new Error(`Missing migration directory: ${dir}`);
     const files = readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
     const results = [];

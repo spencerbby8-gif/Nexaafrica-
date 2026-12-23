@@ -1,3 +1,4 @@
+import { getCommitSha } from '@/lib/nexa-build-info'
 import 'server-only'
 import {z} from 'zod'
 import {createServiceClient} from '@/lib/supabase/service'
@@ -17,7 +18,7 @@ export async function publishCompanyInvestigation(input:unknown){
  if(sourceError||!sources?.length)throw new Error('No retained research evidence')
  const report=validateResearchReport(request.report,sources as CitableSource[],record.company)
  const now=new Date().toISOString()
- const {data:saved,error:saveError}=await sb.from('company_investigations').update({publication_report:report,published_at:now,editorial_review:{reviewer:'Arena repair agent',reviewer_type:'ai_agent',reviewed_at:now,notes:request.notes,code_commit:process.env.VERCEL_GIT_COMMIT_SHA||null,original_model_outputs_retained:true}}).eq('id',record.id).is('published_at',null).is('publication_report',null).select('id').single()
+ const {data:saved,error:saveError}=await sb.from('company_investigations').update({publication_report:report,published_at:now,editorial_review:{reviewer:'Arena repair agent',reviewer_type:'ai_agent',reviewed_at:now,notes:request.notes,code_commit:getCommitSha()||null,original_model_outputs_retained:true}}).eq('id',record.id).is('published_at',null).is('publication_report',null).select('id').single()
  if(saveError||!saved)throw new Error('Publication not saved; no draft overwritten')
  return {investigation_id:saved.id,publication:'published_edited_edition',draft_status:record.status}
 }

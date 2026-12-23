@@ -1,0 +1,1302 @@
+{
+  "asOf": "2026-12-19T20:56:57.671022+00:00",
+  "host": "v0-nexaafrica.vercel.app",
+  "jobs": [
+    {
+      "slug": "data-governance-disa-dia-saicondg-jhb-1002-decision-inc-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 18:17:32.745+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-cron-499362-himalayas-raw",
+      "sourceDiff": [
+        "expires_at",
+        "posted_at",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "full-stack-developer-disa-dia-wsconfsd-jhb-1006-decision-inc-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 18:17:30.449+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-cron-499362-himalayas-raw",
+      "sourceDiff": [
+        "expires_at",
+        "posted_at",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "project-manager-based-in-lebanon-egypt-or-morocco-believe-egypt",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 13:17:36.315+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-cron-499357-himalayas-raw",
+      "sourceDiff": [
+        "expires_at",
+        "posted_at",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "junior-full-stack-developer-appetiser-apps-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 13:17:32.907+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-cron-499357-himalayas-raw",
+      "sourceDiff": [
+        "expires_at",
+        "posted_at",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "senior-implementation-engineer-retailnext-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 13:17:32.907+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-cron-499357-himalayas-raw",
+      "sourceDiff": [
+        "expires_at",
+        "posted_at",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "147012-senior-software-engineer-java-and-full-stack-platform-migrations-lifted-an-upwork-company-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 13:17:32.907+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-cron-499357-himalayas-raw",
+      "sourceDiff": [
+        "expires_at",
+        "posted_at"
+      ]
+    },
+    {
+      "slug": "senior-backend-software-engineer-gps-wellhub-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 13:17:27.573+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-cron-499357-himalayas-raw",
+      "sourceDiff": [
+        "expires_at",
+        "posted_at",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "project-manager-spiralyze-morocco",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 11:07:02.838+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-himalayas-raw",
+      "sourceDiff": [
+        "expires_at",
+        "posted_at",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "b2b-appointment-setter-reworks-solutions-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 11:07:02.838+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-himalayas-raw",
+      "sourceDiff": [
+        "expires_at",
+        "posted_at",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "student-recruitment-advisor-global-university-systems-gus-morocco",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 11:07:02.838+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-himalayas-raw",
+      "sourceDiff": [
+        "expires_at",
+        "posted_at"
+      ]
+    },
+    {
+      "slug": "influencer-management-influencer-marketing-coordinator-poseidon-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 11:07:02.838+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-himalayas-raw",
+      "sourceDiff": [
+        "expires_at",
+        "posted_at",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "healthcare-operations-specialist-fully-remote-upto-120-hr-mercor-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 13:17:36.315+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-himalayas-raw",
+      "sourceDiff": [
+        "expires_at",
+        "posted_at"
+      ]
+    },
+    {
+      "slug": "entry-level-leadership-fisher-agencies-american-income-united-states",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 13:17:36.315+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-himalayas-raw",
+      "sourceDiff": [
+        "expires_at",
+        "posted_at",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "fundraising-specialist-fully-remote-upto-120-hr-mercor-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 13:17:36.315+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-himalayas-raw",
+      "sourceDiff": [
+        "expires_at",
+        "posted_at",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "sales-executive-government-risk-amp-fraud-thomson-reuters-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 16:17:37.209+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-wwr-sales-raw",
+      "sourceDiff": [
+        "expires_at",
+        "location",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "staff-product-designer-ai-agents-oscilar-worldwide",
+      "provider": "remoteok",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 17:17:32.765+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-remoteok-raw",
+      "sourceDiff": []
+    },
+    {
+      "slug": "partner-sales-manager-thomson-reuters-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 16:17:37.209+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-wwr-sales-raw",
+      "sourceDiff": [
+        "expires_at",
+        "location",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "trust-safety-lead-product-and-community-practice-wikimedia-foundation-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:04.949+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "senior-content-editor-marco-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:04.226+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "associate-director-global-information-innovation-meliore-foundation-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:00.928+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "sales-development-representative-united-states-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:29.473+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "sales-development-representative-nyc-or-boston-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:29.683+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "product-solutions-engineer-oscilar-worldwide",
+      "provider": "remoteok",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:55:46.692+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "business-utility-sales-consultant-navigate-power-amp-verde-solutions-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 16:17:33.589+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-wwr-sales-raw",
+      "sourceDiff": [
+        "expires_at",
+        "location",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "paid-media-specialist-noventra-group-europe-worldwide",
+      "provider": "remoteok",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:55:48.807+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "sales-development-representative-france-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:32.411+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "regional-sales-director-growth-germany-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:32.57+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-wwr-sales-raw",
+      "sourceDiff": [
+        "expires_at",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "regional-sales-director-enterprise-acquisition-west-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:33.642+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "regional-marketing-associate-east-or-central-us-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:33.714+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-wwr-sales-raw",
+      "sourceDiff": [
+        "expires_at",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "product-marketing-operations-manager-sweden-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:07.801+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "product-marketing-operations-manager-uk-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:07.739+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "product-marketing-operations-manager-ireland-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:07.96+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "product-marketing-operations-manager-spain-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:07.898+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "product-marketing-operations-manager-germany-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:08.601+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "principal-technical-marketing-engineer-us-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:08.675+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "principal-technical-marketing-engineer-uk-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:08.824+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "principal-technical-marketing-engineer-sweden-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:08.907+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "principal-technical-marketing-engineer-spain-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:10.201+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "principal-technical-marketing-engineer-ireland-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:10.267+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "principal-technical-marketing-engineer-germany-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:10.51+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "associate-content-compliance-us-hours-third-bridge-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:37.537+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-wwr-sales-raw",
+      "sourceDiff": [
+        "expires_at",
+        "location",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "manager-solutions-engineering-west-coast-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:11.29+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "manager-solutions-architecture-east-coast-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:20.968+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "manager-solutions-engineering-norben-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:11.51+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "majors-account-executive-key-customers-bay-area-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:40.358+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "major-account-executive-remote-sweden-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:40.521+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "future-sales-openings-account-executive-us-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:41.129+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-wwr-sales-raw",
+      "sourceDiff": [
+        "expires_at",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "enterprise-account-executive-acquisition-tokyo-japan-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:41.267+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-wwr-sales-raw",
+      "sourceDiff": [
+        "expires_at",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "sr-data-analyst-fraud-aml-oscilar-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:13.372+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "enterprise-account-executive-acquisition-new-york-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:42.725+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-wwr-sales-raw",
+      "sourceDiff": [
+        "expires_at",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "enterprise-account-executive-acquisition-dmv-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:42.796+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-wwr-sales-raw",
+      "sourceDiff": [
+        "expires_at",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "director-observability-architects-americas-usa-remote-grafana-labs-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:23.425+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "ppc-marketing-specialist-remote-sweat-pants-agency-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-19 16:17:27.056+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-wwr-sales-raw",
+      "sourceDiff": [
+        "expires_at",
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "senior-customer-success-manager-buildkite-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:24.622+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "ai-creative-engineer-social-media-elvoro-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:00.844+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "social-media-manager-for-x-coinstats-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-12-13 04:56:51.983+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "data-scientist-fraud-moniepoint-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-11-01 04:55:48.618+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "ai-enabled-net-chief-architect-ote-100-000-year-usd-sparkrock-sparkrock-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-31 04:55:53.636+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "technical-support-engineer-emea-weekend-coverage-hercules-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-31 04:55:51.486+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "remote-technical-support-specialist-pearl-talent-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-30 04:55:52.844+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "cold-calling-appointment-setter-ethiopia-snappycx-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-30 04:55:50.694+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "software-engineer-c-authentication-identity-remote-f-m-d-securitybridge-germany",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-29 04:55:57.685+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "energy-solutions-consultant-navigate-power-verde-solutions-united-states",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-29 04:55:56.861+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "b2b-outside-sales-consultant-navigate-power-verde-solutions-united-states",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-29 04:55:56.346+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "language-associate-dutch-avaaz-netherlands",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-29 04:55:54.357+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "advanced-associate-legal-compliance-pearson-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-29 04:55:50.659+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "customer-onboarding-specialist-for-company-incorporations-full-time-flag-theory-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-29 04:55:53.769+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "ai-tutor-amharic-x-ai-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-28 04:55:58.048+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "healthcare-recruiter-us-aba-therapy-est-hours-remote-ista-personnel-solutions-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-28 04:55:54.136+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "program-manager-i-emergency-response-and-recovery-esaro-crs-ltd-kenya",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-28 04:55:53.571+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "solutions-engineer-planetscale-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-28 04:56:02.444+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "energy-solutions-advisor-navigate-power-verde-solutions-united-states",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-26 04:55:54.91+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "article-writer-one-hr-hub-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-26 04:55:53.946+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "lead-generation-specialists-ziptalents-united-states",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-26 04:55:53.885+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "ai-architect-avahi-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-26 04:55:52.843+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "enterprise-account-executive-elemica-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-25 04:55:55.678+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "senior-project-manager-mat-cover-gpc-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-25 04:55:55.219+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "creator-partnerships-success-manager-emea-south-africa-remote-liquid-thought-united-states",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-25 04:55:54.387+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "senior-recruitment-officer-success-matcher-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-25 04:55:48.284+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "sr-people-operations-specialist-middle-east-north-africa-ligadata-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-24 04:55:52.091+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "french-bilingual-content-processing-specialist-customer-service-content-modera-brickbrands-morocco",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-24 04:55:50.099+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "deputy-cto-tiko-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-24 04:55:48.241+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "video-editor-ads-campaign-creative-the-branding-people-sdn-bhd-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-23 04:55:54.364+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "sales-marketing-manager-people-first-consult-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-23 04:55:54.054+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "remote-sales-specialist-commision-based-my-va-support-inc-united-states",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-23 04:55:53.498+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "remote-recruitment-partner-freelance-aethercore-spain",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-23 04:55:52.9+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "growth-marketing-associate-hire-hangar-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-23 04:55:51.193+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "lead-software-engineer-recruitment-cosourcing-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-23 04:55:51.122+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "freelance-senior-product-designer-fractional-clera-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-22 04:55:56.067+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "senior-full-stack-developer-remote-3-months-contract-octopus-by-rtg-robusta-egypt",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-22 04:55:55.41+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "account-executive-easyship-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-22 04:55:55.002+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "part-time-sales-development-representative-public-sector-ai-solutions-huzzle-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-22 04:55:54.624+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "creator-manager-barcelona-grail-talent-spain",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-22 04:55:54.176+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "experienced-regulatory-submissions-coordinator-medpace-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-22 04:55:49.641+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "accounting-finance-manager-political-asylum-lawyers-worldwide",
+      "provider": "remoteok",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-23 04:55:40.484+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "product-manager-upsun-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-22 04:55:54.532+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "director-product-led-growth-upsun-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-11-01 04:55:56.061+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "growth-marketing-manager-bpo-hire-hangar-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-21 04:55:54.924+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "senior-crm-administrator-hire-hangar-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-21 04:55:54.303+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "virtual-assistant-empblsp01-employmate-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-21 04:55:52.201+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "recruiter-the-global-talent-co-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-21 04:55:51.066+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "founding-gpu-engineer-fuse-energy-united-kingdom",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-20 04:55:56.353+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "director-of-mro-sales-aviation-asc-global-united-states",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-20 04:55:55.727+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "executive-assistant-to-the-ceo-virtuhire-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-20 04:55:55.477+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "corporate-german-trainer-gofluent-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-20 04:55:53.013+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "project-engineer-isuzu-motors-south-africa-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-20 04:55:49.684+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "operations-support-specialist-evolve-peptides-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-11-01 04:55:52.075+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "neurodevelopment-practitioner-full-time-autism-ados-and-adi-r-remote-healios-united-kingdom",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-19 04:55:56.47+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "entry-level-benefits-specialist-fisher-agencies-american-income-united-states",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-18 04:55:56.588+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "customer-support-specialist-ai-assisted-hire-hangar-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-18 04:55:55.569+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "client-success-manager-employmate-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-18 04:55:54.985+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "full-sales-cycle-account-executive-employmate-africa",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-18 04:55:53.574+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "freelance-recruiter-remote-division50-egypt",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-18 04:55:52.095+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "senior-android-developer-kotlin-multiplatform-ai-coding-m365connect-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-18 04:55:50.964+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "support-marketing-associate-for-startup-accelerator-founder-institute-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-29 04:55:54.502+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "growth-marketing-manager-for-startup-accelerator-founder-institute-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-29 04:55:53.809+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "leave-specialist-crawford-company-united-states",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-17 04:55:51.541+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "remote-operations-executive-wiselywise-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-16 04:55:57.776+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "remote-c-c-software-engineer-data-recovery-tools-drivesavers-data-recovery-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-16 04:55:54.892+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "freelance-international-recruiter-with-french-atlean-world-portugal",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-16 04:55:53.064+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "engineering-manager-wealth-management-app-bjak-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-15 04:55:58.225+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "lead-engineer-ai-payments-app-bjak-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-15 04:55:57.242+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "engineering-manager-stock-trading-app-bjak-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-15 04:55:57.149+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "engineering-manager-vietnam-bjak-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-15 04:55:56.061+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "lead-engineer-indonesia-bjak-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-15 04:55:53.788+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "technical-product-manager-ai-finance-bjak-united-states",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-15 04:55:53.066+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "lead-engineer-hong-kong-bjak-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-15 04:55:52.887+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "lead-engineer-travel-fx-app-bjak-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-15 04:55:52.818+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "technical-product-manager-ai-finance-bjak-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-15 04:55:52.033+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "engineering-manager-travel-fx-app-bjak-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-15 04:55:51.483+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "lead-engineer-singapore-bjak-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-15 04:55:50.979+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "engineering-manager-ai-native-email-app-bjak-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-15 04:55:50.779+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "engineering-manager-singapore-bjak-worldwide",
+      "provider": "himalayas",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-15 04:55:50.561+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    },
+    {
+      "slug": "aitrainers-remote-ai-trainers-generalist-and-python-coding-experts-ce61e953",
+      "provider": "weworkremotely",
+      "changedFromDB": [],
+      "lastSeen": "2026-10-14 23:34:14.216662+00",
+      "independentVerification": null,
+      "snapshot": null,
+      "sourceDiff": []
+    }
+  ]
+}

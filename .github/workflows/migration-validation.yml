@@ -18,6 +18,7 @@ on:
       - 'supabase/migrations/**'
       - '.github/workflows/migration-validation.yml'
       - 'scripts/ci/**'
+      - 'nexa-background-engine/migrations/staging/**'
   workflow_dispatch:
 
 concurrency:
@@ -159,3 +160,41 @@ jobs:
       - name: Stop local Supabase
         if: always()
         run: supabase stop --no-backup || true
+
+  production-replay:
+    name: Production drift · 42P13 reproduction · 16-file replay + isolated pilot
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install disposable PostgreSQL tooling outside the repository
+        run: npm install --prefix "$(dirname "$GITHUB_WORKSPACE")/pgtest" --no-audit --no-fund pg @embedded-postgres/linux-x64@17.6.0-beta.15
+      - name: Install PostgREST 13.0.7
+        run: |
+          curl -fsSL -o /tmp/postgrest.tar.xz https://github.com/PostgREST/postgrest/releases/download/v13.0.7/postgrest-v13.0.7-linux-static-x86-64.tar.xz
+          tar -xJf /tmp/postgrest.tar.xz -C /tmp
+          /tmp/postgrest --version
+      - name: Reproduce production drift and replay every pending migration
+        env:
+          NEXA_PRODUCTION_BASELINE: ${{ github.workspace }}/scripts/ci/production-baseline.json
+          NEXA_UNTRACKED_THROUGH: '20260819100000'
+          NEXA_REPLAY: production-like
+          REPLAY_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          trap 'node nexa-background-engine/scripts/staging-stack.mjs down || true' EXIT
+          node nexa-background-engine/scripts/staging-stack.mjs up
+          node scripts/ci/replay-production-pending.mjs
+          node -e "const e=require('/tmp/production-replay-evidence.json');if(!e.ok||e.migrations.length!==16||e.contracts.length!==10||e.contracts.some(c=>c.pass!==true)||!e.stagingPilot?.passed||e.reproduction.code!=='42P13')process.exit(1)"
+      - name: Publish replay evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-migration-replay
+          path: /tmp/production-replay-evidence.json
+          if-no-files-found: error

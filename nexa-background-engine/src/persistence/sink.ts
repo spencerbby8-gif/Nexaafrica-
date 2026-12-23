@@ -16,8 +16,8 @@
  * trail.
  */
 
-import { createRestClient, persistJobs, recordIngestRun } from "./supabase";
-import type { IngestRunCounts } from "./supabase";
+import { createRestClient, PartialPersistenceError, persistJobs, recordIngestRun } from "./supabase";
+import type { Receipt, IngestRunCounts } from "./supabase";
 import { buildIngestRunRow } from "./supabase";
 import { enrichIntelligence } from "../ingest/enrich";
 import type { ShadowJobResult } from "../types";
@@ -87,7 +87,7 @@ export interface PersistenceSink {
   readonly enabled: boolean;
   readonly reason: string;
   restoreRequests(n: number): void;
-  persist(items: ShadowJobResult[]): Promise<SliceCounters>;
+  persist(items: ShadowJobResult[], receipts?: Receipt[]): Promise<SliceCounters>;
   finish(counts: IngestRunCounts, startedAtIso: string, error: string | null, instanceId?: string): Promise<{ created: boolean; recorded: boolean; requests: number }>;
   readonly totalRequests: () => number;
 }
@@ -142,7 +142,7 @@ export function createPersistenceSink(
     },
     totalRequests: () => requests,
 
-    async persist(items) {
+    async persist(items, receipts) {
       if (items.length === 0) return empty();
       try {
         const inputs = items.map((it) => ({
@@ -152,7 +152,7 @@ export function createPersistenceSink(
           // Same engine the app uses, ported and parity-tested.
           intelligence: it.job.intelligence ?? enrichIntelligence(it.job).intelligence,
         }));
-        const r = await persistJobs(client, label, inputs, { batchSize });
+        const r = await persistJobs(client, label, inputs, { batchSize, receipts });
         requests = r.requests;
         if (r.conflicts > 0 || r.dedupedInBatch > 0) {
           log("persistence degraded", {
@@ -195,6 +195,18 @@ export function createPersistenceSink(
         // Already sanitised inside the client; never include the key.
         log("persistence slice failed", { source: label, error: msg.slice(0, 200) });
         const c = empty(client.requests);
+        if (e instanceof PartialPersistenceError) {
+          const a = e.acknowledged;
+          c.persisted = a.persisted;
+          c.inserted = a.inserted;
+          c.refreshed = a.refreshed;
+          c.materiallyChanged = a.materiallyChanged;
+          c.rejected = a.rejected;
+          c.enqueued = a.enqueued;
+          c.dedupedInBatch = a.dedupedInBatch;
+          c.conflicts = a.conflicts;
+          c.slugsDisambiguated = a.slugsDisambiguated;
+        }
         c.error = msg.slice(0, 200);
         requests = c.requests;
         return c;

@@ -18,7 +18,7 @@ on:
       - 'nexa-background-engine/**'
       - '.github/workflows/nexa-background-engine.yml'
   push:
-    branches: [main, arena/019f4801-freeborn, 'recovery/**', 'infra/**']
+    branches: [main, arena/019f4801-freeborn, 'recovery/**', 'infra/**', 'feat/nexa-product-discovery-workspace']
     paths:
       - 'nexa-background-engine/**'
       - '.github/workflows/nexa-background-engine.yml'

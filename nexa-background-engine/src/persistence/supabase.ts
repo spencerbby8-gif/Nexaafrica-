@@ -110,6 +110,9 @@ export interface ExistingJobRow {
   slug?: string;
   /** Needed to re-emit created_at unchanged: see the PGRST102 note in buildJobWritePlan. */
   created_at?: string | null;
+  posted_at?: string | null;
+  expires_at?: string | null;
+  materially_changed_at?: string | null;
   id: string;
   source_id: string;
   first_seen_at: string | null;
@@ -151,6 +154,14 @@ export function buildJobWritePlan(
 ): JobWritePlan {
   const { job, slug, content_hash, intelligence } = input;
   const s = intelligence.salary;
+  const posted = existing?.posted_at && existing.posted_at !== existing.created_at
+    ? existing.posted_at : job.posted_at ?? existing?.posted_at ?? null;
+  const expires = job.expires_at ?? existing?.expires_at ?? null;
+  // Match deactivate_stale_jobs(60,14); seeing a record again does not
+  // reset the original provider date or override an explicit expiration.
+  const now = Date.parse(nowIso);
+  const active = (!expires || Date.parse(expires) > now) &&
+    (!posted || Date.parse(posted) >= now - 60 * 86400000);
 
   const row: Record<string, unknown> = {
     slug,
@@ -169,7 +180,8 @@ export function buildJobWritePlan(
     salary_max: s?.max ?? null,
     salary_currency: s?.currency ?? null,
     salary_period: s?.period ?? null,
-    employment_type: intelligence.employment_type,
+    employment_type: job.source === 'himalayas' || job.source === 'weworkremotely'
+      ? job.employment_type : intelligence.employment_type,
     intelligence,
     tags: job.tags,
     is_remote: job.is_remote,
@@ -180,22 +192,22 @@ export function buildJobWritePlan(
     eligibility: job.eligibility,
     source: job.source,
     source_id: job.source_id,
-    expires_at: job.expires_at,
-    is_active: true,
+    expires_at: expires,
+    is_active: active,
     last_seen_at: nowIso,
     last_refreshed_at: nowIso,
     refresh_count: existing ? (existing.refresh_count || 0) + 1 : 1,
     first_seen_at: existing?.first_seen_at || nowIso,
     content_hash,
     materially_changed_at:
-      existing?.content_hash && existing.content_hash !== content_hash ? nowIso : null,
+      existing?.content_hash && existing.content_hash !== content_hash ? nowIso : existing?.materially_changed_at ?? null,
     // POSTED_AT and CREATED_AT must always be present. PostgREST rejects a JSON
     // array whose objects do not all carry the same keys (PGRST102 'All object keys
     // must match'), so a conditional key makes an upsert fail for the WHOLE batch —
     // including the rows that had it. Found by running the real path against a real
     // PostgREST, invisible to the mock client. created_at keeps the existing value so
     // merge-duplicates cannot reset a job's original date; it is not omitted.
-    posted_at: job.posted_at ?? null,
+    posted_at: posted,
     created_at: existing?.created_at ?? nowIso,
   };
   // Only include trust when a provider actually computed it. Never invent it.
@@ -553,7 +565,24 @@ export interface PersistResult {
   trustSkipped: boolean;
 }
 
+/** Only acknowledged chunks are counted. An interrupted request is not evidence of rollback. */
+export class PartialPersistenceError extends Error {
+  constructor(cause: unknown, readonly acknowledged: Readonly<PersistResult>) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.name = "PartialPersistenceError";
+  }
+}
+
+export type Receipt = {
+  ordinal: number; sourceId: string; contentHash: string;
+  state: 'not_attempted' | 'unknown' | 'duplicate' | 'invalid' | 'conflict' | 'acknowledged' | 'read_back';
+  planned?: JobOutcome; jobId?: string; queueSubmitted?: boolean;
+};
+export function initialReceipts(items: Pick<PersistJobInput, 'job'|'content_hash'>[]): Receipt[] {
+  return items.map((item,ordinal)=>({ordinal, sourceId:item.job.source_id, contentHash:item.content_hash, state:'not_attempted'}));
+}
 export interface PersistOptions {
+  receipts?: Receipt[];
   /** Rows per PostgREST request. Larger = fewer subrequests, bigger payload. */
   batchSize?: number;
   nowIso?: string;
@@ -597,19 +626,22 @@ export async function persistJobs(
   const ids = inputs.map((i) => i.job.source_id);
   const family = jobsSourceFor(inputs);
   const existingRows = await client.select<ExistingJobRow>("jobs", {
-    select: "id,slug,source_id,first_seen_at,refresh_count,content_hash,created_at",
+    select: "id,slug,source_id,first_seen_at,refresh_count,content_hash,created_at,posted_at,expires_at,materially_changed_at",
     filters: { source: `eq.${family}` },
     in: { column: "source_id", values: ids },
   });
   const existingMap = new Map(existingRows.map((r) => [r.source_id, r]));
 
-  const plans: { plan: JobWritePlan; input: PersistJobInput }[] = [];
-  for (const input of inputs) {
+  const receipts = opts.receipts ?? initialReceipts(inputs);
+  const plans: { plan: JobWritePlan; input: PersistJobInput; receipt: Receipt }[] = [];
+  for (const [index,input] of inputs.entries()) {
+    const receipt = receipts[index];
     const existing = existingMap.get(input.job.source_id) ?? null;
     try {
       const trust = trustProvider ? trustProvider(input.job) : null;
-      plans.push({ plan: buildJobWritePlan(input, existing, nowIso, trust), input });
+      plans.push({ plan: buildJobWritePlan(input, existing, nowIso, trust), input, receipt });
     } catch {
+      receipt.state = 'invalid';
       // A provider that throws for one job must not abort the slice.
       out.rejected += 1;
     }
@@ -625,6 +657,7 @@ export async function persistJobs(
   for (let i = plans.length - 1; i >= 0; i--) {
     const key = `${plans[i].plan.row.source}\u0000${plans[i].input.job.source_id}`;
     if (seenKey.has(key)) {
+      plans[i].receipt.state = 'duplicate';
       out.dedupedInBatch += 1;
       continue;
     }
@@ -703,6 +736,7 @@ export async function persistJobs(
   const writeChunk = async (chunk: typeof plans): Promise<void> => {
     if (chunk.length === 0) return;
     try {
+      for (const item of chunk) item.receipt.state = 'unknown';
       await client.upsert<{ id: string }>(
         "jobs",
         chunk.map((c) => c.plan.row as JsonPayload),
@@ -713,6 +747,8 @@ export async function persistJobs(
       // change, anything else is a refresh (the app counts all three as "inserted"
       // because its upsert returns a row; `persisted` below keeps that parity).
       for (const c of chunk) {
+        c.receipt.state = 'acknowledged';
+        c.receipt.planned = c.plan.outcome;
         out.persisted += 1;
         if (c.plan.outcome === "inserted") out.inserted += 1;
         else if (c.plan.outcome === "materially_changed") out.materiallyChanged += 1;
@@ -731,6 +767,7 @@ export async function persistJobs(
       if (chunk.length === 1 && isConflict(msg)) {
         lastWriteError = msg.slice(0, 200);
         out.rejected += 1;   // parity with the app's `rejected += 1; continue`
+        chunk[0].receipt.state = 'conflict';
         out.conflicts += 1;
         return;
       }
@@ -738,22 +775,23 @@ export async function persistJobs(
     }
   };
 
-  for (const chunk of batchByRowShape(uniquePlans, batchSize)) {
-    await writeChunk(chunk);
+  try {
+    for (const chunk of batchByRowShape(uniquePlans, batchSize)) {
+      await writeChunk(chunk);
+    }
+    if (lastWriteError) out.conflictNote = lastWriteError;
+    // Await inside the catch boundary: a later queue failure does not undo job writes.
+    return await finalizeQueue(client, family, landed, out, nowIso, batchSize);
+  } catch (cause) {
+    throw new PartialPersistenceError(cause, { ...out, requests: client.requests });
   }
-  if (lastWriteError) out.conflictNote = lastWriteError;
-
-  // Only rows that actually exist may be enqueued: ai_processing_queue.job_id has a real
-  // FK to jobs(id) with ON DELETE CASCADE, so queueing a row whose jobs upsert was
-  // rejected on jobs_slug_key would be a 23503 and a wasted request.
-  return finalizeQueue(client, family, landed, out, nowIso, batchSize);
 }
 
 /** Queue upserts, failed-row reset and material-change re-verification. */
 async function finalizeQueue(
   client: RestClient,
   family: string,
-  plans: { plan: JobWritePlan; input: PersistJobInput }[],
+  plans: { plan: JobWritePlan; input: PersistJobInput; receipt: Receipt }[],
   out: PersistResult,
   nowIso: string,
   batchSize: number,
@@ -772,23 +810,27 @@ async function finalizeQueue(
 
   const queueUpserts: QueuePlan[] = [];
   const material: MaterialChangeQueuePlan[] = [];
-  for (const { plan, input } of plans) {
+  for (const { plan, input, receipt } of plans) {
     const jobId = idBySourceId.get(input.job.source_id);
     if (!jobId) {
-      out.rejected += 1;
-      continue;
+      throw new Error("Queue lookup incomplete after acknowledged job write");
     }
+    receipt.state = 'read_back';
+    receipt.jobId = jobId;
     queueUpserts.push(buildQueueUpsert(plan, jobId));
     if (plan.materialChange) material.push(buildMaterialChangeQueue(jobId, nowIso));
-    out.enqueued += 1;
   }
 
   for (let i = 0; i < queueUpserts.length; i += batchSize) {
-    await client.upsert("ai_processing_queue", queueUpserts.slice(i, i + batchSize), {
+    const batch = queueUpserts.slice(i, i + batchSize);
+    await client.upsert("ai_processing_queue", batch, {
       onConflict: "job_id",
       ignoreDuplicates: true,
       returnRepresentation: false,
     });
+    // Acknowledged submissions, not necessarily new queue rows (ignoreDuplicates).
+    for (const item of plans.slice(i,i+batch.length)) item.receipt.queueSubmitted = true;
+    out.enqueued += batch.length;
   }
   if (material.length > 0) {
     // merge-duplicates here: the app intentionally OVERWRITES the row to force

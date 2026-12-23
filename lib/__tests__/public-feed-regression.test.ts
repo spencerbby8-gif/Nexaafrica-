@@ -40,7 +40,7 @@ vi.mock('server-only',()=>({}))
 const {db}=vi.hoisted(()=>({db:{rows:[] as any[]}}))
 vi.mock('@/lib/supabase/server',()=>({createClient:async()=>({from:()=>{
  let rows=[...db.rows], cap=100
- const q:any={select:()=>q,eq:()=>q,not:()=>q,gte:()=>q,ilike:()=>q,order:()=>q,limit:(n:number)=>{cap=n;return q},or:(expr:string)=>{
+ const q:any={select:()=>q,eq:()=>q,not:()=>q,gte:()=>q,ilike:()=>q,order:()=>q,range:(start:number,end:number)=>{rows=rows.slice(start,end+1);return q},limit:(n:number)=>{cap=n;return q},or:(expr:string)=>{
   const m=/posted_at\.lt\.(.+),and\(posted_at\.eq\.(.+),id\.lt\.([a-f0-9-]+)\)/.exec(expr)
   if(m)rows=rows.filter(r=>r.posted_at<m[1]||(r.posted_at===m[2]&&r.id<m[3]))
   return q
@@ -61,4 +61,12 @@ describe('actual shared feed pagination',()=>{
   for(let i=0;i<10;i++){const p=await getPublicJobsPage({limit:20},cursor);ids.push(...p.jobs.map(j=>j.id));cursor=p.nextCursor;if(!p.hasMore)break}
   expect(ids).toEqual(db.rows.filter(r=>r.is_active).map(r=>r.id))
  })
+})
+
+it('numbers screened results past the first SQL window without double-advancing',async()=>{
+  db.rows=Array.from({length:130},(_,i)=>({...fixture(),is_active:i%2===0,id:`00000000-0000-0000-0000-${(130-i).toString(16).padStart(12,'0')}`}))
+  const page=await getPublicJobsPage({page:7,limit:10})
+  expect(page.total).toBe(65)
+  expect(page.jobs.map(j=>j.id)).toEqual(db.rows.filter(r=>r.is_active).slice(60).map(r=>r.id))
+  expect(page.hasMore).toBe(false)
 })

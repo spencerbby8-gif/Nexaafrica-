@@ -12,9 +12,15 @@ import urllib.request
 
 # Original migration IDs absent in the inspected production ledger. These contain
 # historical DML (including overwrites), not a safe production upgrade path.
-REPLAY_ONLY = set('''20260726235959 20260728000000 20260728000001 20260728050000
-20260801000000 20260803000000 20260804000000 20260804010000 20260804020000
+REPLAY_ONLY = set('''20260801000000 20260803000000 20260804000000 20260804010000 20260804020000
 20260804030000 20260805000000 20260812000000 20260819000000 20260819100000'''.split())
+
+
+# Private truth pilot exists outside the production release. Refuse to
+# silently add future migrations or skip anything beyond the reviewed list.
+PILOT = '20261219040000'
+FORWARD = ['20261220000000', '20261220010000', '20261220011040',
+           '20261220020000', '20261220030000']
 
 
 def main(destination):
@@ -29,14 +35,19 @@ def main(destination):
     if len(local) != len(files) or not live or any(local.get(v) != name for v, name in live.items()):
         raise SystemExit('Duplicate, unknown or conflicting production versions')
     gaps = {v for v in local if v <= max(live) and v not in live}
+    if PILOT in local or PILOT in live:
+        raise SystemExit('Unexpected pilot state')
     if gaps != REPLAY_ONLY:
         raise SystemExit('Unexpected historical drift; refusing to prepare a release')
+    pending = [v for v in local if v not in live and v not in gaps and v != PILOT]
+    if pending != [v for v in FORWARD if v not in live]:
+        raise SystemExit('Unexpected release delta; review the live catalog')
     destination.mkdir(exist_ok=False)
     folder = destination / 'supabase' / 'migrations'
     folder.mkdir(parents=True)
     for f in files:
         v = f.name.split('_', 1)[0]
-        if v not in gaps:
+        if v not in gaps and v != PILOT:
             shutil.copyfile(f, folder / f.name)
             if v not in live:
                 print('Forward:', f.name)

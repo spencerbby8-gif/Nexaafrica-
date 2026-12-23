@@ -39,8 +39,10 @@ export function JobFeed({
     pageSize: 20,
   })
   
-  const jobs = isInfiniteScrollMode ? infiniteJobs : (staticJobs || [])
+  const loaded = isInfiniteScrollMode ? infiniteJobs : (staticJobs || [])
   
+  const jobs = loaded
+
   const observerRef = useRef<IntersectionObserver | null>(null)
   const loadMoreRef = useRef<HTMLDivElement | null>(null)
   

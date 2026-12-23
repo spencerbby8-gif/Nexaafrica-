@@ -445,8 +445,25 @@ describe.skipIf(!stackUp)("bootstrap grant / role / column parity", () => {
   const PGPORT = process.env.NEXA_PGPORT || "54331";
   const PSQL = (sql: string) => execFileSync("/usr/bin/psql", ["-t", "-A", "-X", "-v", "ON_ERROR_STOP=1"], {
     input: sql,
-    env: { ...process.env, PGHOST: "127.0.0.1", PGPORT, PGUSER: "nexa", PGDATABASE: "nexa_staging" },
+    env: { ...process.env, PGHOST: "127.0.0.1", PGPORT, PGUSER: "postgres", PGDATABASE: "nexa_staging" },
     encoding: "utf8",
+  });
+
+  it("retains the private intelligence contract after the full bootstrap", () => {
+    const matched = PSQL(`select count(*) from pg_class c
+      where c.relnamespace='public'::regnamespace and c.relname in
+        ('job_evidence','job_scores','job_moderation','job_investigations','job_intelligence_summary')
+      and pg_get_userbyid(c.relowner)='postgres'
+      and not exists (select 1 from pg_roles r where r.rolname in ('anon','authenticated') and
+        (has_table_privilege(r.rolname,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') or
+         has_any_column_privilege(r.rolname,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')))
+      and has_table_privilege('service_role',c.oid,'SELECT')
+      and case when c.relkind='v' then 'security_invoker=true'=any(c.reloptions)
+        and not has_table_privilege('service_role',c.oid,'INSERT,UPDATE,DELETE')
+        else c.relrowsecurity and c.relforcerowsecurity and
+          has_table_privilege('service_role',c.oid,'INSERT') and has_table_privilege('service_role',c.oid,'UPDATE')
+          and has_table_privilege('service_role',c.oid,'DELETE') end;`);
+    expect(matched.trim()).toBe("5");
   });
 
   it("anon cannot reach the internal tables, but has full DML on jobs", () => {

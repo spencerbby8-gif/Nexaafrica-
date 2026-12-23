@@ -1,8 +1,14 @@
 // Preview is credential-free unless an isolated project is explicitly pinned.
 // Validate both server and browser variables before Next embeds public values.
-if (process.env.VERCEL_ENV === 'preview') {
+// Cloudflare migration: the isolated-deployment gate is driven by
+// NEXA_DEPLOYMENT_ENV (set per Worker in cloudflare.config.ts) instead of the
+// Vercel-injected VERCEL_ENV. `staging` and `preview` are the isolated bucket;
+// see lib/nexa-env.ts for the runtime twin. VERCEL_ENV remains accepted only
+// as a legacy alias so an old Vercel build keeps its original safety check.
+const deployEnv = (process.env.NEXA_DEPLOYMENT_ENV || process.env.VERCEL_ENV || '').toLowerCase()
+if (deployEnv === 'preview' || deployEnv === 'staging') {
   const production = 'ydjnobnddcevbwytdvyw'
-  const ref = process.env.NEXA_PREVIEW_SUPABASE_REF || ''
+  const ref = process.env.NEXA_PREVIEW_SUPABASE_REF || 'kvqldixbjdtrdfsxbdgz'
   const urls = [process.env.SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_URL].filter(Boolean)
   // Preview uses the staging project's legacy JWTs. Opaque credentials cannot
   // prove project identity, so do not embed them in a preview deployment.
@@ -42,6 +48,9 @@ const nextConfig = {
   compress: true,
   poweredByHeader: false,
   // Keep rewrites/redirects explicit for canonical SEO
+  async redirects() {
+    return [{ source: '/sitemap.xml', destination: '/sitemaps.xml', permanent: true }]
+  },
   async headers() {
     return [
       {

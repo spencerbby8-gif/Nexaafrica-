@@ -18,14 +18,18 @@
 import { Client } from 'pg'
 
 const dsn = process.env.SB_DSN
-if (!dsn) {
+// Explicit staging mode never falls back to a configured production DSN.
+const staging = process.argv.includes('--staging-management')
+const token = process.env.SUPABASE_PAT
+if (staging && !token) throw new Error('Missing staging management authorization')
+if (!staging && !dsn) {
   // Stable sentinel: CI treats this as "audit not applicable" rather than as a
   // finding, while still exiting non-zero for anyone who runs it locally.
   console.error('AUDIT_SKIPPED_NO_DATABASE: Missing SB_DSN connection string')
   process.exit(2)
 }
 
-const c = new Client({ connectionString: dsn, ssl: { rejectUnauthorized: false } })
+const c = staging ? null : new Client({ connectionString: dsn, ssl: { rejectUnauthorized: true } })
 let failures = 0
 
 function check(name: string, ok: boolean, detail: string): void {
@@ -34,15 +38,34 @@ function check(name: string, ok: boolean, detail: string): void {
 }
 
 async function q<T = any>(sql: string): Promise<T[]> {
+  if (!c) {
+    const result = await fetch('https://api.supabase.com/v1/projects/kvqldixbjdtrdfsxbdgz/database/query/read-only', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90000),
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: sql }),
+    })
+    if (!result.ok) throw new Error(`Staging audit query failed (${result.status})`)
+    const rows: unknown = await result.json()
+    if (!Array.isArray(rows)) throw new Error('Invalid staging audit response')
+    return rows as T[]
+  }
   const r = await c.query(sql)
   return r.rows as T[]
 }
 
 async function main() {
-  await c.connect()
-  await c.query('set default_transaction_read_only = on')
-  await c.query('set statement_timeout = 90000')
+  await c?.connect()
+  await c?.query('set default_transaction_read_only = on')
+  await c?.query('set statement_timeout = 90000')
   console.log('=== NEXA INTELLIGENCE HONESTY AUDIT ===\n')
+
+  const [coverage] = await q<{ companies: string; sources: string }>(`
+    select (select count(*) from aggregate_company_intelligence() f
+      where not exists (select 1 from company_intelligence c where c.company=f.company))::text companies,
+      (select count(distinct j.source) from jobs j where j.is_active and not exists
+        (select 1 from source_intelligence s where s.source=j.source))::text sources`)
+  check('T0 active intelligence coverage', Number(coverage.companies) === 0 && Number(coverage.sources) === 0,
+    `missing companies: ${coverage.companies}, missing sources: ${coverage.sources}`)
 
   // ── T1: freshness + parity ────────────────────────────────────────────
   const stale = await q<{ n: string }>(`
@@ -113,7 +136,7 @@ async function main() {
   // ── T6: evidence honesty ──────────────────────────────────────────────
   const ev = await q<{ n: string }>(`
     select count(*)::text n from job_evidence_v1
-    where status = 'verified' and (excerpt is null or excerpt = '' or http_status >= 400)`)
+    where status = 'verified' and (nullif(btrim(excerpt),'') is null or http_status is distinct from 200)`)
   check('T6 evidence honest (verified rows carry excerpts, http 200)', Number(ev[0].n) === 0,
     `violations: ${ev[0].n}`)
 
@@ -141,12 +164,12 @@ async function main() {
   for (const r of qual) console.log(`       ${r.model_version}: ${r.n} rows, ${r.q40} quality>=40`)
 
   console.log(`\n=== RESULT: ${failures === 0 ? 'ALL CHECKS PASSED ✅' : `${failures} CHECK(S) FAILED ❌`} ===`)
-  await c.end()
+  await c?.end()
   process.exit(failures === 0 ? 0 : 1)
 }
 
 main().catch(async (e) => {
   console.error('AUDIT ERROR:', e?.message || String(e))
-  try { await c.end() } catch {}
+  try { await c?.end() } catch {}
   process.exit(2)
 })

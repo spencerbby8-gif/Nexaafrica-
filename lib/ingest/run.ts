@@ -58,7 +58,7 @@ function enrichIntelligence(job: NormalizedJob): {
     salary_max: s?.max ?? null,
     salary_currency: s?.currency ?? null,
     salary_period: s?.period ?? null,
-    employment_type: intelligence.employment_type,
+    employment_type: ['himalayas','weworkremotely'].includes(job.source) ? job.employment_type : intelligence.employment_type,
   }
 }
 
@@ -135,6 +135,7 @@ async function prepareWrites(db: ReturnType<typeof createServiceClient>, fetched
   const jobs = fetched.slice(0, INGEST_MAX_RECORDS_PER_SOURCE)
   const existingMap = new Map<string, {
     id: string; first_seen_at: string | null; refresh_count: number | null; content_hash: string | null
+    posted_at: string | null; created_at: string; materially_changed_at: string | null; expires_at: string | null
   }>()
   const published = new Map<string, string>()
   const owners = new Map<string, string>()
@@ -142,7 +143,7 @@ async function prepareWrites(db: ReturnType<typeof createServiceClient>, fetched
     const ids = jobs.filter(job => job.source === source).map(job => job.source_id).filter(Boolean)
     for (let i = 0; i < ids.length; i += 100) {
       const { data, error } = await db.from('jobs')
-        .select('source_id, slug, id, first_seen_at, refresh_count, content_hash')
+        .select('source_id, slug, id, first_seen_at, refresh_count, content_hash, created_at, posted_at, materially_changed_at, expires_at')
         .eq('source', source).in('source_id', ids.slice(i, i + 100))
       if (error) throw error
       for (const row of data ?? []) {
@@ -331,7 +332,7 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
           eligibility: job.eligibility,
           posted_at: job.posted_at || new Date().toISOString(),
           created_at: new Date().toISOString(),
-          expires_at: job.expires_at,
+          expires_at: job.expires_at ?? existing?.expires_at ?? null,
           source: job.source,
           source_id: job.source_id,
         }
@@ -365,8 +366,8 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
         eligibility: job.eligibility,
         source: job.source,
         source_id: job.source_id,
-        expires_at: job.expires_at,
-        is_active: true,
+        expires_at: job.expires_at ?? existing?.expires_at ?? null,
+
         last_seen_at: nowIso,
         last_refreshed_at: nowIso,
         refresh_count: existing ? (existing.refresh_count || 0) + 1 : 1,
@@ -374,7 +375,7 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
         content_hash: newContentHash,
         // [PHASE-4D] Material change: prior hash known and differs -> source
         // content actually changed; timestamp the event for re-verification.
-        materially_changed_at: (existing?.content_hash && existing.content_hash !== newContentHash) ? nowIso : null,
+        materially_changed_at: (existing?.content_hash && existing.content_hash !== newContentHash) ? nowIso : existing?.materially_changed_at ?? null,
         trust_score: trustResult?.score ?? null,
         trust_confidence: trustResult?.confidence ?? "unknown",
         trust_signals: trustResult?.signals ?? [],
@@ -382,7 +383,12 @@ async function runSource(s: IngestSource): Promise<SourceResult> {
         is_flagged: trustResult?.isFlagged ?? false,
         flagged_reason: trustResult?.flaggedReason ?? null,
       }
-      if (job.posted_at) row.posted_at = job.posted_at
+      if (existing?.posted_at && existing.posted_at !== existing.created_at) row.posted_at = existing.posted_at
+      else row.posted_at = job.posted_at ?? existing?.posted_at ?? null
+      // Repeated feed sightings must not reverse deactivate_stale_jobs(60,14).
+      const observed = Date.parse(nowIso)
+      row.is_active = (!row.expires_at || Date.parse(String(row.expires_at)) > observed) &&
+        (!row.posted_at || Date.parse(String(row.posted_at)) >= observed - 60 * 86400000)
 
       const { data, error } = await supabase
         .from('jobs')
@@ -702,7 +708,7 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
           eligibility: job.eligibility,
           posted_at: job.posted_at || new Date().toISOString(),
           created_at: new Date().toISOString(),
-          expires_at: job.expires_at,
+          expires_at: job.expires_at ?? existing?.expires_at ?? null,
           source: job.source,
           source_id: job.source_id,
         }
@@ -736,8 +742,8 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
         eligibility: job.eligibility,
         source: job.source,
         source_id: job.source_id,
-        expires_at: job.expires_at,
-        is_active: true,
+        expires_at: job.expires_at ?? existing?.expires_at ?? null,
+
         last_seen_at: nowIso,
         last_refreshed_at: nowIso,
         refresh_count: existing ? (existing.refresh_count || 0) + 1 : 1,
@@ -745,7 +751,7 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
         content_hash: newContentHash,
         // [PHASE-4D] Material change: prior hash known and differs -> source
         // content actually changed; timestamp the event for re-verification.
-        materially_changed_at: (existing?.content_hash && existing.content_hash !== newContentHash) ? nowIso : null,
+        materially_changed_at: (existing?.content_hash && existing.content_hash !== newContentHash) ? nowIso : existing?.materially_changed_at ?? null,
         trust_score: trustResult?.score ?? source.trustScore,
         trust_confidence: trustResult?.confidence ?? "medium",
         trust_signals: trustResult?.signals ?? [],
@@ -753,7 +759,12 @@ async function runRemoteBoard(source: { id: string; name: string; fetch: () => P
         is_flagged: trustResult?.isFlagged ?? false,
         flagged_reason: trustResult?.flaggedReason ?? null,
       }
-      if (job.posted_at) row.posted_at = job.posted_at
+      if (existing?.posted_at && existing.posted_at !== existing.created_at) row.posted_at = existing.posted_at
+      else row.posted_at = job.posted_at ?? existing?.posted_at ?? null
+      // Repeated feed sightings must not reverse deactivate_stale_jobs(60,14).
+      const observed = Date.parse(nowIso)
+      row.is_active = (!row.expires_at || Date.parse(String(row.expires_at)) > observed) &&
+        (!row.posted_at || Date.parse(String(row.posted_at)) >= observed - 60 * 86400000)
 
       const { data, error } = await supabase
         .from('jobs')

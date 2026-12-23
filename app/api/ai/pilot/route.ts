@@ -1,3 +1,4 @@
+import { getCommitSha } from '@/lib/nexa-build-info'
 import { NextResponse } from 'next/server'
 import { isPipelineAuthorized } from '@/lib/server/auth'
 import { createServiceClient } from '@/lib/supabase/service'
@@ -11,7 +12,7 @@ export const maxDuration=300
 export async function POST(req:Request) {
  if(!isPipelineAuthorized(req))return NextResponse.json({error:'Unauthorized'},{status:401})
  const expected=req.headers.get('x-nexa-expected-commit')
- if(expected && expected!==process.env.VERCEL_GIT_COMMIT_SHA)return NextResponse.json({error:'Deployment mismatch'},{status:409})
+ if(expected && expected!==getCommitSha())return NextResponse.json({error:'Deployment mismatch'},{status:409})
  const body=await req.json().catch(()=>null)
  if(!body || !/^[a-f0-9-]{36}$/i.test(body.run_id||''))return NextResponse.json({error:'Invalid run'},{status:400})
  const sb=createServiceClient()
@@ -24,5 +25,5 @@ export async function POST(req:Request) {
 
 export async function GET(req:Request){
  if(!isPipelineAuthorized(req))return NextResponse.json({error:'Unauthorized'},{status:401})
- return NextResponse.json({commit:process.env.VERCEL_GIT_COMMIT_SHA||null,publication:'editorial_gate',version:'research-v4.6'})
+ return NextResponse.json({commit:getCommitSha()||null,publication:'editorial_gate',version:'research-v4.6'})
 }

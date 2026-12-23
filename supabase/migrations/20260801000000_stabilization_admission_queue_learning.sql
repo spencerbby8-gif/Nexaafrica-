@@ -42,6 +42,14 @@ SET status = 'pending', error = NULL, completed_at = NULL, attempts = 0, next_re
 WHERE error LIKE 'Expired:%';
 
 -- ── 3) Company learning aggregation function ────────────────────────────────
+DO $nexa_preserve_newer$
+BEGIN
+  -- Recovery: an unapplied legacy migration must not downgrade a newer production contract.
+  IF to_regprocedure('public.aggregate_company_intelligence()') IS NOT NULL
+     AND pg_get_function_result(to_regprocedure('public.aggregate_company_intelligence()')) LIKE '%hiring_velocity_30d%' THEN
+    RAISE NOTICE 'Preserving newer aggregate_company_intelligence: legacy stabilization skipped';
+  ELSE
+    EXECUTE $nexa_legacy$
 CREATE OR REPLACE FUNCTION public.aggregate_company_intelligence()
 RETURNS TABLE (
   company text,
@@ -87,3 +95,7 @@ AS $$
   FROM base b
   GROUP BY b.company
 $$;
+$nexa_legacy$;
+  END IF;
+END
+$nexa_preserve_newer$;

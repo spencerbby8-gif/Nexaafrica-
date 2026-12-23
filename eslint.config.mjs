@@ -36,6 +36,14 @@ export default tseslint.config(
       'next-env.d.ts',
       'tsconfig.tsbuildinfo',
       'nexa-background-engine/**',
+      // Cloudflare build artefacts (vinext / cf CLI). Generated, not authored.
+      '.cloudflare/**',
+      '.vinext/**',
+      'dist/**',
+      // Cloudflare tooling config files are type-checked by their own project
+      // (tsconfig.cloudflare.json), not by the app's type-aware lint project.
+      'vite.config.ts',
+      'cloudflare.config.ts',
     ],
   },
   js.configs.recommended,

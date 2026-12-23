@@ -14,15 +14,27 @@ interface RateLimitStore {
 
 const store: RateLimitStore = {}
 
-// Clean up old entries every 5 minutes
-setInterval(() => {
-  const now = Date.now()
-  Object.keys(store).forEach(key => {
-    if (store[key].resetTime < now) {
-      delete store[key]
-    }
-  })
-}, 5 * 60 * 1000)
+/**
+ * Opportunistic pruning of expired windows.
+ *
+ * This deliberately does NOT use `setInterval`. Cloudflare Workers forbids
+ * timer creation in the global scope ("Disallowed operation called within
+ * global scope"), so a module-level timer throws at import time and turns every
+ * route that imports this module into a 500 — which is exactly what happened to
+ * /api/jobs/report and /api/profile/cv on the staging Worker.
+ *
+ * Pruning on access keeps the store bounded without any background timer.
+ */
+const PRUNE_INTERVAL_MS = 5 * 60 * 1000
+let lastPrune = 0
+
+function pruneExpired(now: number): void {
+  if (now - lastPrune < PRUNE_INTERVAL_MS) return
+  lastPrune = now
+  for (const key of Object.keys(store)) {
+    if (store[key].resetTime < now) delete store[key]
+  }
+}
 
 export interface RateLimitConfig {
   windowMs: number // Time window in milliseconds
@@ -38,6 +50,7 @@ export function rateLimit(configOrKey: RateLimitConfig | string, options?: { lim
     const key = configOrKey
     const { limit, windowMs } = options
     const now = Date.now()
+    pruneExpired(now)
 
     // Initialize or reset window
     if (!store[key] || store[key].resetTime < now) {
@@ -66,6 +79,7 @@ export function rateLimit(configOrKey: RateLimitConfig | string, options?: { lim
   return async (req: NextRequest): Promise<NextResponse | null> => {
     const key = keyGenerator ? keyGenerator(req) : req.headers.get('x-forwarded-for') || req.headers.get('x-real-ip') || 'unknown'
     const now = Date.now()
+    pruneExpired(now)
 
     // Initialize or reset window
     if (!store[key] || store[key].resetTime < now) {

@@ -32,9 +32,16 @@ export default async function TrustAdminPage() {
         <h1 className="text-2xl font-semibold tracking-tight">Trust Intelligence — Admin</h1>
         <p className="mt-2 text-sm text-muted-foreground">Moderation workflow for flagged, low-trust, and reported jobs. Evidence-based, no AI black boxes.</p>
 
+        <nav aria-label="Review workspace" className="mt-4 flex flex-wrap gap-x-5">
+          {stagingTruth && <a className="nx-link" href="#briefings">Private briefings</a>}
+          <a className="nx-link" href="#queues">Moderation queues</a>
+          <Link className="nx-link" href="/admin/observability">Observability</Link>
+          <Link className="nx-link" href="/admin/acquisition">Acquisition</Link>
+          <Link className="nx-link" href="/admin/ai-control">AI control</Link>
+        </nav>
         {stagingTruth && <InvestigationReview />}
         {truth?.error ? <p>Staging evidence unavailable</p> : <TruthReview rows={(truth?.data || []) as Review[]} />}
-        <div className="mt-8 grid gap-8 lg:grid-cols-3">
+        <div id="queues" className="mt-8 grid gap-8 lg:grid-cols-3">
           <section className="rounded-2xl border border-red-500/20 bg-red-500/[0.05] p-5">
             <h2 className="text-[13px] font-semibold uppercase tracking-wider text-red-300">Flagged Jobs ({flaggedRes.data?.length || 0})</h2>
             <ul className="mt-4 space-y-3">

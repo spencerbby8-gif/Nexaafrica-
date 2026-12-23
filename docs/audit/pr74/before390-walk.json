@@ -1,0 +1,434 @@
+{
+  "host": "v0-nexa-platform-architecture-mlndhkes8.vercel.app",
+  "width": 390,
+  "network": [
+    [
+      200,
+      "/",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/_next/static/immutable/chunks/3cr80bpt8x12l.css",
+      "public,max-age=31536000,immutable"
+    ],
+    [
+      200,
+      "/_next/static/immutable/chunks/34ruw6kvfsq1r.css",
+      "public,max-age=31536000,immutable"
+    ],
+    [
+      200,
+      "/_next/static/immutable/media/07a39a8a4660cc7c-s.p.1v5bejj26fx9h.woff2",
+      "public,max-age=31536000,immutable"
+    ],
+    [
+      200,
+      "/_next/static/immutable/media/5f7025a340c0f0da-s.p.3w8xekxek_6pc.woff2",
+      "public,max-age=31536000,immutable"
+    ],
+    [
+      200,
+      "/jobs/customer-support/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/design/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/data/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/engineering/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/customer-support/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/data/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/design/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/engineering/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/finance/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs/marketing/worldwide",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/jobs",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/_next/image",
+      "public, max-age=2678400, must-revalidate"
+    ],
+    [
+      200,
+      "/_next/image",
+      "public, max-age=2678400, must-revalidate"
+    ],
+    [
+      200,
+      "/_next/image",
+      "public, max-age=2678400, must-revalidate"
+    ],
+    [
+      200,
+      "/_next/image",
+      "public, max-age=2678400, must-revalidate"
+    ],
+    [
+      200,
+      "/_next/image",
+      "public, max-age=2678400, must-revalidate"
+    ],
+    [
+      200,
+      "/_next/image",
+      "public, max-age=2678400, must-revalidate"
+    ],
+    [
+      200,
+      "/role/healthcare-operations-specialist-fully-remote-upto-120-hr-mercor-africa",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/role/fundraising-specialist-fully-remote-upto-120-hr-mercor-africa",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/role/fundraising-specialist-fully-remote-upto-120-hr-mercor-africa",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/role/healthcare-operations-specialist-fully-remote-upto-120-hr-mercor-africa",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/role/entry-level-leadership-fisher-agencies-american-income-united-states",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/role/fundraising-specialist-fully-remote-upto-120-hr-mercor-africa",
+      "private, no-cache, no-store, max-age=0, must-revalidate"
+    ],
+    [
+      200,
+      "/_next/image",
+      "public, max-age=2678400, must-revalidate"
+    ]
+  ],
+  "homeStatus": 200,
+  "homeLinks": 0,
+  "discoveryLinks": 10,
+  "jobs": {
+    "text": "Fundraising Specialist - Fully Remote | Upto $120/hr\n\nMercor \u00b7 Multiple locations \u00b7 see role\n\n11h ago\nQueued\n\nAbout the job Mercor connects elite creative and technical talent with leading AI research labs. Headquartered in San Francisco, our investors include Benchmark, General Catalyst, Peter Thiel, Adam D'Angelo, Larry Summers, and Jack Dorsey.\n\nLow 32\nRemote\nUSD 80 - USD 120\nAfrica signal\nContract\nNew",
+    "style": [
+      [
+        "A",
+        "group block h-full w-full max-w-full overflow-hidden rounded-2xl border border-border/80 bg-card p-4 transition-colors hover:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5",
+        358,
+        248.5,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "16px",
+        "400",
+        "24px",
+        "lab(96.5044 -0.267208 -1.87215)",
+        "lab(4.42321 -0.178501 -1.59367)",
+        "1px solid oklab(0.259999 -0.00139176 -0.00787202 / 0.8)",
+        "16px",
+        "16px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "ARTICLE",
+        "flex flex-col gap-3.5",
+        324,
+        214.5,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "16px",
+        "400",
+        "24px",
+        "lab(96.5044 -0.267208 -1.87215)",
+        "rgba(0, 0, 0, 0)",
+        "0px solid lab(14.1316 -0.36554 -2.96236)",
+        "0px",
+        "0px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "14px"
+      ],
+      [
+        "IMG",
+        "object-cover",
+        38,
+        38,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "11px",
+        "500",
+        "16.5px",
+        "rgba(0, 0, 0, 0)",
+        "rgba(0, 0, 0, 0)",
+        "0px solid lab(14.1316 -0.36554 -2.96236)",
+        "0px",
+        "0px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "H3",
+        "text-base font-semibold leading-snug text-foreground",
+        182,
+        66,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "16px",
+        "600",
+        "22px",
+        "lab(96.5044 -0.267208 -1.87215)",
+        "rgba(0, 0, 0, 0)",
+        "0px solid lab(14.1316 -0.36554 -2.96236)",
+        "0px",
+        "0px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "P",
+        "mt-1 truncate text-sm text-muted-foreground",
+        182,
+        20,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "14px",
+        "400",
+        "20px",
+        "lab(59.3671 -0.503778 -3.72702)",
+        "rgba(0, 0, 0, 0)",
+        "0px solid lab(14.1316 -0.36554 -2.96236)",
+        "0px",
+        "0px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "SPAN",
+        "shrink-0 text-xs text-muted-foreground",
+        43,
+        16,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "12px",
+        "400",
+        "16px",
+        "lab(59.3671 -0.503778 -3.72702)",
+        "rgba(0, 0, 0, 0)",
+        "0px solid lab(14.1316 -0.36554 -2.96236)",
+        "0px",
+        "0px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "SPAN",
+        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium border-amber-500/30 bg-amber-500/10 text-amber-400",
+        78,
+        22.5,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "11px",
+        "500",
+        "16.5px",
+        "lab(80.1641 16.6016 99.2089)",
+        "oklab(0.769006 0.0640422 0.176756 / 0.1)",
+        "1px solid oklab(0.769006 0.0640422 0.176756 / 0.3)",
+        "3.35544e+07px",
+        "2px 8px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "4px"
+      ],
+      [
+        "P",
+        "line-clamp-2 text-sm leading-relaxed text-muted-foreground",
+        324,
+        45.5,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "14px",
+        "400",
+        "22.75px",
+        "lab(59.3671 -0.503778 -3.72702)",
+        "rgba(0, 0, 0, 0)",
+        "0px solid lab(14.1316 -0.36554 -2.96236)",
+        "0px",
+        "0px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "normal"
+      ],
+      [
+        "SPAN",
+        "inline-flex items-center gap-1 rounded-full border border-red-500/20 bg-red-500/10 px-2 py-0.5 text-[11px] text-red-300",
+        58,
+        22.5,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "11px",
+        "400",
+        "16.5px",
+        "lab(76.5514 36.422 15.5335)",
+        "oklab(0.637009 0.214185 0.101411 / 0.1)",
+        "1px solid oklab(0.637009 0.214185 0.101411 / 0.2)",
+        "3.35544e+07px",
+        "2px 8px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "4px"
+      ],
+      [
+        "SPAN",
+        "inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium leading-none border-border text-foreground/80 bg-secondary",
+        75,
+        18,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "11px",
+        "500",
+        "11px",
+        "oklab(0.969998 -0.000877649 -0.00490105 / 0.8)",
+        "lab(9.49083 -0.351779 -2.95578)",
+        "1px solid lab(14.1316 -0.36554 -2.96236)",
+        "8px",
+        "2px 8px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "4px"
+      ],
+      [
+        "SPAN",
+        "inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium leading-none border-border text-foreground/80 bg-secondary",
+        135,
+        18,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "11px",
+        "500",
+        "11px",
+        "oklab(0.969998 -0.000877649 -0.00490105 / 0.8)",
+        "lab(9.49083 -0.351779 -2.95578)",
+        "1px solid lab(14.1316 -0.36554 -2.96236)",
+        "8px",
+        "2px 8px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "4px"
+      ],
+      [
+        "SPAN",
+        "inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium leading-none border-accent/30 text-accent bg-accent/5",
+        104,
+        18,
+        "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+        "11px",
+        "500",
+        "11px",
+        "lab(86.3883 -63.5824 42.1245)",
+        "oklab(0.859997 -0.181857 0.105011 / 0.05)",
+        "1px solid oklab(0.859997 -0.181857 0.105011 / 0.3)",
+        "8px",
+        "2px 8px",
+        "none",
+        "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+        "4px"
+      ]
+    ],
+    "href": "/role/fundraising-specialist-fully-remote-upto-120-hr-mercor-africa",
+    "hover": [
+      "A",
+      "group block h-full w-full max-w-full overflow-hidden rounded-2xl border border-border/80 bg-card p-4 transition-colors hover:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5",
+      358,
+      248.5,
+      "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+      "16px",
+      "400",
+      "24px",
+      "lab(96.5044 -0.267208 -1.87215)",
+      "lab(4.42321 -0.178501 -1.59367)",
+      "1px solid oklab(0.259999 -0.00139176 -0.00787202 / 0.8)",
+      "16px",
+      "16px",
+      "none",
+      "oklab(0.859997 -0.181857 0.105011 / 0.5) none 0px",
+      "normal"
+    ],
+    "keyboardFocus": true,
+    "focus": [
+      "A",
+      "group block h-full w-full max-w-full overflow-hidden rounded-2xl border border-border/80 bg-card p-4 transition-colors hover:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5",
+      358,
+      248.5,
+      "Inter, \"Inter Fallback\", \"Inter Fallback\", ui-sans-serif, system-ui",
+      "16px",
+      "400",
+      "24px",
+      "lab(96.5044 -0.267208 -1.87215)",
+      "lab(4.42321 -0.178501 -1.59367)",
+      "1px solid oklab(0.259999 -0.00139176 -0.00787202 / 0.8)",
+      "16px",
+      "16px",
+      "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(86.3883 -63.5824 42.1245) 0px 0px 0px 2px, rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+      "lab(86.3883 -63.5824 42.1245) none 0px",
+      "normal"
+    ]
+  },
+  "role": {
+    "path": "/role/fundraising-specialist-fully-remote-upto-120-hr-mercor-africa",
+    "title": "Fundraising Specialist - Fully Remote | Upto $120/hr at Mercor (Remote, Open to Africa) \u00b7 Nexa",
+    "heading": [
+      "Fundraising Specialist - Fully Remote | Upto $120/hr"
+    ],
+    "content": "Nexa\nSign in\nJobs/data/Africa\n\nMercor\n\nFundraising Specialist - Fully Remote | Upto $120/hr\n\nRecently added\n\u00b7\nAfrica hiring signal \u00b7 confirm your country\n\u00b7\nApplication host: himalayas.app\n\nSearch listed locations\nRemote\nContract\nPosted 11 hours ago\nRemote\nUSD 80 - USD 120\nAfrica hiring signal\nContract\nTailor my CV to this role \u2192\nTrack on this device\nExplore employer \u2192\n\nScores summarize available signals, not a guarantee of legitimacy. Check the original listing for residency, time zone and work authorization requirements.\n\n32\n\nSCREENING SIGNALS\n\nLow Trust \u2022 Review\n\nListing signals 100 \u00b7 Opportunity evidence pending \u00b7 unified 32\n\nNo AI evidence yet. This score is based on listing signals, not independent employer verification.\n\nEmployer with logo \u2014 Listing includes company logo and uses official ATS source (himalayas), indicating legitimate employer presence.\nATS: himalayas \u2014 Listing from himalayas ATS. Feed is structured but less common than top-tier ATS.\nReturning employer \u2014 Mercor has posted before on Nexa (3 roles).\nInspect evidenc",
+    "canonical": "https://v0-nexaafrica.vercel.app/role/fundraising-specialist-fully-remote-upto-120-hr-mercor-africa",
+    "ld": 1,
+    "overflow": false
+  }
+}

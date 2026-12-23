@@ -24,6 +24,9 @@ END $$;
 \endif
 \ir ../../supabase/migrations/20261220000000_enforce_intelligence_contract.sql
 \ir ../../supabase/migrations/20261220000000_enforce_intelligence_contract.sql
+DO $$ BEGIN
+ IF (SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace AND relname IN ('job_evidence','job_scores','job_moderation','job_investigations') AND relrowsecurity AND relforcerowsecurity)<>4 THEN RAISE EXCEPTION 'Missing forced RLS after repeat application'; END IF;
+END $$;
 SET LOCAL ROLE service_role;
 INSERT INTO public.jobs(title) VALUES ('Synthetic');
 INSERT INTO public.job_evidence(job_id,evidence_type,evidence_data,verification_status) SELECT id,'ats_data','{}','pending' FROM public.jobs;

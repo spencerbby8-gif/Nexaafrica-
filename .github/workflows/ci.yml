@@ -2,9 +2,9 @@ name: CI
 
 on:
   pull_request:
-    branches: [main, arena/019f4801-freeborn, 'recovery/**']
+    branches: [main, arena/019f4801-freeborn, 'recovery/**', 'feat/truth-engine-staging-pilot', 'feat/nexa-product-discovery-workspace']
   push:
-    branches: [main, arena/019f4801-freeborn, 'recovery/**']
+    branches: [main, arena/019f4801-freeborn, 'recovery/**', 'feat/nexa-product-discovery-workspace']
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}

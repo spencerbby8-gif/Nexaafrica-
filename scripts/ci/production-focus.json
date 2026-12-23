@@ -1,0 +1,130 @@
+{
+  "engine": "17.6",
+  "functions": [
+    {
+      "name": "aggregate_company_intelligence",
+      "args": "",
+      "result": "TABLE(company text, total_jobs bigint, africa_eligible_jobs bigint, remote_jobs bigint, rejected_jobs bigint, dead_page_count bigint, verified_count bigint, africa_rate real, rejection_rate real, verification_rate real, trust_avg integer, hiring_velocity_30d bigint, salary_consistency real, duplicate_count bigint, avg_ai_confidence integer, scam_reports bigint, first_posted_at timestamp with time zone, last_posted_at timestamp with time zone, active_months bigint, distinct_months bigint, remote_friendliness real, africa_open_jobs bigint, africa_restricted_jobs bigint, africa_unknown_jobs bigint, africa_decided_jobs bigint, africa_open_of_decided real, africa_unknown_share real, flag_africa_rate real, remote_fully_jobs bigint, remote_onsite_hybrid_jobs bigint, remote_unknown_jobs bigint, remote_unknown_share real)",
+      "definition": "187b5e38272d22e10342ab76346f6921",
+      "body": "d12065dffbece497676f51975d2be394",
+      "acl": [
+        "=X/postgres",
+        "anon=X/postgres",
+        "authenticated=X/postgres",
+        "postgres=X/postgres",
+        "service_role=X/postgres"
+      ],
+      "owner": "postgres"
+    },
+    {
+      "name": "refresh_company_intelligence",
+      "args": "",
+      "result": "integer",
+      "definition": "bb02c88abf3863c94d6ba73faeb5d046",
+      "body": "f1fdd2be00318a2411f07773cbc668ac",
+      "acl": [
+        "=X/postgres",
+        "anon=X/postgres",
+        "authenticated=X/postgres",
+        "postgres=X/postgres",
+        "service_role=X/postgres"
+      ],
+      "owner": "postgres"
+    }
+  ],
+  "objects": [
+    {
+      "name": "job_evidence",
+      "relkind": "r",
+      "rls": false,
+      "force": false,
+      "options": null,
+      "acl": [
+        "anon=arwdDxtm/postgres",
+        "authenticated=arwdDxtm/postgres",
+        "postgres=arwdDxtm/postgres",
+        "service_role=arwdDxtm/postgres"
+      ],
+      "owner": "postgres"
+    },
+    {
+      "name": "job_intelligence_summary",
+      "relkind": "v",
+      "rls": false,
+      "force": false,
+      "options": null,
+      "acl": [
+        "anon=arwdDxtm/postgres",
+        "authenticated=arwdDxtm/postgres",
+        "postgres=arwdDxtm/postgres",
+        "service_role=arwdDxtm/postgres"
+      ],
+      "owner": "postgres"
+    },
+    {
+      "name": "job_investigations",
+      "relkind": "r",
+      "rls": false,
+      "force": false,
+      "options": null,
+      "acl": [
+        "anon=arwdDxtm/postgres",
+        "authenticated=arwdDxtm/postgres",
+        "postgres=arwdDxtm/postgres",
+        "service_role=arwdDxtm/postgres"
+      ],
+      "owner": "postgres"
+    },
+    {
+      "name": "job_moderation",
+      "relkind": "r",
+      "rls": false,
+      "force": false,
+      "options": null,
+      "acl": [
+        "anon=arwdDxtm/postgres",
+        "authenticated=arwdDxtm/postgres",
+        "postgres=arwdDxtm/postgres",
+        "service_role=arwdDxtm/postgres"
+      ],
+      "owner": "postgres"
+    },
+    {
+      "name": "job_scores",
+      "relkind": "r",
+      "rls": false,
+      "force": false,
+      "options": null,
+      "acl": [
+        "anon=arwdDxtm/postgres",
+        "authenticated=arwdDxtm/postgres",
+        "postgres=arwdDxtm/postgres",
+        "service_role=arwdDxtm/postgres"
+      ],
+      "owner": "postgres"
+    }
+  ],
+  "policies": [],
+  "columns": [
+    {
+      "table_name": "ai_pilot_runs",
+      "column_name": "job_ids",
+      "udt_name": "_uuid"
+    },
+    {
+      "table_name": "jobs",
+      "column_name": "salary_max",
+      "udt_name": "numeric"
+    },
+    {
+      "table_name": "jobs",
+      "column_name": "salary_min",
+      "udt_name": "numeric"
+    },
+    {
+      "table_name": "source_intelligence",
+      "column_name": "ai_agreement",
+      "udt_name": "float4"
+    }
+  ]
+}

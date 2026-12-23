@@ -1,0 +1,12 @@
+name = "nexa-recovery-clock-staging"
+main = "clock.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+# Temporary, one-shot drill only. Deploy with --var PILOT:<uuid> --var UNTIL:<epoch-ms>.
+# Remove the worker after evidence capture. No database or model credentials.
+[triggers]
+crons = ["* * * * *"]
+[[r2_buckets]]
+binding = "TICKETS"
+bucket_name = "nexa-dev-objects"

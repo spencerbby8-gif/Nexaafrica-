@@ -40,9 +40,9 @@ export function VerificationTimeline({
   const verified = isVerifiedIntelligence(intelligence)
   steps.push({
     icon: ShieldCheck,
-    label: verified ? 'Nexa Intelligence verified' : 'Pending verification',
+    label: verified ? 'Nexa Intelligence assessment' : 'No qualifying assessment',
     time: intelligence?.last_verified_at || null,
-    detail: verified ? `${intelligence!.evidence_provenance || 'page'} evidence` : 'In queue for AI analysis',
+    detail: verified ? `${intelligence!.evidence_provenance || 'Unspecified'} evidence` : 'Independent verification unknown',
     done: !!verified,
     tone: verified ? 'positive' : 'caution',
   })
@@ -54,9 +54,9 @@ export function VerificationTimeline({
       icon: Globe,
       label: 'Source page checked',
       time: intelligence.page_checked_at,
-      detail: status === 200 ? 'Page is live' : (status != null && status >= 400) ? `Page returned ${status}` : (status != null) ? `Status ${status}` : 'Page unreachable',
+      detail: status === 200 ? 'HTTP 200 · opening not confirmed' : (status != null && status >= 400) ? `Page returned ${status}` : (status != null) ? `Status ${status}` : 'Page unreachable',
       done: true,
-      tone: status === 200 ? 'positive' : 'caution',
+      tone: status === 200 ? 'neutral' : 'caution',
     })
   }
 

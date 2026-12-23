@@ -1,3 +1,4 @@
+import { getCommitSha } from '@/lib/nexa-build-info'
 import {researchExcerptPacket} from './excerpts'
 import {synthesizeResearch} from './synthesis'
 import 'server-only'
@@ -13,7 +14,7 @@ export async function investigateCompany(input:unknown){
  if(!run||run.status!=='active'||!run.job_ids.includes(request.job_id))throw new Error('Job outside authorized pilot')
  const {data:job}=await sb.from('jobs').select('id,company,title,description_md,apply_url,location,country,eligibility,is_open_to_africa').eq('id',request.job_id).single()
  if(!job)throw new Error('Job not found')
- const scope={code_commit:process.env.VERCEL_GIT_COMMIT_SHA||null,operator_guidance:request.operator_guidance||null,search_queries:request.search_queries,excluded_matches:request.excluded_matches,method:'Curated public-source investigation; source discovery performed by an operator, retrieval and model synthesis executed by Nexa',exhaustive:false,job_snapshot:{...job,description_hash:createHash('sha256').update(job.description_md).digest('hex')}}
+ const scope={code_commit:getCommitSha()||null,operator_guidance:request.operator_guidance||null,search_queries:request.search_queries,excluded_matches:request.excluded_matches,method:'Curated public-source investigation; source discovery performed by an operator, retrieval and model synthesis executed by Nexa',exhaustive:false,job_snapshot:{...job,description_hash:createHash('sha256').update(job.description_md).digest('hex')}}
  const {data:investigation,error}=await sb.from('company_investigations').insert({job_id:job.id,run_id:run.id,company:job.company,scope}).select('id').single()
  if(error||!investigation)throw new Error('Could not create investigation')
  try {

@@ -1,3 +1,5 @@
+import { verifyReceiptObject } from "../persistence/receipt-object";
+import { pageWriteBudget, redirectTarget, resumePage, retryDelay } from '../ingest/continuation';
 import { resolveLimits as runtimeLimits } from "../lib/config";
 // B1 Shadow Ingest Workflow.
 //
@@ -46,6 +48,7 @@ import { buildJobSlug } from "../ingest/slug";
 import { resolveSourceEntry } from "../ingest/sources-registry";
 import { reconcile } from "../persistence/reconcile";
 import { createPersistenceSink } from "../persistence/sink";
+import { initialReceipts, type Receipt } from "../persistence/supabase";
 import type { SliceDbCounters } from "../types";
 import { makeLogger } from "../lib/log";
 import { validatePreConvertedRecord, extractPreSplitItem } from "../ingest/pre-split-validate";
@@ -159,13 +162,34 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     // In preSplit mode the Worker never makes a feed HTTP request — the raw
     // payload was uploaded to R2 by an offline script — so externalSubrequests
     // is 0 and the 50-external-subrequest guard is not consumed.
-    if (!params.preSplit) {
+    if (!params.preSplit && !params.continueFrom) {
       assertExternalBudget(budget, limits, allUrls.length);
       budget.externalSubrequests += allUrls.length;
     }
 
     const fetchStepStart = Date.now();
     const fetchResult = await step.do("fetch-feed", retry, async () => {
+      if (params.continueFrom) {
+        const parent=params.continueFrom;
+        if(params.preSplit || !/^[a-zA-Z0-9_-]{1,100}$/.test(parent) || parent===instanceId || params.boardSlug || params.companyName || params.wwrCategory) throw new Error('Invalid continuation request');
+        const previous=await env.NEXA_OBJECTS!.get(`${SHADOW_PREFIX}/${entry.source}/${parent}/summary.json`);
+        if(!previous)throw new Error('Parent summary unavailable');
+        const page=resumePage(JSON.parse(await previous.text()),entry.source,parent,Date.now());
+        cfSubrequestsPhysical++;
+        return {...page,feedKind:entry.feedKind,buildId:env.BUILD_ID??'unknown',cfSubrequests:1,redirects:0};
+      }
+      let redirects=0;
+      const fetchedAt=Date.now();
+      async function fetchPage(url:string,init:RequestInit){
+        for(let hops=0;;hops++){
+          const response=await fetch(url,{...init,redirect:'manual',signal:AbortSignal.timeout(15000)});
+          if(![301,302,303,307,308].includes(response.status))return response;
+          await response.body?.cancel();
+          if(hops>=2)throw new Error('Feed redirect ceiling');
+          url=redirectTarget(url,response.headers.get('Location'));
+          assertExternalBudget(budget,limits,++redirects);
+        }
+      }
       if (params.preSplit) {
         // Pre-split mode: the raw payload has already been split into individual
         // item JSON files in R2 by an offline script. Read the manifest instead
@@ -192,19 +216,23 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
           initialCursor: -1,
           preSplit: true as const,
           preSplitItemCount: manifest.itemCount,
-          cfSubrequests: 1,
+          cfSubrequests: 1, redirects, fetchedAt,
         };
       }
 
       if (allUrls.length === 1) {
         // Single-page feed — store raw payload as-is.
-        const res = await fetch(allUrls[0], {
+        const res = await fetchPage(allUrls[0], {
           redirect: "manual",
           headers: {
             Accept: entry.feedKind === "json" ? "application/json" : "application/rss+xml, application/xml",
             "User-Agent": "Nexa Africa Job Aggregator (shadow-ingest)",
           },
         });
+        if (res.status===429 && retryDelay(res.headers.get('Retry-After'),Date.now())>60000) {
+          return {stop:`Rate limited: defer source for ${retryDelay(res.headers.get('Retry-After'),Date.now())}ms`};
+        }
+        if (res.status>=400 && res.status<500 && ![408,429].includes(res.status)) return {stop:`Permanent feed failure: HTTP ${res.status}`};
         if (!res.ok) {
           throw new Error(`fetch ${entry.source} → ${res.status} ${res.statusText}`);
         }
@@ -234,7 +262,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
           buildId: env.BUILD_ID ?? "unknown",
           feedKind: entry.feedKind,
           initialCursor,
-          cfSubrequests: 1,
+          cfSubrequests: 1, redirects, fetchedAt,
         };
       }
 
@@ -244,13 +272,17 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       const DECODER = new TextDecoder("utf-8");
       const allItems: unknown[] = [];
       for (const url of allUrls) {
-        const res = await fetch(url, {
+        const res = await fetchPage(url, {
           redirect: "manual",
           headers: {
             Accept: "application/json",
             "User-Agent": "Nexa Africa Job Aggregator (shadow-ingest)",
           },
         });
+        if (res.status===429 && retryDelay(res.headers.get('Retry-After'),Date.now())>60000) {
+          return {stop:`Rate limited: defer source for ${retryDelay(res.headers.get('Retry-After'),Date.now())}ms`};
+        }
+        if (res.status>=400 && res.status<500 && ![408,429].includes(res.status)) return {stop:`Permanent feed failure: HTTP ${res.status}`};
         if (!res.ok) {
           throw new Error(`fetch ${entry.source} page → ${res.status} ${res.statusText}`);
         }
@@ -285,9 +317,11 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
         buildId: env.BUILD_ID ?? "unknown",
         feedKind: entry.feedKind,
         initialCursor: 1,
-        cfSubrequests: 1,
+        cfSubrequests: 1, redirects, fetchedAt,
       };
     });
+    if ('stop' in fetchResult) throw new Error(fetchResult.stop);
+    budget.externalSubrequests += fetchResult.redirects ?? 0;
     cfSubrequestsTotal += fetchResult.cfSubrequests;
     maxCfSubrequestsPerStep = Math.max(maxCfSubrequestsPerStep, fetchResult.cfSubrequests);
     stepTimings.push({ name: "fetch-feed", wallMs: Date.now() - fetchStepStart });
@@ -306,6 +340,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     let totalItems = 0;
     let totalScannedBytes = 0;
     let sliceCount = 0;
+    let receiptSteps = 0;
     // Records accepted so far, used to enforce maxRecordsPerSource across slices.
     let acceptedRecords = 0;
     let truncatedByRecordCap = false;
@@ -314,7 +349,9 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     // Supabase persistence (Stage 3). Disabled unless PERSIST_TO_SUPABASE is on and
     // both secrets are bound; then the run is R2-only exactly as before, so the
     // integration is reversible without a redeploy.
-    const sink = createPersistenceSink(env, entry, (msg, extra) =>
+    const writeBudget = pageWriteBudget(budget.externalSubrequests, env.INGEST_DB_MAX_REQUESTS);
+    let pausedForRequestBudget = false;
+    const sink = createPersistenceSink({ ...env, INGEST_DB_MAX_REQUESTS: String(writeBudget) }, entry, (msg, extra) =>
       logger.warn(msg, { instanceId, ...extra }),
     );
     // Persistence happens INSIDE the slice step. On a resumed instance the loop
@@ -334,16 +371,18 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
     /** Persist one slice's accepted items; merged into the step result. */
     async function persistSlice(
       items: ShadowJobResult[],
-    ): Promise<{ dbRequests?: number; db?: SliceDbCounters }> {
+    ): Promise<{ receipts?: Receipt[]; dbRequests?: number; db?: SliceDbCounters }> {
       // Keep collecting R2 evidence, but never issue more data writes after an
       // ambiguous outcome. The final audit is still attempted separately.
-      if (!sink.enabled || items.length === 0 || dbTotals.error !== null) return {};
+      if (!sink.enabled || items.length === 0) return {};
+      const receipts = initialReceipts(items);
+      if (dbTotals.error !== null) return { receipts };
       // The client enforces the configured ceiling and returns zero new counts
       // when exhausted. Never add accumulated totals back into themselves.
       sink.restoreRequests(dbRequests);
-      const r = await sink.persist(items);
+      const r = await sink.persist(items, receipts);
       return {
-        dbRequests: r.requests,
+        receipts, dbRequests: r.requests,
         db: {
           duplicates: r.dedupedInBatch,
           persisted: r.persisted,
@@ -367,7 +406,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       const sliceStepName = `scan-slice-${sliceCount}`;
       const sliceStepStart = Date.now();
 
-      const sliceResult: ShadowSliceResult = await step.do(
+      const sliceResult: ShadowSliceResult & { receipts?: Receipt[]; excluded?: {offset:number;reason:string}[] } = await step.do(
         sliceStepName,
         retry,
         async () => {
@@ -495,6 +534,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
           let nextCursor = scanResult.next;
           let done = scanResult.done;
 
+          const excluded:{offset:number;reason:string}[]=[];
           for (let i = 0; i < scanResult.items.length; i++) {
             const span = scanResult.items[i];
             const itemBytesRaw = span.end - span.start;
@@ -506,6 +546,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
             // from the correct position. For JSON, span.start is already the
             // "{" position.
             if (
+              acceptedRecords + items.length >= limits.maxRecordsPerSource ||
               items.length >= limits.maxItemsPerSlice ||
               (items.length > 0 && cpuUsed + itemCpu > limits.cpuBudgetMs)
             ) {
@@ -520,7 +561,11 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
             );
             let job: NormalizedJob | null;
             if (fetchResult.feedKind === "json") {
-              job = mapRawItem(entry.source, JSON.parse(rawText), mapperCtx);
+              let raw:unknown;
+              try { raw=JSON.parse(rawText); } catch {
+                excluded.push({offset:span.start,reason:'malformed_json'});cpuUsed+=itemCpu;continue;
+              }
+              job = mapRawItem(entry.source, raw, mapperCtx);
             } else {
               job = mapRawItem(entry.source, rawText, mapperCtx);
             }
@@ -531,6 +576,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
               itemBytes += job.description_md.length;
               cpuUsed += itemCpu;
             } else {
+              excluded.push({offset:span.start,reason:'adapter_filtered'});
               // Item was filtered by the adapter (e.g. description < 60 chars).
               // Still count the CPU so the budget reflects actual work.
               cpuUsed += itemCpu;
@@ -540,10 +586,9 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
           // If we processed all items in the window but the scanner says done,
           // the done flag is already set. If we stopped early, done is false.
           // If the scanner returned 0 items and next == cursor (window too small
-          // for any item), slide forward to make progress.
-          if (scanResult.items.length === 0 && scanResult.next <= cursor) {
-            nextCursor = cursor + 1;
-            done = false;
+          // for any item), never skip a byte into the middle of an input.
+          if (!done && nextCursor <= cursor) {
+            throw new Error('Feed scan stalled: use a larger window or pre-split this source');
           }
 
           // Enforce maxRecordsPerSource BEFORE the write. Reaching the cap ends
@@ -569,7 +614,7 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
 
           // CF subrequests = 1 raw window read + slice write (counted after step success).
           return {
-            nextCursor,
+            nextCursor, excluded,
             done: done || capDone,
             scannedBytes: scanResult.scannedBytes,
             itemCount: writeItems.length,
@@ -580,6 +625,19 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
           };
         },
       );
+      const receipts = sliceResult.receipts;
+      if (receipts?.length || sliceResult.excluded?.length) {
+        // A failed receipt write retries separately, never reissuing database mutations.
+        await step.do(`receipts-${sliceCount}`,retry,async()=>{
+          const key = `${SHADOW_PREFIX}/${entry.source}/${instanceId}/receipts-${sliceCount}.json`;
+          const body = JSON.stringify({ instanceId, source: entry.source, slice: sliceCount, receipts: receipts ?? [], excluded: sliceResult.excluded ?? [] });
+          await verifyReceiptObject(env.NEXA_OBJECTS!, key, body, () => { cfSubrequestsPhysical++; });
+          return true;
+        });
+        receiptSteps++;
+        cfSubrequestsTotal += 2;
+        maxCfSubrequestsPerStep = Math.max(maxCfSubrequestsPerStep, 2);
+      }
       cfSubrequestsTotal += sliceResult.cfSubrequests;
       maxCfSubrequestsPerStep = Math.max(maxCfSubrequestsPerStep, sliceResult.cfSubrequests);
       stepTimings.push({ name: sliceStepName, wallMs: Date.now() - sliceStepStart });
@@ -611,6 +669,13 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       });
 
       if (sliceResult.done) break;
+      // Normal slice: two lookups, job write, ID lookup, queue and material
+      // change. Stop before starting another slice without headroom. The
+      // REST client independently enforces the ceiling on conflict retries.
+      if (sink.enabled && !preSplit && !dbTotals.error && dbRequests + 8 > writeBudget) {
+        pausedForRequestBudget = true;
+        break;
+      }
     }
 
     // ── Final step: write-summary ──────────────────────────────
@@ -629,9 +694,13 @@ export class ShadowIngestWorkflow extends WorkflowEntrypoint<Env, ShadowIngestPa
       totalItems,
       recordsCap: limits.maxRecordsPerSource,
       truncatedByRecordCap,
+      pausedForRequestBudget,
+      ...(!preSplit && (truncatedByRecordCap || pausedForRequestBudget) && cursor<fetchResult.byteLength && fetchResult.fetchedAt ? {
+        continuation:{cursor,bytes:fetchResult.byteLength,fetchedAt:fetchResult.fetchedAt},
+      }:{}),
       totalScannedBytes,
       sliceCount,
-      totalSteps: sliceCount + 2, // fetch + slices + summary
+      totalSteps: sliceCount + receiptSteps + 2, // fetch + slices + summary
       externalSubrequests: budget.externalSubrequests,
       cfSubrequests: summaryCfSubrequests,
       cfSubrequestsPhysical: cfSubrequestsPhysical + 1,

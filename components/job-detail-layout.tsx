@@ -1,3 +1,9 @@
+import { countryRequirement } from '@/lib/eligibility-evidence'
+import { displayRange } from '@/lib/jobs/listing-labels'
+import { TrackRole } from '@/components/workspace'
+import { publication, observationLabel } from '@/lib/jobs/dates'
+import { LocationList } from '@/components/location-list'
+import { companyToSlug } from '@/lib/companies'
 import Link from 'next/link'
 import { Building2, Clock, Globe, MapPin, ShieldCheck } from 'lucide-react'
 import { TrustBadge } from '@/components/trust-badge'
@@ -11,7 +17,7 @@ import { EvidencePanel } from '@/components/evidence-panel'
 import { TrustCard } from '@/components/trust/trust-card'
 import { ReportButton } from '@/components/trust/report-button'
 import { calculateTrustScore, unifiedTrustScore, unifiedCapNote } from '@/lib/trust/engine'
-import { employmentLabel, isFresh, postedLabel } from '@/lib/format'
+import { employmentLabel, isFresh } from '@/lib/format'
 import { cleanDescription, getCleanMarkdownForRender } from '@/lib/cleanDescription'
 import type { Job } from '@/lib/types'
 import { OpportunityIntelligencePanel } from '@/components/opportunity-intelligence'
@@ -169,16 +175,23 @@ export function JobDetailLayout({ companyJobCount,
   companyIntel?: Record<string, any> | null
   sourceIntel?: Record<string, any> | null
 }) {
+  let destination = ''
+  try {
+    const url = new URL(job.apply_url || '')
+    if (['http:', 'https:'].includes(url.protocol)) destination = url.hostname
+  } catch { /* Missing destination is not proof of verification. */ }
   const employment = employmentLabel(job.employment_type)
   // Freshness + posted label derive from the real provider posting date.
-  const fresh = isFresh(job.posted_at, 7)
+  const posted = publication(job)
+  const fresh = posted && isFresh(posted, 7)
   // Honest, tier-aware eligibility wording. 'explicit' = confidently welcomed;
   // 'likely' = global-remote with no restriction (hedged, not a promise).
-  const eligibilityLine =
+  const national = countryRequirement(job.description_md || '')
+  const eligibilityLine = national ? `Location requirement: ${national}` :
     job.eligibility === 'explicit'
-      ? 'Open to remote applicants in Africa'
+      ? 'Africa hiring signal · confirm your country'
       : job.eligibility === 'likely'
-        ? 'Global remote — likely open to Africa'
+        ? 'Likely open to Africa · confirm restrictions'
         : null
 
   return (
@@ -231,7 +244,7 @@ export function JobDetailLayout({ companyJobCount,
                   {'\u00b7'}
                 </span>
               )}
-              <span>External application verified</span>
+              <span>{destination ? `Application host: ${destination}` : 'Application host unknown'}</span>
             </p>
           </div>
         </div>
@@ -239,7 +252,7 @@ export function JobDetailLayout({ companyJobCount,
         <ul className="grid grid-cols-1 gap-2 text-sm text-muted-foreground sm:grid-cols-2">
           <li className="flex items-center gap-2">
             <MapPin className="h-3.5 w-3.5" aria-hidden />
-            {job.location ?? job.country}
+            <LocationList text={job.location || job.country || ''} />
           </li>
           <li className="flex items-center gap-2">
             <Globe className="h-3.5 w-3.5" aria-hidden />
@@ -250,36 +263,43 @@ export function JobDetailLayout({ companyJobCount,
               const aiRemote = (aiIntelligence as any)?.remote_eligibility
               if (aiRemote === 'onsite') return 'On-site'
               if (aiRemote === 'hybrid') return 'Hybrid'
-              if (aiRemote === 'fully_remote') return 'Remote worldwide'
-              return job.is_remote ? 'Remote worldwide' : 'On-site'
+              if (aiRemote === 'fully_remote') return 'Remote'
+              return job.is_remote ? 'Remote' : 'On-site'
             })()}
           </li>
           <li className="flex items-center gap-2">
             <Building2 className="h-3.5 w-3.5" aria-hidden />
-            {employment || 'Employment type not stated'}
+            {job.contract_conflict ? 'Employment type unclear: feed says full-time; description says contract' : employment || 'Employment type not stated'}
           </li>
           <li className="flex items-center gap-2">
             <Clock className="h-3.5 w-3.5" aria-hidden />
-            {postedLabel(job.posted_at)}
+            {posted ? `Posted ${posted.slice(0,10)}` : 'Original posting date unknown'}
+          </li>
+          <li>{job.source || 'Source unknown'} · {observationLabel(job.last_seen_at)}</li>
+          {job.materially_changed_at && <li>Content updated {job.materially_changed_at.slice(0,10)}</li>}
+          {job.expires_at && <li>Source deadline {job.expires_at.slice(0,10)}</li>}
+          <li>Confirm current availability at the application destination.
           </li>
           {((aiIntelligence as any)?.country_restrictions?.length ?? 0) > 0 && (
             <li className="flex items-center gap-2">
               <MapPin className="h-3.5 w-3.5" aria-hidden />
-              <span>Open in: {((aiIntelligence as any).country_restrictions as string[]).join(', ')}</span>
+              <span>Country restrictions to check: {((aiIntelligence as any).country_restrictions as string[]).join(', ')}</span>
             </li>
           )}
         </ul>
 
         <div className="flex flex-wrap items-center gap-1.5">
           {job.is_remote && <TrustBadge variant="remote" />}
-          {job.salary_range && <TrustBadge variant="usd" label={job.salary_range} />}
+          {job.salary_range && <TrustBadge variant="usd" label={displayRange(job.salary_range) || job.salary_range} />}
           {(() => {
             const aiElig = (aiIntelligence as any)?.africa_eligibility
             const effective = resolveAfricaEligibility(aiElig, job.eligibility)
             // [REGION-LOCK] Jobs the system marks as not-open-to-Africa never
             // display an open-to-Africa badge, even if AI found Africa language.
+            const lock = countryRequirement(job.description_md || '')
+            if (lock) return <span className="text-xs font-medium">Location requirement: {lock}</span>
             if (job.is_open_to_africa === false) return null
-            if (effective === 'explicit') return <TrustBadge variant="verified" label="Open to Africa" />
+            if (effective === 'explicit') return <TrustBadge variant="verified" label="Africa hiring signal" />
             if (effective === 'likely') return <TrustBadge variant="verified" label="Likely open to Africa" />
             return null
           })()}
@@ -310,9 +330,15 @@ export function JobDetailLayout({ companyJobCount,
           </div>
           <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <ShieldCheck className="h-3.5 w-3.5 text-foreground/55" aria-hidden />
-            Free to apply. You go directly to {job.company}. Nexa never asks for fees.
+            External application. Check the recipient before sharing personal data.
           </p>
         </div>
+        <div className="flex flex-wrap items-center justify-between gap-x-3 border-t pt-2">
+          <Link className="nx-link" href={`/onboarding?reupload=1&role=${encodeURIComponent(job.slug)}`}>Tailor my CV to this role →</Link>
+          <TrackRole slug={job.slug} title={job.title} company={job.company}/>
+          {companyToSlug(job.company) && <Link className="nx-link" href={`/companies/${companyToSlug(job.company)}`}>Explore employer →</Link>}
+        </div>
+        <p className="text-sm text-muted-foreground">Scores summarize available signals, not a guarantee of legitimacy. Check the original listing for residency, time zone and work authorization requirements.</p>
       </header>
 
       {/* Trust Intelligence Engine — core trust layer, visible, evidence-based */}
@@ -358,7 +384,7 @@ export function JobDetailLayout({ companyJobCount,
             // [V1-HONESTY] No AI evidence -> say so explicitly instead of a
             // bare low score with no reason (2026-08-12 deep audit F6).
             if (!capNote && aiConf == null && trust.score < 60) {
-              capNote = 'No AI evidence yet — this score reflects listing legitimacy only. Nexa Intelligence will verify the role.'
+              capNote = 'No AI evidence yet. This score is based on listing signals, not independent employer verification.'
             }
             return (
               <>
@@ -388,7 +414,7 @@ export function JobDetailLayout({ companyJobCount,
           const evState = (job as any).evidence_state ?? null
           if (!evState) return null
           const tone = evState === 'blocked' ? 'text-red-400' : evState === 'verified' || evState === 'fetched' ? 'text-green-400' : evState === 'failed' ? 'text-red-400' : 'text-amber-400'
-          const label = evState === 'blocked' ? 'Page blocked — evidence unavailable, retrying later' : `Evidence: ${evState}`
+          const label = evState === 'blocked' ? 'Page inaccessible — availability unknown' : `Evidence: ${evState}`
           return (
             <div className="mt-1 text-[11px]">
               <span className="font-medium text-foreground/70">Crawler:</span>{' '}
@@ -440,9 +466,7 @@ export function JobDetailLayout({ companyJobCount,
         <div className="mt-4 flex items-start gap-4">
           <CompanyAvatar name={job.company} src={job.company_logo} size={44} />
           <p className="text-[15px] leading-relaxed text-foreground/85">
-            {job.company} is hiring for this role and reviews applicants directly.
-            Apply through the company link. Nexa does not handle applications or
-            charge fees.
+            The listing names {job.company}. Confirm the hiring entity and application channel independently. Nexa does not process applications or charge fees.
           </p>
         </div>
         <div className="mt-5 flex flex-wrap gap-2">
@@ -463,7 +487,7 @@ export function JobDetailLayout({ companyJobCount,
               href="/jobs?africa=1"
               className="rounded-md border border-border/70 bg-secondary px-3 py-1.5 text-xs text-foreground/80 transition-colors hover:border-foreground/30 hover:text-foreground"
             >
-              Roles open to African applicants
+              Roles with Africa hiring signals
             </Link>
           )}
         </div>
@@ -522,14 +546,14 @@ export function JobDetailLayout({ companyJobCount,
                   // [REGION-LOCK] Share text must never claim open-to-Africa
                   // for listings the system marks as not open to Africa.
                   if (job.is_open_to_africa === false) return job.country
-                  return effective === 'explicit' || effective === 'likely' ? 'Open to Africa' : job.country
+                  return effective === 'explicit' || effective === 'likely' ? 'Check country eligibility' : job.country
                 })(),
                 job.salary_range,
               ]
                 .filter(Boolean)
                 .join(' · '),
               '',
-              'Verified on Nexa — direct apply, no recruiter spam.',
+              'Listed on Nexa — check the original requirements.',
             ]
               .filter((l) => l !== null)
               .join('\n')}
@@ -541,7 +565,7 @@ export function JobDetailLayout({ companyJobCount,
         jobId={job.id}
         slug={job.slug}
         company={job.company}
-        openToAfrica={job.is_open_to_africa}
+        openToAfrica={job.is_open_to_africa && !national}
       />
 
       {/* Sticky mobile apply CTA */}
@@ -572,7 +596,7 @@ export function JobDetailLayout({ companyJobCount,
         </div>
         <p className="mt-1.5 inline-flex w-full items-center justify-center gap-1.5 text-center text-[11px] text-muted-foreground">
           <ShieldCheck className="h-3 w-3 text-foreground/50" aria-hidden />
-          Free to apply. You go directly to {job.company}.
+          External application · Nexa charges no fees.
         </p>
       </div>
     </div>

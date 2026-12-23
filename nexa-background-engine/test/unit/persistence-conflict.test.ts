@@ -22,7 +22,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
-  persistJobs,
+  initialReceipts, persistJobs,
   type PersistJobInput,
   type RestClient,
 } from "../../src/persistence/supabase";
@@ -222,4 +222,38 @@ describe("persistJobs conflict handling", () => {
       persistJobs(c2, "greenhouse:cloudflare", inputs, { batchSize: 8 }),
     ).rejects.toThrow(/budget/);
   });
+});
+
+
+describe("acknowledged writes survive follow-on failure", () => {
+  it("preserves the first chunk and duplicate without claiming the interrupted second chunk", async () => {
+    const { client } = conflictClient({ poison: [], maxRequests: 3 });
+    await expect(persistJobs(client, "greenhouse:cloudflare", [input(1), input(1), input(2)], { batchSize: 1 }))
+      .rejects.toMatchObject({ name: "PartialPersistenceError", acknowledged: {
+        inserted: 1, persisted: 1, dedupedInBatch: 1, rejected: 0, enqueued: 0,
+      } });
+  });
+
+  it("counts only acknowledged queue batches", async () => {
+    const { client } = conflictClient({ poison: [], maxRequests: 6 });
+    await expect(persistJobs(client, "greenhouse:cloudflare", [input(1), input(2)], { batchSize: 1 }))
+      .rejects.toMatchObject({ acknowledged: { persisted: 2, enqueued: 1, rejected: 0 } });
+  });
+
+  it("does not double count a missing queue ID as a rejected job", async () => {
+    const { client } = conflictClient({ poison: [] });
+    const missing: RestClient = { ...client, async select() { return []; } };
+    await expect(persistJobs(missing, "greenhouse:cloudflare", [input(1)]))
+      .rejects.toMatchObject({ acknowledged: { persisted: 1, enqueued: 0, rejected: 0 } });
+  });
+});
+
+it('keeps an ordered identity receipt for duplicates, confirmed and rejected inputs',async()=>{
+  const inputs=[input(1),input(1),input(2)];
+  const receipts=initialReceipts(inputs);
+  const {client}=conflictClient({poison:['g-2']});
+  await persistJobs(client,'greenhouse:cloudflare',inputs,{receipts});
+  expect(receipts.map(r=>r.state)).toEqual(['duplicate','read_back','conflict']);
+  expect(receipts[1].queueSubmitted).toBe(true);
+  expect(receipts[1].jobId).toBeTruthy();
 });

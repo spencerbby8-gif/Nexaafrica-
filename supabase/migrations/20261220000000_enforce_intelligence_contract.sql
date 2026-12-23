@@ -21,6 +21,7 @@ BEGIN
       ALTER VIEW public.job_intelligence_summary SET (security_invoker=true);
     ELSE
       EXECUTE format('ALTER TABLE %s ENABLE ROW LEVEL SECURITY',obj);
+      EXECUTE format('ALTER TABLE %s FORCE ROW LEVEL SECURITY',obj);
     END IF;
     EXECUTE format('REVOKE ALL PRIVILEGES ON TABLE %s FROM PUBLIC,anon,authenticated,service_role',obj);
     IF summary THEN
@@ -39,7 +40,7 @@ BEGIN
        (summary AND has_table_privilege('service_role',obj,'INSERT,UPDATE,DELETE')) THEN
       RAISE EXCEPTION 'Service permissions do not match contract on %',obj;
     END IF;
-    IF NOT EXISTS (SELECT FROM pg_catalog.pg_class WHERE oid=obj AND CASE WHEN summary THEN 'security_invoker=true'=ANY(reloptions) ELSE relrowsecurity END) THEN
+    IF NOT EXISTS (SELECT FROM pg_catalog.pg_class WHERE oid=obj AND CASE WHEN summary THEN 'security_invoker=true'=ANY(reloptions) ELSE relrowsecurity AND relforcerowsecurity END) THEN
       RAISE EXCEPTION 'Catalog postcondition failed on %',obj;
     END IF;
   END LOOP;

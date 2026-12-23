@@ -3,7 +3,7 @@ export interface AuditLog {
   decision: string
   evidence: string[]
   model: string
-  confidence: number
+  confidence: number | null
   action: string
   timestamp: string
   jobId?: string
@@ -22,24 +22,17 @@ export async function logAudit(entry: Omit<AuditLog, "timestamp" | "version"> & 
     version: 1,
   }
 
-  // In production, insert into trust_audit_log or ai_audit_log table
-  // For foundation, log to console + attempt DB insert if table exists
-  console.log(`[AI AUDIT] ${log.decision} | model=${log.model} confidence=${log.confidence} action=${log.action} job=${log.jobId || "n/a"}`)
-
+  // A transport result isn't a moderation decision. Do not retain prompts, CVs or model output.
+  if (!log.jobId) return log
   try {
-    // Dynamic import to avoid circular
-    const { createServiceClient } = await import("@/lib/supabase/service")
-    const supabase = createServiceClient()
-    await supabase.from("trust_audit_log").insert({
-      job_id: log.jobId || null,
-      action: log.action as any,
-      old_score: null,
-      new_score: null,
-      reason: `${log.decision} | evidence: ${log.evidence.join("; ").slice(0,500)}`,
+    const { createServiceClient } = await import('@/lib/supabase/service')
+    const {error}=await createServiceClient().from('ai_pipeline_trace').insert({
+      job_id: log.jobId, event: 'gateway_result', model: log.model,
+      detail: {action:log.action,version:log.version},
     })
+    if(error)throw error
   } catch {
-    // Non-fatal, audit log failure shouldn't break main flow
+    console.error(JSON.stringify({scope:'ai_gateway',event:'audit_write_failed'}))
   }
-
   return log
 }

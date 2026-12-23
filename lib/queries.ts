@@ -6,6 +6,7 @@ import type { Category, Job, JobFilters } from '@/lib/types'
 import { getAIIntelligenceForJobs, getAIIntelligenceWithQueueStatus, type JobAIIntelligenceRow, type JobWithAI } from '@/lib/ai/queries'
 import { VERIFIED_MIN_QUALITY } from '@/lib/ai/verified'
 
+import { sourceRecord } from '@/lib/jobs/source-record'
 import { JOB_COLUMNS } from '@/lib/jobs/columns'
 import { getPublicJobsPage } from '@/lib/jobs/public-feed'
 import { AI_DISQUALIFICATION_PREDICATE, isPublicJob } from '@/lib/jobs/public-policy'
@@ -35,7 +36,7 @@ export async function getJobBySlug(slug: string): Promise<Job | null> {
     console.error('[v0] getJobBySlug error', error.message)
     return null
   }
-  return (data as Job) ?? null
+  return data ? sourceRecord(data as Job) : null
 }
 
 export async function getJobBySlugWithAI(slug: string): Promise<JobWithAI<Job> | null> {

@@ -1,4 +1,4 @@
-import { roleRestriction } from "../eligibility-evidence";
+import { countryRequirement, roleRestriction } from "../eligibility-evidence";
 import type { fetchResearchSource } from "./public-fetch";
 export type Source = Omit<
   Awaited<ReturnType<typeof fetchResearchSource>>,
@@ -28,14 +28,16 @@ export const normalized = (text: string) =>
     .replace(/[^\p{L}\p{N}]/gu, "");
 export function eligibility(text: string, employerLinked: boolean) {
   // Never infer permission from a location menu, EMEA, citizenship or a global marketing claim.
-  const permission = text.match(
+  const grant = text.match(
     /(?:this role is open to|we welcome) (?:applicants|candidates) (?:based |residing )?in (?:all African countries|[\p{L} -]+(?:, [\p{L} -]+)*)(?=[.!\n]|$)/iu,
-  )?.[0];
+  );
+  const lead = grant ? text.slice(0, grant.index).split(/[.!?\n]/).pop() : null;
+  const permission = grant && !/\b(?:not|never|false|incorrect|untrue|mistake|deny|if|whether)\b/i.test(lead || "") ? grant[0] : undefined;
   const countries =
     permission
       ?.split(/ in /i)
       .pop()
-      ?.split(/, | and /i)
+      ?.split(/, (?:and )?| and /i)
       .map((x) => x.trim()) || [];
   const africa =
     /^(?:Algeria|Angola|Benin|Botswana|Burkina Faso|Burundi|Cabo Verde|Cameroon|Central African Republic|Chad|Comoros|Republic of the Congo|Democratic Republic of the Congo|Côte d’Ivoire|Djibouti|Egypt|Equatorial Guinea|Eritrea|Eswatini|Ethiopia|Gabon|Gambia|Ghana|Guinea|Guinea-Bissau|Kenya|Lesotho|Liberia|Libya|Madagascar|Malawi|Mali|Mauritania|Mauritius|Morocco|Mozambique|Namibia|Niger|Nigeria|Rwanda|São Tomé and Príncipe|Senegal|Seychelles|Sierra Leone|Somalia|South Africa|South Sudan|Sudan|Tanzania|Togo|Tunisia|Uganda|Zambia|Zimbabwe|all African countries)$/i;
@@ -51,7 +53,7 @@ export function eligibility(text: string, employerLinked: boolean) {
     text.match(
       /(?:Available Locations?:? |Location: |#Location\\n|only considering locally based)[^.!?]{1,105}/i,
     )?.[0] ||
-    roleRestriction(text);
+    countryRequirement(text) || roleRestriction(text);
   const condition = text.match(
     /(?:authorized to work in|work authori[sz]ation required|must (?:reside|live|be based)|time ?zone overlap|hybrid schedule|on-site required)[^.!?]{0,95}/i,
   )?.[0];
@@ -83,6 +85,28 @@ export function eligibility(text: string, employerLinked: boolean) {
     conflict,
   };
 }
+// Only operator-reviewed jobs enter the collector. Never derive the API host from a listing.
+export function greenhouseEndpoint(job: Pick<JobSnapshot, 'source' | 'source_id' | 'apply_url'>) {
+  const parts = /^greenhouse:([a-z0-9_-]{1,80}):([1-9]\d{0,14})$/.exec(job.source_id);
+  if (job.source !== 'greenhouse' || !parts) return null;
+  const [, tenant, id] = parts;
+  const path = `/${tenant}/jobs/${id}`;
+  const dest = new URL(job.apply_url);
+  if (dest.origin !== 'https://boards.greenhouse.io' || dest.username || dest.password || dest.pathname !== path || dest.searchParams.getAll('gh_jid').some(value => value !== id)) return null;
+  return { id, path, api: `https://boards-api.greenhouse.io/v1/boards${path}` };
+}
+
+export function greenhouseLinked(origin: JobSnapshot, listing: string, api: string, content: string) {
+  try {
+    const target = greenhouseEndpoint(origin);
+    const page = new URL(listing);
+    if (!target || target.api !== api || page.origin !== 'https://job-boards.greenhouse.io' || page.pathname !== target.path || page.searchParams.getAll('gh_jid').some(value => value !== target.id)) return false;
+    const data = JSON.parse(content);
+    return data?.id === Number(target.id) && data.absolute_url === origin.apply_url &&
+      !!origin.company.trim() && !!origin.title.trim() && data.company_name === origin.company && data.title === origin.title;
+  } catch { return false; }
+}
+
 export function report(
   origin: JobSnapshot,
   sources: Source[],
@@ -101,23 +125,7 @@ export function report(
         normalized(page.title || "").includes(normalized(x)) ||
         normalized(body.slice(0, 1000)).includes(normalized(x)),
     );
-  const endpoint = new URL(page.final_url);
-  const id = origin.source_id.split(":").pop();
-  const linked = !!(
-    match &&
-    origin.company === "Cloudflare" &&
-    origin.source_id === `greenhouse:cloudflare:${id}` &&
-    endpoint.hostname === "job-boards.greenhouse.io" &&
-    endpoint.pathname === `/cloudflare/jobs/${id}` &&
-    ats?.final_url ===
-      `https://boards-api.greenhouse.io/v1/boards/cloudflare/jobs/${id}` &&
-    [
-      `"id":${id},`,
-      `"absolute_url":${JSON.stringify(origin.apply_url)}`,
-      `"title":${JSON.stringify(origin.title)}`,
-      `"company_name":"Cloudflare"`,
-    ].every((x) => ats.content.includes(x))
-  );
+  const linked = !!(match && ats && greenhouseLinked(origin, page.final_url, ats.final_url, ats.content));
   const official = sources.find(
     (s) =>
       s.source_kind === "official" &&
@@ -229,7 +237,7 @@ export function report(
     cite(
       ats,
       "identity",
-      /"title":"[^"]+","company_name":"Cloudflare"/,
+      `"company_name":${JSON.stringify(origin.company)}`,
       "verified text",
       "high",
     );

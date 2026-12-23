@@ -61,13 +61,13 @@ export async function fetchRemoteOK(): Promise<NormalizedJob[]> {
     const applyUrl = j.apply_url || j.url
     if (!applyUrl) continue
     
-    const eligibility = classifyEligibility(j.location || 'Worldwide', j.position, description_md)
+    const eligibility = classifyEligibility(j.location || 'Location not stated', j.position, description_md)
     const salaryRange = j.salary_min && j.salary_max 
       ? `$${j.salary_min/1000}k - $${j.salary_max/1000}k`
       : extractSalary(description_md)
     
     // Africa friendliness: RemoteOK is global, many worldwide
-    const location = j.location || 'Worldwide'
+    const location = j.location || 'Location not stated'
     
     out.push({
       title: j.position.trim(),

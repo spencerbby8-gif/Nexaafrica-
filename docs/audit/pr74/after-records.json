@@ -1,0 +1,99 @@
+{
+  "asOf": "2026-12-19T20:56:57.671022+00:00",
+  "host": "v0-nexa-platform-architecture-agyw4mkkf.vercel.app",
+  "jobs": [
+    {
+      "slug": "fundraising-specialist-fully-remote-upto-120-hr-mercor-africa",
+      "provider": "himalayas",
+      "changedFromDB": [
+        "employment_type",
+        "salary_range",
+        "posted_at",
+        "expires_at"
+      ],
+      "lastSeen": "2026-12-19 11:04:32.358+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-himalayas-raw",
+      "sourceDiff": [
+        "employment_type"
+      ]
+    },
+    {
+      "slug": "healthcare-operations-specialist-fully-remote-upto-120-hr-mercor-africa",
+      "provider": "himalayas",
+      "changedFromDB": [
+        "posted_at",
+        "expires_at"
+      ],
+      "lastSeen": "2026-12-19 11:04:32.358+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-himalayas-raw",
+      "sourceDiff": []
+    },
+    {
+      "slug": "influencer-management-influencer-marketing-coordinator-poseidon-africa",
+      "provider": "himalayas",
+      "changedFromDB": [
+        "employment_type",
+        "posted_at",
+        "expires_at"
+      ],
+      "lastSeen": "2026-12-19 11:04:35.644+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-himalayas-raw",
+      "sourceDiff": []
+    },
+    {
+      "slug": "student-recruitment-advisor-global-university-systems-gus-morocco",
+      "provider": "himalayas",
+      "changedFromDB": [
+        "posted_at",
+        "expires_at"
+      ],
+      "lastSeen": "2026-12-19 11:04:35.644+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-himalayas-raw",
+      "sourceDiff": []
+    },
+    {
+      "slug": "project-manager-spiralyze-morocco",
+      "provider": "himalayas",
+      "changedFromDB": [
+        "employment_type",
+        "salary_range",
+        "salary_currency",
+        "posted_at",
+        "expires_at"
+      ],
+      "lastSeen": "2026-12-19 11:04:35.644+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-himalayas-raw",
+      "sourceDiff": []
+    },
+    {
+      "slug": "b2b-appointment-setter-reworks-solutions-africa",
+      "provider": "himalayas",
+      "changedFromDB": [
+        "employment_type",
+        "posted_at",
+        "expires_at"
+      ],
+      "lastSeen": "2026-12-19 11:04:35.644+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-himalayas-raw",
+      "sourceDiff": []
+    },
+    {
+      "slug": "ppc-marketing-specialist-remote-sweat-pants-agency-worldwide",
+      "provider": "weworkremotely",
+      "changedFromDB": [
+        "employment_type",
+        "expires_at"
+      ],
+      "lastSeen": "2026-12-19 11:06:24.75+00",
+      "independentVerification": null,
+      "snapshot": "snap-shadow-sepverify-wwr-sales-raw",
+      "sourceDiff": []
+    }
+  ]
+}

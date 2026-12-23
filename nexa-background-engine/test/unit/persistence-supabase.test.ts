@@ -303,9 +303,9 @@ describe("createRestClient — budget and secret hygiene", () => {
 });
 
 describe("persistJobs — the integration contract", () => {
-  it("uses 3 requests for one slice regardless of batch count, and never N+1s", async () => {
+  it("uses three shared lookups plus two writes per batch, never N+1s", async () => {
     const { fetchImpl, calls } = stubFetch((url) => {
-      if (url.startsWith("/rest/v1/jobs?select") || url.includes("select=id,source_id")) {
+      if (decodeURIComponent(url).includes("select=id,source_id")) {
         return { status: 200, body: Array.from({ length: 40 }, (_, i) => ({ id: `j${i}`, source_id: `r-${i}` })) };
       }
       return { status: 201, body: [] };
@@ -315,8 +315,10 @@ describe("persistJobs — the integration contract", () => {
       input({ source_id: `r-${i}` }),
     );
     const res = await persistJobs(client, "remotive:api", inputs, { batchSize: 20 });
-    // dedup lookup + 2 jobs upserts + 1 id lookup + 2 queue upserts = bounded
-    expect(calls.length).toBeLessThanOrEqual(6);
+    // Existing IDs + slug ownership + resolved IDs + 2 job writes + 2 queue writes.
+    expect(calls).toHaveLength(7);
+    expect(res.enqueued).toBe(40);
+    expect(res.rejected).toBe(0);
     expect(res.persisted).toBe(40);
     expect(res.requests).toBe(calls.length);
   });
@@ -380,7 +382,10 @@ describe("persistJobs — the integration contract", () => {
   });
 
   it("trustSkipped is reported rather than silently writing NULL trust over real scores", async () => {
-    const { fetchImpl } = stubFetch(() => ({ status: 200, body: [] }));
+    const { fetchImpl } = stubFetch((url) => ({
+      status: 200,
+      body: decodeURIComponent(url).includes("select=id,source_id") ? [{ id: "j1", source_id: "r-1" }] : [],
+    }));
     const res = await persistJobs(createRestClient(cfg(fetchImpl)), "remotive:api", [input()]);
     expect(res.trustSkipped).toBe(true);
   });
@@ -427,4 +432,13 @@ describe("recordIngestRun", () => {
     );
     expect(r.created).toBe(false);
   });
+});
+
+it("does not revive expired or stale jobs when a provider repeats them", () => {
+  const now = "2026-12-20T12:00:00Z";
+  const yesterday = "2026-12-19T12:00:00Z";
+  const old = existing({ posted_at: "2026-07-01T00:00:00Z" });
+  expect(buildJobWritePlan(input({ posted_at: yesterday }), old, now).row.is_active).toBe(false);
+  expect(buildJobWritePlan(input({ expires_at: yesterday }), null, now).row.is_active).toBe(false);
+  expect(buildJobWritePlan(input({ posted_at: yesterday }), null, now).row.is_active).toBe(true);
 });

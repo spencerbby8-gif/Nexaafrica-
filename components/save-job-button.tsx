@@ -41,10 +41,14 @@ export function SaveJobButton({
   const errTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
+    const eventName = `nexa:bookmark:${jobId}`
+    const sync = (event: Event) => setSaved((event as CustomEvent<boolean>).detail)
+    window.addEventListener(eventName, sync)
     return () => {
+      window.removeEventListener(eventName, sync)
       if (errTimer.current) clearTimeout(errTimer.current)
     }
-  }, [])
+  }, [jobId])
 
   const flashError = (msg: string) => {
     setErrorMsg(msg)
@@ -61,7 +65,7 @@ export function SaveJobButton({
     setSaved(next)
     setErrorMsg(null)
     startTransition(async () => {
-      const res = await toggleSavedJob(jobId)
+      const res = await toggleSavedJob(jobId, next).catch(() => ({ ok: false, error: 'unknown' } as const))
       if (!res.ok) {
         setSaved(!next)
         if (res.error === 'unauthorized') {
@@ -73,7 +77,7 @@ export function SaveJobButton({
         return
       }
       // Server confirms truth — keep optimistic state in sync if it differs.
-      if (res.saved !== next) setSaved(res.saved)
+      window.dispatchEvent(new CustomEvent(`nexa:bookmark:${jobId}`, { detail: res.saved }))
       // Trigger one tactile pulse on a successful save (not on un-save).
       if (res.saved) setPulse((p) => p + 1)
       track({ name: 'save_job', props: { jobId, saved: res.saved } })

@@ -14,6 +14,8 @@
 
 import {
   MAX_ENTRY_BYTES,
+  packHeaders,
+  unpackHeaders,
   type Entry,
 } from "./edge-cache";
 
@@ -77,7 +79,16 @@ export async function readEntry(bucket: R2BucketLike | undefined, key: string): 
     if (!Number.isFinite(storedAt) || !Number.isFinite(generation) || !Number.isFinite(status)) return null;
     const body = await obj.text();
     if (!body || bytes(body) > MAX_ENTRY_BYTES) return null;
-    return { body, status, contentType, storedAt, generation, url: meta.url ?? "" };
+    return {
+      body,
+      status,
+      contentType,
+      // Security headers (CSP et al.) must survive the round trip.
+      headers: unpackHeaders(meta.headers),
+      storedAt,
+      generation,
+      url: meta.url ?? "",
+    };
   } catch {
     return null;
   }
@@ -92,6 +103,7 @@ export async function writeEntry(bucket: R2BucketLike | undefined, key: string, 
         generation: String(entry.generation),
         status: String(entry.status),
         contentType: entry.contentType.slice(0, 120),
+        headers: packHeaders(entry.headers ?? {}),
         url: entry.url.slice(0, 400),
       },
       httpMetadata: { contentType: entry.contentType },

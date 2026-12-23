@@ -276,6 +276,41 @@ export const DROPPED_HEADERS = [
   "cloudflare-cdn-cache-control", "age", "x-nexa-cache", "x-nexa-cache-age",
 ];
 
+/**
+ * R2 object custom metadata is capped at 2 KB in total, so the replayable header
+ * set is packed into a single JSON string with a hard byte budget. Headers that
+ * do not fit are dropped rather than truncated mid-value (a half a CSP is worse
+ * than none).
+ */
+export const MAX_METADATA_HEADERS_BYTES = 1500;
+
+export function packHeaders(headers: Record<string, string>): string {
+  const kept: Record<string, string> = {};
+  let used = 0;
+  for (const [name, value] of Object.entries(headers)) {
+    const size = name.length + value.length + 6;
+    if (used + size > MAX_METADATA_HEADERS_BYTES) continue;
+    kept[name] = value;
+    used += size;
+  }
+  return JSON.stringify(kept);
+}
+
+export function unpackHeaders(raw: string | undefined): Record<string, string> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, string> = {};
+    for (const [name, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === 'string') out[name] = value;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 export function replayableHeaders(res: Response): Record<string, string> {
   const out: Record<string, string> = {};
   res.headers.forEach((value, name) => {

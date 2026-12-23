@@ -118,7 +118,19 @@ try{
  await q(`delete from auth.users where id in($1,$2)`,[a,b])
 
  evidence.end=await catalog()
- assert.deepEqual(evidence.end.functions,focus.functions)
+ // Function *behaviour* must be unchanged by the pending set: same signature,
+ // same result type, same definition, same owner. The ACL is compared separately
+ // because 20261223000000_production_intelligence_lockdown intentionally revokes
+ // client EXECUTE on the two mutating intelligence RPCs (measured production ACL
+ // keeps the client grants — that is the gap being closed).
+ const withoutAcl=fs=>fs.map(({acl,...rest})=>rest)
+ assert.deepEqual(withoutAcl(evidence.end.functions),withoutAcl(focus.functions))
+ for(const fn of evidence.end.functions){
+  assert(!fn.acl.some(a=>a.startsWith('anon=')||a.startsWith('authenticated=')||/^=X\//.test(a)),`client EXECUTE survived on ${fn.name}: ${fn.acl}`)
+  assert(fn.acl.some(a=>a.startsWith('service_role=X/')),`service_role lost EXECUTE on ${fn.name}: ${fn.acl}`)
+ }
+ pass('intelligence RPC definitions preserved, client EXECUTE removed')
+
  assert.deepEqual(evidence.end.policies,focus.policies)
  assert.equal(await scalar(`select count(*)::int from pg_proc where proname='finish_truth_pilot'`),0)
  assert(!evidence.end.columns.some(c=>c.column_name==='truth_lease_until'))

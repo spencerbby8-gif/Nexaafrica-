@@ -821,7 +821,7 @@ async function publishPublicCache(
       "publish-public-cache",
       { retries: { limit: 2, delay: "15 seconds", backoff: "linear" }, timeout: "2 minutes" },
       async () => {
-        const res = await fetch(`${origin}/api/cache/rebuild?warm=1`, {
+        const res = await fetch(`${origin}/api/cache/rebuild`, {
           method: "POST",
           headers: { authorization: `Bearer ${token}`, accept: "application/json" },
         });

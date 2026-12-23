@@ -11,18 +11,19 @@ import { bumpGeneration, cacheBucket, readGeneration } from '@/worker/r2-cache-s
  *   1. Nothing is bumped on failure. The engine does not call this endpoint
  *      when a run fails, so the previous snapshot stays live and fresh — the
  *      "last known-good snapshot" is preserved by construction.
- *   2. Nothing is deleted. Old entries remain readable and are served as STALE
- *      while they re-render one at a time, so a publication never empties the
- *      cache and never causes a render stampede.
+ *   2. Nothing is deleted and nothing is re-rendered here. Old entries keep
+ *      being served as STALE while each one re-renders once, in the background,
+ *      on its next request (single-flight per key). A Worker cannot re-enter
+ *      itself over HTTP, so an in-endpoint "warm" pass would 404; doing the
+ *      renders inline would charge their CPU to the caller's invocation. The
+ *      stale-while-revalidate path is what makes publication cheap and
+ *      storm-free.
  *
  * Auth: the same `Authorization: Bearer $CRON_SECRET` used by the other
  * pipeline endpoints (lib/server/auth.ts).
  */
 
 export const dynamic = 'force-dynamic'
-
-const WARM_PATHS = ['/', '/jobs', '/companies', '/sitemaps.xml', '/sitemaps/core', '/how-it-works']
-const MAX_WARM = 20
 
 type Bucket = Parameters<typeof bumpGeneration>[0]
 
@@ -55,57 +56,16 @@ export async function POST(req: NextRequest) {
 
   const url = new URL(req.url)
   const dryRun = url.searchParams.get('dry') === '1'
-  const warm = url.searchParams.get('warm') === '1'
 
   const before = await readGeneration(bucket())
 
   if (dryRun) {
-    return NextResponse.json({ ok: true, dryRun: true, generation: before, warm })
+    return NextResponse.json({ ok: true, dryRun: true, generation: before })
   }
 
   const generation = await bumpGeneration(bucket())
 
-  const warmed: string[] = []
-  const failed: Array<{ path: string; status: number | string }> = []
-
-  if (warm) {
-    const origin = new URL(req.url).origin
-    const paths = [...WARM_PATHS]
-    // The few job pages a visitor is most likely to land on first. Bounded on
-    // purpose: warming all 15k role pages would be a self-inflicted stampede.
-    try {
-      const feed = await fetch(`${origin}/api/jobs?limit=14`, {
-        headers: { 'user-agent': 'nexa-cache-warm/1.0', accept: 'application/json' },
-      })
-      if (feed.ok) {
-        const data = (await feed.json()) as { jobs?: Array<{ slug?: string }> }
-        for (const job of data.jobs ?? []) {
-          if (job.slug) paths.push(`/role/${job.slug}`)
-        }
-      }
-    } catch {
-      // Warming is best-effort; a missing feed only means fewer warm pages.
-    }
-
-    for (const path of paths.slice(0, MAX_WARM)) {
-      try {
-        const res = await fetch(origin + path, {
-          headers: { 'user-agent': 'nexa-cache-warm/1.0', accept: 'text/html' },
-        })
-        if (res.ok) {
-          warmed.push(path)
-          // Drain the body so the render completes and the entry is stored.
-          await res.arrayBuffer()
-        } else {
-          failed.push({ path, status: res.status })
-        }
-      } catch (error) {
-        failed.push({ path, status: error instanceof Error ? error.message : 'error' })
-      }
-    }
-  }
-
-  return NextResponse.json({ ok: true, previousGeneration: before, generation, warm, warmed, failed })
+  return NextResponse.json({ ok: true, previousGeneration: before, generation })
 }
 
 export async function GET(req: NextRequest) {

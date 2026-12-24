@@ -253,8 +253,14 @@ async function probeProvider(cfg: ProviderConfig): Promise<{ ok: boolean; latenc
       if (!res.ok) { const errText = await res.text(); return { ok: false, latencyMs: Date.now() - start, error: errText.slice(0, 300) } }
       return { ok: true, latencyMs: Date.now() - start }
     }
-    if (["groq","cerebras","openrouter","github_models"].includes(cfg.id)) {
+    if (["groq","cerebras","openrouter","github_models","mistral","mistral_backup","llm7","llm7_fast","antigravity"].includes(cfg.id)) {
       const urls: Record<string,string> = {
+        mistral: "https://api.mistral.ai/v1/chat/completions",
+        mistral_backup: "https://api.mistral.ai/v1/chat/completions",
+        llm7: "https://api.llm7.io/v1/chat/completions",
+        llm7_fast: "https://api.llm7.io/v1/chat/completions",
+        // [PHASE-5] Antigravity free router (Netlify, Bearer auth).
+        antigravity: "https://free-ai-api-router.netlify.app/v1/chat/completions",
         groq: "https://api.groq.com/openai/v1/chat/completions",
         cerebras: "https://api.cerebras.ai/v1/chat/completions",
         openrouter: "https://openrouter.ai/api/v1/chat/completions",
@@ -269,6 +275,17 @@ async function probeProvider(cfg: ProviderConfig): Promise<{ ok: boolean; latenc
       const headers: Record<string,string> = { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` }
       if (cfg.id === "github_models") headers["Accept"] = "application/json"
       const res = await fetch(urls[cfg.id], { method: "POST", headers, body: JSON.stringify(body) })
+      if (!res.ok) { const errText = await res.text(); return { ok: false, latencyMs: Date.now() - start, error: errText.slice(0, 300) } }
+      return { ok: true, latencyMs: Date.now() - start }
+    }
+    // [PHASE-5] Cohere v2/chat is not OpenAI-shaped: the probe previously
+    // reported "cohere not probeable" even with a valid key bound.
+    if (cfg.id === "cohere") {
+      const res = await fetch("https://api.cohere.com/v2/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` },
+        body: JSON.stringify({ model: cfg.model, messages: [{ role: "user", content: "ok" }], max_tokens: 5 }),
+      })
       if (!res.ok) { const errText = await res.text(); return { ok: false, latencyMs: Date.now() - start, error: errText.slice(0, 300) } }
       return { ok: true, latencyMs: Date.now() - start }
     }

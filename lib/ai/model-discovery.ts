@@ -1037,6 +1037,34 @@ export async function discoverAllModels(): Promise<ProviderCatalog[]> {
   }
 
 
+  // [PHASE-5] Antigravity free router (Netlify-hosted, OpenAI-compatible).
+  if (process.env.ANTIGRAVITY_API_KEY) {
+    try {
+      const models = await discoverAntigravityModels(process.env.ANTIGRAVITY_API_KEY)
+      catalogs.push({
+        provider: 'antigravity',
+        discoveryEndpoint: 'https://free-ai-api-router.netlify.app/v1/models',
+        discoveredAt: new Date().toISOString(),
+        models,
+        totalModels: models.length,
+        verifiedModels: 0,
+        usableModels: 0
+      })
+    } catch (error: any) {
+      console.error('[Discovery] Antigravity discovery failed: ' + error.message)
+      catalogs.push({
+        provider: 'antigravity',
+        discoveryEndpoint: 'https://free-ai-api-router.netlify.app/v1/models',
+        discoveredAt: new Date().toISOString(),
+        models: [],
+        totalModels: 0,
+        verifiedModels: 0,
+        usableModels: 0,
+        discoveryError: error.message
+      })
+    }
+  }
+
   // [PHASE-4C] FreeRouter unified free-model gateway
   if (process.env.FREEROUTER_API_KEY) {
     try {
@@ -1147,6 +1175,62 @@ async function discoverLlm7Models(apiKey: string): Promise<DiscoveredModel[]> {
     return models
   } catch (error: any) {
     console.error('[LLM7 Discovery] FAILED: ' + error.message)
+    throw error
+  }
+}
+
+/**
+ * [PHASE-5] Parse an Antigravity /v1/models payload (OpenAI-compatible list).
+ * Measured 2026-12-25: 30 ids served, e.g. gemini-3-flash, gemini-2.5-flash,
+ * gemini-3.1-pro-low, claude-opus-4-6-thinking, gpt-5.6-terra, grok-4.7.
+ * Ids are kept verbatim — the router 404s any id it does not list, with
+ * "not found on this gateway. No fallback performed."
+ */
+export function parseAntigravityModelList(json: any): DiscoveredModel[] {
+  const list = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : []
+  const endpoint = 'https://free-ai-api-router.netlify.app/v1/models'
+  const out: DiscoveredModel[] = []
+  for (const m of list) {
+    const id = typeof m?.id === 'string' ? m.id : null
+    if (!id) continue
+    out.push({
+      provider: 'antigravity',
+      modelId: id,
+      modelName: typeof m?.name === 'string' && m.name !== id ? m.name : id,
+      discoveredAt: new Date().toISOString(),
+      discoveryEndpoint: endpoint,
+      rawResponse: m,
+      capabilities: { chat: true },
+      health: { verified: false, usable: false, healthScore: 0, successRate: 0, failureRate: 0, avgLatencyMs: 0, quotaStatus: 'ok' },
+      routingPriority: 0,
+    })
+  }
+  return out
+}
+
+/**
+ * [PHASE-5] Discover models from the Antigravity free router.
+ * Endpoint: https://free-ai-api-router.netlify.app/v1/models (Bearer auth;
+ * x-api-key also works). Measured 1.4s for the full list.
+ */
+async function discoverAntigravityModels(apiKey: string): Promise<DiscoveredModel[]> {
+  const endpoint = 'https://free-ai-api-router.netlify.app/v1/models'
+  console.log('[Antigravity Discovery] Querying ' + endpoint)
+  try {
+    const response = await fetch(endpoint, {
+      headers: { Authorization: 'Bearer ' + apiKey, 'x-api-key': apiKey },
+      signal: AbortSignal.timeout(30000),
+    })
+    if (!response.ok) {
+      const errorText = await response.text()
+      throw new Error('Antigravity API error ' + response.status + ': ' + errorText.substring(0, 200))
+    }
+    const data = await response.json()
+    const models = parseAntigravityModelList(data)
+    console.log('[Antigravity Discovery] Found ' + models.length + ' models')
+    return models
+  } catch (error: any) {
+    console.error('[Antigravity Discovery] FAILED: ' + error.message)
     throw error
   }
 }

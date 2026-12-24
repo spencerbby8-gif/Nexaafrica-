@@ -213,7 +213,7 @@ async function callProviderTransport(providerId: ProviderId, req: AIRequest, ret
       return { text, provider: providerId, model: cfg.model, latencyMs: latency, tokensInput: result.usageMetadata?.promptTokenCount, tokensOutput: result.usageMetadata?.candidatesTokenCount, costCents: Math.round(((result.usageMetadata?.promptTokenCount||0)+(result.usageMetadata?.candidatesTokenCount||0))*cfg.costPer1kTokens/1000) }
     }
 
-    const openAICompat: ProviderId[] = ["groq","cerebras","openrouter","github_models","mistral","mistral_backup","nvidia","llm7","llm7_fast","freerouter"]
+    const openAICompat: ProviderId[] = ["groq","cerebras","openrouter","github_models","mistral","mistral_backup","nvidia","llm7","llm7_fast","freerouter","antigravity"]
     if (openAICompat.includes(providerId)) {
       const urls: Record<string,string> = {
         groq: "https://api.groq.com/openai/v1/chat/completions",
@@ -227,6 +227,9 @@ async function callProviderTransport(providerId: ProviderId, req: AIRequest, ret
         llm7: "https://api.llm7.io/v1/chat/completions",
         llm7_fast: "https://api.llm7.io/v1/chat/completions",
         freerouter: "https://freerouter.eu.cc/v1/chat/completions",
+        // [PHASE-5] Antigravity free router (Netlify). OpenAI-compatible over
+        // 30 free models; Bearer auth verified 2026-12-25.
+        antigravity: "https://free-ai-api-router.netlify.app/v1/chat/completions",
       }
       // [PHASE-4C] FreeRouter serves reasoning models (kimi-k3): thinking
       // consumes output budget BEFORE the JSON answer. Floor the budget so

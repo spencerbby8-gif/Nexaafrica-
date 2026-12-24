@@ -128,6 +128,15 @@ const FIXED_PROFILES: Record<ProviderId, ProviderProfile> = {
     avoidFor: ["structured_extraction"],
     avgQualityScore: 0, avgLatencyMs: 1200, successRate: 0, totalEvaluations: 0, taskQuality: {},
   },
+  // [PHASE-5] Antigravity free router — neutral priors; measured health from
+  // live probes governs standing, same rule as llm7/freerouter.
+  antigravity: {
+    id: "antigravity",
+    strengths: ["free frontier-class models", "gemini-3-flash", "low latency"],
+    bestFor: ["intelligence", "structured_extraction", "fallback"],
+    avoidFor: ["latency_sensitive"],
+    avgQualityScore: 0, avgLatencyMs: 2300, successRate: 0, totalEvaluations: 0, taskQuality: {},
+  },
   // [PHASE-4C] FreeRouter gateway — Kimi K3 initial preferred; measured
   // probes govern actual standing (neutral profile until proven).
   freerouter: {

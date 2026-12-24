@@ -7,6 +7,8 @@ import { passwordRequirements } from '@/lib/auth/password'
 import { cn } from '@/lib/utils'
 
 interface Props {
+  /** Explicit input id so a caller-rendered <label htmlFor> targets this field. */
+  id?: string
   label: string
   value: string
   onChange: (value: string) => void
@@ -29,6 +31,7 @@ interface Props {
  */
 export function PasswordField({
   label,
+  id: idProp,
   value,
   onChange,
   autoComplete,
@@ -38,7 +41,12 @@ export function PasswordField({
   name,
   placeholder,
 }: Props) {
-  const id = useId()
+  const generatedId = useId()
+  // A caller that renders its own <label> (e.g. sign-in, with a "Forgot password?"
+  // link beside it) must be able to point that label at this input. Without an
+  // explicit id the label's htmlFor referenced a generated id that the caller
+  // never had, so the field was labelled by nothing.
+  const id = idProp ?? generatedId
   const [visible, setVisible] = useState(false)
   const reqs = passwordRequirements(value)
   const hintId = `${id}-hint`

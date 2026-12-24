@@ -217,6 +217,7 @@ export function SignInForm({ next }: Props) {
           </div>
           <PasswordField
             label=""
+            id="password"
             value={password}
             onChange={setPassword}
             autoComplete="current-password"

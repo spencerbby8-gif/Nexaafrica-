@@ -21,6 +21,21 @@ interface WWRJob {
   category: string
 }
 
+/**
+ * Work budget. The WWR feed is a multi-megabyte XML document and every item is
+ * parsed with several regexes plus an HTML→markdown pass. On the Workers Free
+ * plan one invocation gets ~10 ms of CPU, and the six-feed `...All()` run blew
+ * through it and was killed with `error code: 1102` — repeatedly, in production,
+ * which is why these rows aged out of the feed instead of being refreshed.
+ * Reading at most MAX_FEED_BYTES and stopping at MAX_ITEMS_PER_FEED keeps the
+ * parse bounded; a truncated tail can only lose the last, partially-read item,
+ * which the regexes already skip.
+ */
+const MAX_FEED_BYTES = 1_200_000
+const MAX_ITEMS_PER_FEED = 60
+/** Total items per invocation across all categories. */
+const MAX_ITEMS_TOTAL = 150
+
 export async function fetchWeWorkRemotely(category: string = 'remote-jobs'): Promise<NormalizedJob[]> {
   // WWR has RSS feeds per category: https://weworkremotely.com/categories/{category}/feed or /remote-jobs.rss
   const url = category === 'remote-jobs' 
@@ -33,7 +48,7 @@ export async function fetchWeWorkRemotely(category: string = 'remote-jobs'): Pro
   })
   if (!res.ok) throw new Error(`WWR ${category} → ${res.status} ${res.statusText}`)
   
-  const xml = await res.text()
+  const xml = (await res.text()).slice(0, MAX_FEED_BYTES)
   const out: NormalizedJob[] = []
   
   // Simple RSS parsing without heavy library - extract items
@@ -41,6 +56,7 @@ export async function fetchWeWorkRemotely(category: string = 'remote-jobs'): Pro
   let match: RegExpExecArray | null
   
   while ((match = itemRegex.exec(xml)) !== null) {
+    if (out.length >= MAX_ITEMS_PER_FEED) break
     const itemXml = match[1]
     
     const titleMatch = /<title><!\[CDATA\[(.*?)\]\]><\/title>/i.exec(itemXml) || /<title>(.*?)<\/title>/i.exec(itemXml)
@@ -107,10 +123,12 @@ export async function fetchWeWorkRemotelyAll(): Promise<NormalizedJob[]> {
   const allJobs: NormalizedJob[] = []
   
   for (const cat of categories) {
+    if (allJobs.length >= MAX_ITEMS_TOTAL) break
     try {
       const jobs = await fetchWeWorkRemotely(cat)
-      allJobs.push(...jobs)
-      await new Promise(r => setTimeout(r, 800)) // Rate limit: be nice
+      // Never exceed the per-invocation budget: take only the room that is left.
+      allJobs.push(...jobs.slice(0, MAX_ITEMS_TOTAL - allJobs.length))
+      await new Promise(r => setTimeout(r, 500)) // Rate limit: be nice
     } catch (e) {
       console.log(`[WWR] ${cat} failed:`, e instanceof Error ? e.message : String(e))
     }

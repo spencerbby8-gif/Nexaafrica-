@@ -62,6 +62,10 @@ export function parseSearch(p: URLSearchParams): JobFilters {
         ? annual
         : undefined,
     page: Math.max(1, Math.min(10000, Math.trunc(Number(text('page')) || 1))),
-    limit: 10,
+    // The paged view used to be pinned to 10 rows per page and silently ignored
+    // `?limit=`, so 137 eligible roles arrived as fourteen screens of ten — the
+    // "only a handful of jobs" report. 20 is the default, 100 the ceiling, and an
+    // explicit `limit` is honoured instead of being discarded.
+    limit: Math.max(1, Math.min(100, Math.trunc(Number(text('limit')) || 20))),
   }
 }

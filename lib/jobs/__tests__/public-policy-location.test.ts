@@ -56,8 +56,11 @@ describe('public feed location policy (no per-source vetoes)', () => {
     // Location says Worldwide but nothing in the posting says so: stays unknown.
     expect(visible({ description_md: 'Support our customers. Answer tickets daily.' })).toBe(false)
     expect(visible({ eligibility: 'restricted' })).toBe(false)
-    expect(visible({ eligibility: 'unknown' })).toBe(false)
     expect(visible({ is_open_to_africa: false })).toBe(false)
+    // The stored tier can only veto: the gate re-derives eligibility from the
+    // stored source text, so a stale `unknown` never hides a proven-global role
+    // (and a stale `likely` never publishes an unproven one — case above).
+    expect(visible({ eligibility: 'unknown' })).toBe(true)
   })
 
   it('does not revive stale, expired, duplicated or flagged rows', () => {

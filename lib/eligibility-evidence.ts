@@ -41,6 +41,10 @@ export function globalHiringEvidence(text: string): string | null {
   if (countryRequirement(text) || roleRestriction(text) || /\banywhere\s+compan(?:y|ies)\b/i.test(text)) return null
   const match = GLOBAL_HIRING.exec(text)
   if (!match) return null
+  // An explicit hiring verb ("we hire worldwide", "hiring globally") is evidence
+  // about recruiting; the marketing guard below exists for product copy ("serves
+  // customers worldwide", "lets users work from anywhere") and must not swallow it.
+  if (/(?:hire|hiring|recruit)/i.test(match[0])) return match[0]
   const sentenceStart = Math.max(text.lastIndexOf('.', match.index), text.lastIndexOf('\n', match.index)) + 1
   const context = text.slice(sentenceStart, match.index).toLowerCase()
   if (/\b(?:customers?|clients?|products?|platform|software\s+enables|users?)\b/.test(context)) return null

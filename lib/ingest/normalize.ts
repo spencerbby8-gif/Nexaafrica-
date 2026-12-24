@@ -334,7 +334,11 @@ const RESTRICTION = [
  */
 
 export function classifyEligibility(...fields: Array<string | null | undefined>): Eligibility {
-  const text = fields.filter(Boolean).join(' ')
+  // Fields are separate sentences, never one run-on string: joining with a space
+  // let a job title ("Customer Support Specialist") leak into the description's
+  // first sentence, where the marketing guard then discarded real "we hire
+  // worldwide" evidence and parked an eligible role at `unknown`.
+  const text = fields.filter(Boolean).join('. ')
   if (!text.trim()) return 'unknown'
   if (roleRestriction(text)) return 'restricted'
   const location = fields[0] || ''

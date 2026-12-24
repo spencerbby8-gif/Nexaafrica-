@@ -148,6 +148,7 @@ async function verifyCandidate(provider: string, modelId: string, apiKey: string
         huggingface: 'https://router.huggingface.co/v1/chat/completions',
         // [PHASE-4] LLM7: plain-prompt probe (free tier rejects response_format).
         llm7: 'https://api.llm7.io/v1/chat/completions',
+        antigravity: 'https://free-ai-api-router.netlify.app/v1/chat/completions',
         llm7_fast: 'https://api.llm7.io/v1/chat/completions',
         freerouter: 'https://freerouter.eu.cc/v1/chat/completions',
       }

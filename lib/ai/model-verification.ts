@@ -212,7 +212,8 @@ async function makeInferenceRequest(
         github_models: 'https://models.github.ai/inference/chat/completions',
         mistral: 'https://api.mistral.ai/v1/chat/completions',
         mistral_backup: 'https://api.mistral.ai/v1/chat/completions',
-        nvidia: 'https://integrate.api.nvidia.com/v1/chat/completions'
+        nvidia: 'https://integrate.api.nvidia.com/v1/chat/completions',
+        antigravity: 'https://free-ai-api-router.netlify.app/v1/chat/completions'
       }
       
       const headers: Record<string, string> = {

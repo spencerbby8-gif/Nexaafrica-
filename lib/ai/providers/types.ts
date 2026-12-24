@@ -1,4 +1,4 @@
-export type ProviderId = "cerebras" | "gemini" | "gemini_backup" | "groq" | "openrouter" | "huggingface" | "github_models" | "cloudflare" | "mistral" | "mistral_backup" | "nvidia" | "cohere" | "llm7" | "llm7_fast" | "freerouter"
+export type ProviderId = "cerebras" | "gemini" | "gemini_backup" | "groq" | "openrouter" | "huggingface" | "github_models" | "cloudflare" | "mistral" | "mistral_backup" | "nvidia" | "cohere" | "llm7" | "llm7_fast" | "freerouter" | "antigravity"
 
 export interface ProviderConfig {
   id: ProviderId
@@ -113,6 +113,16 @@ export const PROVIDERS: ProviderConfig[] = [
   // dynamic registry, and measured performance can outrank or demote it like
   // any other provider. Timeout generous: K3 is a reasoning model.
   { id: "freerouter", name: "FreeRouter (Kimi K3 preferred)", envKey: "FREEROUTER_API_KEY", model: "kimi-k3", enabled: true, priority: 15, rateLimitPerSec: 1, timeoutMs: 120000, costPer1kTokens: 0, taskTypes: ["job_intelligence", "fast_extraction", "complex_analysis", "fallback"] }, // [PHASE-4C] 120s: reasoning models think 30-60s+ on full job prompts; measured live (5/6 calls timed out at 60s, 1 succeeded at 56s)
+  // [PHASE-5] Antigravity free router (Netlify-hosted, OpenAI-compatible).
+  // Measured live 2026-12-25 against https://free-ai-api-router.netlify.app:
+  //   GET /v1/models 200 → 30 models; POST /v1/chat/completions model
+  //   gemini-3-flash → 200 in 2.3s returning valid JSON; no-key request → 401
+  //   "Invalid or missing API key" (so the key is genuinely enforced).
+  // The router rejects unknown model ids outright ("not found on this gateway,
+  // no fallback performed") — the configured model MUST exist on /v1/models.
+  // Both x-api-key and Authorization: Bearer authenticate; the gateway sends
+  // Bearer, which is verified working.
+  { id: "antigravity", name: "Antigravity Router (gemini-3-flash)", envKey: "ANTIGRAVITY_API_KEY", model: "gemini-3-flash", enabled: true, priority: 16, rateLimitPerSec: 2, timeoutMs: 30000, costPer1kTokens: 0, taskTypes: ["job_intelligence", "fast_extraction", "simple_analysis", "complex_analysis", "fallback"] },
 ]
 
 export interface ProviderHealth {

@@ -6,6 +6,7 @@
  * out of date.
  */
 export const PROVIDER_ENV_KEYS = [
+  'ANTIGRAVITY_API_KEY',
   'CEREBRAS_API_KEY',
   'CLOUDFLARE_API_TOKEN',
   'COHERE_API_KEY',

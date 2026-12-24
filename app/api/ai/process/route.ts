@@ -271,6 +271,12 @@ export async function POST(req: Request) {
     : planMaintenance({ automation, requested: maintenanceFlag.value })
   const result = await processAIQueue(effectiveBatch, {
     maintenance: maintenancePlan.run,
+    // A targeted run must be able to recover its own orphans: a crashed earlier
+    // invocation can leave the very rows it is asked about in 'processing', which
+    // made every retry answer 409 target_not_pending with no way out. The reset is
+    // bounded and never expands the queue, so it is safe to run for any explicit
+    // operator invocation regardless of the maintenance switch.
+    resetStuck: targeted || maintenancePlan.run,
     maxRecords: effectiveBatch,
     budget: providerBudget,
     // THE fix: the selected ids are actually handed to the engine.

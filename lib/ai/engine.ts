@@ -406,6 +406,8 @@ export async function processAIQueue(
   options: {
     jobIds?: string[]
     maintenance?: boolean
+    /** Return orphaned 'processing' claims to 'pending'. Bounded repair, no expansion. */
+    resetStuck?: boolean
     maxRecords?: number
     /** Force real provider requests instead of replaying the gateway cache. */
     fresh?: boolean
@@ -418,9 +420,20 @@ export async function processAIQueue(
   let claimed = 0
   let reservedSlots = 0
 
-  if (options.maintenance === true) {
+  // Stuck-claim recovery is a bounded, idempotent REPAIR — it returns orphaned
+  // 'processing' rows to 'pending' and expands nothing. It was gated behind the
+  // same switch as two bulk EXPANSION RPCs (requeue_orphan_ai, requeue_stale_ai),
+  // so with PIPELINE_QUEUE_MAINTENANCE_ENABLED off — the current production
+  // setting — a crashed run's claims were never reclaimed and the rows sat in
+  // 'processing' forever (measured: batch=2 returned HTTP 500 at 20:02:37 and
+  // left two jobs processing with attempts=1). Repair now runs whenever the
+  // operator asks for it; the expansions stay behind the environment switch.
+  if (options.resetStuck === true || options.maintenance === true) {
   const { error: resetError } = await supabase.rpc('reset_stuck_ai_queue')
   if (resetError) throw new Error('Stale claim recovery unavailable')
+  }
+
+  if (options.maintenance === true) {
 
   // [STABILIZATION] No TTL expiry. Retries are scheduled with exponential
   // backoff via next_retry_at; nothing is ever silently dropped.

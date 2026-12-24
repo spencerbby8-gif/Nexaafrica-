@@ -56,6 +56,10 @@ describe('password policy', () => {
     expect(authErrorMessage('User already registered')?.title).toContain('already has an account')
     expect(authErrorMessage('Password should be at least 6 characters')?.title).toContain('too short')
     expect(authErrorMessage('For security purposes, you can only request this after 43 seconds')?.title).toContain('Too many attempts')
+    // Project-wide mailer quota must not be reported as the user's own abuse.
+    expect(authErrorMessage('email rate limit exceeded')?.title).toBe('We cannot send email right now.')
+    expect(authErrorMessage('over_email_send_rate_limit')?.hint).toContain('hourly sending limit')
+    expect(authErrorMessage('Email address "x@example.com" is invalid')?.title).toContain('looks invalid')
     expect(authErrorMessage('something entirely unexpected')).toBeNull()
   })
 })

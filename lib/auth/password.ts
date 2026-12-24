@@ -104,6 +104,21 @@ export function authErrorMessage(message: string): { title: string; hint?: strin
   if (m.includes('signups not allowed') || m.includes('signup is disabled')) {
     return { title: 'New sign-ups are closed right now.', hint: 'Please try again later or contact support.' }
   }
+  // Project-wide mailer quota, NOT per-user abuse: the shared Supabase mailer
+  // allows 2 emails per hour, and every signup/confirmation/reset draws from it.
+  // Telling the person to "wait a minute" here would be a lie.
+  if (m.includes('over_email_send_rate_limit') || m.includes('email rate limit exceeded')) {
+    return {
+      title: 'We cannot send email right now.',
+      hint: 'Our email provider is at its hourly sending limit. Try again in a few minutes, or continue with Google.',
+    }
+  }
+  if (m.includes('email_address_invalid') || (m.includes('email address') && m.includes('invalid'))) {
+    return {
+      title: 'That email address looks invalid.',
+      hint: 'Check for typos — the part after @ has to be a real domain.',
+    }
+  }
   if (m.includes('security purposes') || m.includes('rate limit') || m.includes('too many requests')) {
     return {
       title: 'Too many attempts.',

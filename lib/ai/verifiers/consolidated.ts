@@ -471,10 +471,37 @@ export function enforceTruthfulness(merged: AIResp, opts: { job: Job; truth: str
     out.africa_eligibility = 'unknown'; out.africa_confidence = 0; out.africa_evidence = null; out.africa_reasoning = null
   }
 
-  // The cited passage itself must support the positive eligibility verdict.
-  if ((out.africa_eligibility === 'explicit' || out.africa_eligibility === 'likely') &&
-      !(africanHiringEvidence(out.africa_evidence || '') || globalHiringEvidence(out.africa_evidence || ''))) {
-    out.africa_eligibility='unknown';out.africa_confidence=0;out.africa_evidence=null;out.africa_reasoning=null
+  // The verdict must be supported by the posting. A model can be right and still
+  // quote badly: measured in production, a South Africa posting came back
+  // "explicit" with the evidence `South Africa | Africa` — two field fragments
+  // joined by a pipe, not a contiguous sentence — so the verbatim check above
+  // nulled the quote and this guard then threw away a correct answer. Recover a
+  // REAL quote from the posting rather than discarding the verdict, and abstain
+  // only when the posting offers no support of its own. Nothing is invented: the
+  // recovered quote is a substring of the job text (or the listing's own location
+  // field, labelled as such), and the confidence is capped because the model's
+  // own citation had to be replaced.
+  if (out.africa_eligibility === 'explicit' || out.africa_eligibility === 'likely') {
+    const cited = out.africa_evidence || ''
+    if (!(africanHiringEvidence(cited) || globalHiringEvidence(cited))) {
+      // Deliberately narrow. Only two kinds of real support qualify:
+      //   - African hiring evidence in the posting text, or
+      //   - an "explicit" verdict whose listing location names an African country.
+      // Generic "we hire worldwide" copy is NOT a recovery source: that is the
+      // marketing-quotation path the DEUNA regression test protects, where a
+      // page saying "we hire worldwide" must not authenticate eligibility.
+      const africanSpan = africanHiringEvidence(jobTruth)
+      const locationNamesAfrica = AFRICA_LOCATION_RE.test(job.location || '')
+      const recovered =
+        africanSpan ||
+        (out.africa_eligibility === 'explicit' && locationNamesAfrica ? `${job.location}` : null)
+      if (recovered) {
+        out.africa_evidence = recovered
+        out.africa_confidence = Math.min(out.africa_confidence || 50, 75)
+      } else {
+        out.africa_eligibility='unknown';out.africa_confidence=0;out.africa_evidence=null;out.africa_reasoning=null
+      }
+    }
   }
 
   // 4) Remote: metadata-backed stays; text-required otherwise

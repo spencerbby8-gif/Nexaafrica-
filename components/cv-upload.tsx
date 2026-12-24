@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { FileText, Lock, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -64,19 +64,33 @@ export function CvUpload({
     [busy, setBusy] = useState(false),
     [progress, setProgress] = useState(0)
   const [notice, setNotice] = useState(''),
+    [noticeKind, setNoticeKind] = useState<'error' | 'success' | 'info'>('info'),
     [versions, setVersions] = useState<string[]>([]),
     [file, setFile] = useState<File>(),
     [editing, setEditing] = useState(false)
   const analysis = tailor(original, role, description)
+  const xhrRef = useRef<XMLHttpRequest | null>(null)
+  const cancelledRef = useRef(false)
+  // One place decides how a message is announced: errors are assertive, so a
+  // rejected file is never read out (or styled) as if it succeeded.
+  function notify(message: string, kind: 'error' | 'success' | 'info' = 'info') {
+    setNotice(message)
+    setNoticeKind(kind)
+  }
+  function cancelUpload() {
+    cancelledRef.current = true
+    xhrRef.current?.abort()
+  }
   useEffect(() => {
     store()
       .then(setVersions)
-      .catch(() => setNotice('Saved versions unavailable. Refresh to retry.'))
+      .catch(() => notify('Saved versions unavailable. Refresh to retry.', 'error'))
   }, [])
   function go(n: number) {
     setStep(n)
     setEditing(false)
     setNotice('')
+    setNoticeKind('info')
     window.scrollTo({ top: 0, behavior: 'instant' })
   }
   function upload() {
@@ -84,7 +98,9 @@ export function CvUpload({
     setBusy(true)
     setProgress(0)
     setNotice('')
+    cancelledRef.current = false
     const xhr = new XMLHttpRequest()
+    xhrRef.current = xhr
     xhr.open('POST', '/api/profile/cv')
     xhr.timeout = 65000
     xhr.responseType = 'json'
@@ -95,10 +111,23 @@ export function CvUpload({
     xhr.upload.onload = () => setProgress(100)
     xhr.onloadend = () => {
       setBusy(false)
+      xhrRef.current = null
+      if (cancelledRef.current) {
+        notify('Upload cancelled. Your file is untouched — retry whenever you like.', 'info')
+        return
+      }
+      if (xhr.status === 0) {
+        notify(
+          'We could not reach the server — the upload timed out or your connection dropped. Retry, or enter your CV manually.',
+          'error',
+        )
+        return
+      }
       if (xhr.status !== 200 || !xhr.response?.sections) {
-        setNotice(
+        notify(
           xhr.response?.error ||
             'Upload interrupted. Check your connection and retry.',
+          'error',
         )
         return
       }
@@ -136,13 +165,13 @@ export function CvUpload({
         go(job ? 1 : 3)
       } else if (method === 'POST') {
         setVersions((v) => [data.name, ...v])
-        setNotice('Private version saved.')
+        notify('Private version saved to your account.', 'success')
       } else {
         setVersions((v) => v.filter((n) => n !== name))
-        setNotice('Version deleted.')
+        notify('Version deleted.', 'success')
       }
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : 'Please retry.')
+      notify(e instanceof Error ? e.message : 'Please retry.', 'error')
     } finally {
       setBusy(false)
     }
@@ -205,7 +234,8 @@ export function CvUpload({
                         : f.size > 4194304
                           ? 'Choose a PDF under 4 MB.'
                           : ''
-                  setNotice(error)
+                  if (error) notify(error, 'error')
+                  else if (f) notify(f.name + ' ready. Choose “Read CV” to continue.', 'success')
                   setFile(error ? undefined : f)
                 }}
               />
@@ -217,11 +247,16 @@ export function CvUpload({
               your account. Delete it below.
             </p>
             {busy && file && (
-              <p role="status">
-                {progress === 100
-                  ? 'Reading the PDF and finding sections…'
-                  : `Uploading ${progress}%`}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p role="status" aria-live="polite" className="text-xs text-muted-foreground">
+                  {progress === 100
+                    ? 'Reading the PDF and finding sections…'
+                    : `Uploading ${progress}%`}
+                </p>
+                <button type="button" className="nx-link text-xs" onClick={cancelUpload}>
+                  Cancel upload
+                </button>
+              </div>
             )}
             <div className="flex flex-wrap gap-2">
               <Button disabled={!file || busy} onClick={upload}>
@@ -533,8 +568,16 @@ export function CvUpload({
       )}
       {notice && (
         <p
-          role="status"
-          className="sticky bottom-20 rounded-lg border bg-card p-3 shadow-md"
+          role={noticeKind === 'error' ? 'alert' : 'status'}
+          aria-live={noticeKind === 'error' ? 'assertive' : 'polite'}
+          className={
+            'sticky bottom-20 rounded-lg border p-3 shadow-md ' +
+            (noticeKind === 'error'
+              ? 'border-destructive/40 bg-destructive/5 text-destructive'
+              : noticeKind === 'success'
+                ? 'border-accent/40 bg-card text-foreground'
+                : 'bg-card text-muted-foreground')
+          }
         >
           {notice}
         </p>

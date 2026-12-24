@@ -242,11 +242,22 @@ async function probeProvider(cfg: ProviderConfig): Promise<{ ok: boolean; latenc
       })
       return { ok: true, latencyMs: Date.now() - start }
     }
-    if (["groq","cerebras","openrouter"].includes(cfg.id)) {
-      const urls: Record<string,string> = { groq: "https://api.groq.com/openai/v1/chat/completions", cerebras: "https://api.cerebras.ai/v1/chat/completions", openrouter: "https://openrouter.ai/api/v1/chat/completions" }
-      const body: any = { model: cfg.model, messages: [{ role: "user", content: "ok" }], temperature: 0, max_tokens: 5 }
+    if (["groq","cerebras","openrouter","github_models"].includes(cfg.id)) {
+      const urls: Record<string,string> = {
+        groq: "https://api.groq.com/openai/v1/chat/completions",
+        cerebras: "https://api.cerebras.ai/v1/chat/completions",
+        openrouter: "https://openrouter.ai/api/v1/chat/completions",
+        // GitHub Models retired models.inference.ai.azure.com.
+        github_models: "https://models.github.ai/inference/chat/completions",
+      }
+      // GitHub Models requires a namespaced id (openai/gpt-4o-mini) and takes a
+      // bare Bearer token with no api-version header.
+      const model = cfg.id === "github_models" && !String(cfg.model).includes("/") ? `openai/${cfg.model}` : cfg.model
+      const body: any = { model, messages: [{ role: "user", content: "ok" }], temperature: 0, max_tokens: 5 }
       if (cfg.id === "openrouter") body.provider = { order: ["deepinfra"], allow_fallbacks: false }
-      const res = await fetch(urls[cfg.id], { method: "POST", headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` }, body: JSON.stringify(body) })
+      const headers: Record<string,string> = { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` }
+      if (cfg.id === "github_models") headers["Accept"] = "application/json"
+      const res = await fetch(urls[cfg.id], { method: "POST", headers, body: JSON.stringify(body) })
       if (!res.ok) { const errText = await res.text(); return { ok: false, latencyMs: Date.now() - start, error: errText.slice(0, 300) } }
       return { ok: true, latencyMs: Date.now() - start }
     }

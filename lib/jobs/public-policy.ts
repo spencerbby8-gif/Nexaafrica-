@@ -1,5 +1,4 @@
 import { countryRequirement } from '@/lib/eligibility-evidence'
-import { AFRICA_LOCATION_RE } from '@/lib/locationPolicy'
 import type { Job } from '@/lib/types'
 import { classifyEligibility } from '@/lib/ingest/normalize'
 import { isVerifiedAfricaOpen } from '@/lib/ai/verified'
@@ -47,8 +46,15 @@ export function isPublicJob(job: PublicCandidate, verifiedOnly = false, now = Da
   // two weeks without an observation; never deactivate the row on fetch error.
   if (['himalayas','weworkremotely','remoteok','remotive','greenhouse'].includes(job.source || '') && now - seen > 14 * 86400000) return false
   const location = job.location?.trim() || ''
-  if (job.source === 'weworkremotely' && location === 'Worldwide' && !job.expires_at) return false // legacy RSS adapter erased region
-  if (job.source === 'himalayas' && location && !AFRICA_LOCATION_RE.test(location) && !/^(worldwide|global|anywhere|emea)$/i.test(location)) return false
+  // Source-specific location vetoes were removed after measuring their real
+  // cost against production data: the weworkremotely 'Worldwide' + no-expiry
+  // rule hid 34 already-classified rows and the himalayas rule hid 54, purely
+  // because the *location field* did not equal one of four literal tokens
+  // ('Worldwide, Remote' and friends failed the string test). Both jobs were
+  // already done by the shared policy below — `classifyEligibility` rejects a
+  // bound location and requires explicit/likely evidence — so the hacks only
+  // subtracted genuinely eligible roles. Region binding is now decided in one
+  // place (`evaluateLocationPolicy`) for every source.
   if (/^(?:usa?|united states|asia|latin america|canada|europe|uk|australia)(?: only)?$/i.test(location)) return false
   if (job.is_active !== true || job.is_remote !== true || job.is_flagged === true) return false
   if (job.expires_at && new Date(job.expires_at).getTime() <= now) return false

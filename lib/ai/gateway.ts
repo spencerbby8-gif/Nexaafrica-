@@ -234,7 +234,12 @@ async function callProviderTransport(providerId: ProviderId, req: AIRequest, ret
       // gateway bills actual usage only).
       const resolvedMaxTokens = providerId === "freerouter" ? Math.max(req.maxTokens ?? 1024, 8192) : (req.maxTokens ?? 1024)
       const body: any = {
-        model: providerId === "github_models" && !String(cfg.model).includes("/") ? `openai/${cfg.model}` : cfg.model,
+        // GitHub Models serves namespaced ids (openai/gpt-4o-mini); other
+        // OpenAI-compatible providers take the bare model name.
+        model:
+          providerId === "github_models" && !String(cfg.model).includes("/")
+            ? `openai/${cfg.model}`
+            : cfg.model,
         messages: [...(req.systemInstruction?[{role:"system",content:req.systemInstruction}]:[]), {role:"user",content:req.prompt}],
         temperature: req.temperature??0.3, max_tokens: resolvedMaxTokens,
       }
@@ -326,7 +331,7 @@ async function callProviderTransport(providerId: ProviderId, req: AIRequest, ret
       // Structured JSON via response_format {type:"json_object"} (Command A+
       // and Command R+ support it per official structured-outputs docs).
       const body: any = {
-        model: providerId === "github_models" && !String(cfg.model).includes("/") ? `openai/${cfg.model}` : cfg.model,
+        model: cfg.model,
         messages: [...(req.systemInstruction?[{role:"system",content:req.systemInstruction}]:[]), {role:"user",content:req.prompt}],
         temperature: req.temperature ?? 0.3,
         max_tokens: req.maxTokens ?? 1024,

@@ -10,7 +10,7 @@ import {
 } from '@/lib/ai/queries'
 import type { Job, JobFilters } from '@/lib/types'
 import { JOB_COLUMNS } from './columns'
-import { decodeJobCursor, encodeJobCursor } from './cursor'
+import { buildAnchorClause, decodeJobCursor, encodeJobCursor } from './cursor'
 import { isPublicJob } from './public-policy'
 import { isStaleListing, visibilityCutoffIso } from './freshness'
 
@@ -50,10 +50,7 @@ export async function getPublicJobsPage(
     query = query.order('posted_at', { ascending }).order('id', { ascending })
     if (numbered) query = query.range(window * 100, window * 100 + 99)
     else query = query.limit(100)
-    if (!numbered && anchor)
-      query = query.or(
-        `posted_at.lt.${anchor.posted_at},and(posted_at.eq.${anchor.posted_at},id.lt.${anchor.id})`,
-      )
+    if (!numbered && anchor) query = query.or(buildAnchorClause(anchor, ascending))
     if (filters.level) query = query.ilike('title', `%${filters.level}%`)
     if (filters.category) query = query.eq('category', filters.category)
     if (filters.usdOnly)

@@ -67,9 +67,9 @@ export default async function SignInPage({
                 <Lock className="h-3.5 w-3.5" />
               </span>
               <span>
-                <span className="block text-foreground">Privacy-first sign-in</span>
+                <span className="block text-foreground">Sign in your way</span>
                 <span className="text-xs leading-relaxed">
-                  Magic-link or Google. We never sell your data.
+                  Email and password, a magic link, or Google. We never sell your data.
                 </span>
               </span>
             </li>

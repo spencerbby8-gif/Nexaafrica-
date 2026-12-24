@@ -219,7 +219,7 @@ async function callProviderTransport(providerId: ProviderId, req: AIRequest, ret
         groq: "https://api.groq.com/openai/v1/chat/completions",
         cerebras: "https://api.cerebras.ai/v1/chat/completions",
         openrouter: "https://openrouter.ai/api/v1/chat/completions",
-        github_models: "https://models.inference.ai.azure.com/chat/completions",
+        github_models: "https://models.github.ai/inference/chat/completions",
         mistral: "https://api.mistral.ai/v1/chat/completions",
         mistral_backup: "https://api.mistral.ai/v1/chat/completions",
         nvidia: "https://integrate.api.nvidia.com/v1/chat/completions",
@@ -234,7 +234,7 @@ async function callProviderTransport(providerId: ProviderId, req: AIRequest, ret
       // gateway bills actual usage only).
       const resolvedMaxTokens = providerId === "freerouter" ? Math.max(req.maxTokens ?? 1024, 8192) : (req.maxTokens ?? 1024)
       const body: any = {
-        model: cfg.model,
+        model: providerId === "github_models" && !String(cfg.model).includes("/") ? `openai/${cfg.model}` : cfg.model,
         messages: [...(req.systemInstruction?[{role:"system",content:req.systemInstruction}]:[]), {role:"user",content:req.prompt}],
         temperature: req.temperature??0.3, max_tokens: resolvedMaxTokens,
       }
@@ -251,10 +251,13 @@ async function callProviderTransport(providerId: ProviderId, req: AIRequest, ret
       if (providerId === "openrouter") {
         body.provider = { order: ["deepinfra"], allow_fallbacks: false }
       }
-      // GitHub Models requires api-version header
       const headers: any = { "Content-Type":"application/json", "Authorization":`Bearer ${apiKey}` }
+      // GitHub Models moved off models.inference.ai.azure.com (that host no
+      // longer resolves) to models.github.ai; the new surface takes a bare
+      // Bearer token and namespaced model ids (openai/gpt-4o-mini), and does
+      // not need the retired api-version preview header.
       if (providerId === "github_models") {
-        headers["api-version"] = "2024-05-01-preview"
+        headers["Accept"] = "application/json"
       }
       const res = await fetch(urls[providerId], {
         redirect: "error",
@@ -323,7 +326,7 @@ async function callProviderTransport(providerId: ProviderId, req: AIRequest, ret
       // Structured JSON via response_format {type:"json_object"} (Command A+
       // and Command R+ support it per official structured-outputs docs).
       const body: any = {
-        model: cfg.model,
+        model: providerId === "github_models" && !String(cfg.model).includes("/") ? `openai/${cfg.model}` : cfg.model,
         messages: [...(req.systemInstruction?[{role:"system",content:req.systemInstruction}]:[]), {role:"user",content:req.prompt}],
         temperature: req.temperature ?? 0.3,
         max_tokens: req.maxTokens ?? 1024,

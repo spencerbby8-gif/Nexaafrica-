@@ -46,7 +46,7 @@ const PROVIDER_HOSTS = [
   'api.groq.com',
   'cerebras.ai',
   'openrouter.ai',
-  'models.inference.ai.azure.com',
+  'models.github.ai',
   'api.mistral.ai',
   'integrate.api.nvidia.com',
   'llm7.io',

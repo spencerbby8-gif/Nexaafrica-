@@ -77,7 +77,7 @@ export const PROVIDERS: ProviderConfig[] = [
   // HuggingFace: re-enabled — was disabled due to Vercel fetch issues, now retried with timeout
   { id: "huggingface", name: "HuggingFace", envKey: "HUGGINGFACE_API_KEY", model: "meta-llama/Llama-3.1-8B-Instruct", enabled: true, priority: 6, rateLimitPerSec: 2, timeoutMs: 30000, costPer1kTokens: 1, taskTypes: ["simple_analysis"] },
   // GitHub Models: GitHub's AI model marketplace
-  { id: "github_models", name: "GitHub Models", envKey: "GITHUB_MODELS_TOKEN", model: "gpt-4o-mini", enabled: true, priority: 7, rateLimitPerSec: 3, timeoutMs: 15000, costPer1kTokens: 0, taskTypes: ["job_intelligence", "code_analysis"] },
+  { id: "github_models", name: "GitHub Models", envKey: "GITHUB_MODELS_TOKEN", model: "openai/gpt-4o-mini", enabled: true, priority: 7, rateLimitPerSec: 3, timeoutMs: 15000, costPer1kTokens: 0, taskTypes: ["job_intelligence", "code_analysis"] },
   // Cloudflare Workers AI: Edge-deployed AI
   { id: "cloudflare", name: "Cloudflare Workers AI", envKey: "CLOUDFLARE_API_TOKEN", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", enabled: true, priority: 8, rateLimitPerSec: 10, timeoutMs: 10000, costPer1kTokens: 0, taskTypes: ["fast_extraction", "edge_processing"] },
   // Mistral: European AI provider

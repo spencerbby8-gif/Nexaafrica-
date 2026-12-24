@@ -228,6 +228,13 @@ export async function POST(req: Request) {
   let targetPreflight: { jobIds: string[]; pending: number; missing: string[] } | null = null
   if (targeted) {
     const supabase = createServiceClient()
+    // Reclaim claims orphaned by an interrupted run BEFORE deciding the target is
+    // unavailable. The RPC only touches rows stuck longer than 10 minutes, so a
+    // healthy in-flight run is never disturbed — but without this, a crashed run's
+    // own rows refused every retry: measured 2026-12-24, a batch=2 run died with an
+    // empty-body 500 and left its two rows processing, after which each targeted
+    // retry for those ids answered 409 target_not_pending with no path out.
+    try { await supabase.rpc('reset_stuck_ai_queue') } catch { /* preflight continues; it will simply report the rows as unavailable */ }
     const { data, error } = await supabase
       .from('ai_processing_queue')
       .select('job_id,attempts,max_attempts')

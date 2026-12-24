@@ -45,7 +45,8 @@ export type RouteClass =
   | "company"
   | "sitemap"
   | "marketing"
-  | "api-jobs";
+  | "api-jobs"
+  | "auth";
 
 export interface Rule {
   cls: RouteClass;
@@ -93,6 +94,18 @@ export const RULES: ReadonlyArray<{ test: (path: string) => boolean; rule: Rule 
     rule: { cls: "marketing", freshMs: 60 * MIN, staleMs: 7 * 24 * HOUR, params: null },
   },
   {
+    // Anonymous sign-in / sign-up / password shells. They hold no personal data
+    // and are identical for every visitor, but they were excluded from the cache,
+    // so every anonymous visit paid a full render — on the Workers Free plan that
+    // is what intermittently exceeded the CPU budget and answered 503 (error
+    // 1102), making the sign-in page unreachable for most visitors. The request
+    // gate below still refuses to read or write these entries for any request
+    // carrying an auth cookie, so a signed-in visitor always gets a live render.
+    test: (p) =>
+      ["/sign-in", "/sign-up", "/forgot-password", "/reset-password"].includes(p),
+    rule: { cls: "auth", freshMs: 5 * MIN, staleMs: HOUR, params: ["next"] },
+  },
+  {
     test: (p) => p === "/api/jobs",
     rule: {
       cls: "api-jobs",
@@ -120,7 +133,6 @@ const NEVER = [
   /^\/saved(\/|$)/,
   /^\/workspace(\/|$)/,
   /^\/p\//,
-  /^\/sign-in(\/|$)/,
 ];
 
 /**
@@ -165,6 +177,10 @@ export function canonicalQuery(url: URL, rule: Rule): string | null {
   for (const [name, value] of url.searchParams) {
     if (!rule.params.includes(name)) continue;
     if (value.length > MAX_PARAM_VALUE) return null;
+    // `next` on the auth shells is attacker-supplied. Only cache a value that
+    // looks like an in-app path, so a crawl of `?next=<junk>` cannot mint one
+    // cache entry per request; anything else simply renders live.
+    if (rule.cls === "auth" && name === "next" && !/^\/[A-Za-z0-9_/?=&.-]{0,48}$/.test(value)) return null;
     parts.push([name, value]);
   }
   if (parts.length > MAX_KEYED_PARAMS) return null;

@@ -59,6 +59,9 @@ describe('route classification', () => {
     expect(classify('/sitemaps/jobs/3')?.cls).toBe('sitemap')
     expect(classify('/how-it-works')?.cls).toBe('marketing')
     expect(classify('/api/jobs')?.cls).toBe('api-jobs')
+    for (const shell of ['/sign-in', '/sign-up', '/forgot-password', '/reset-password']) {
+      expect(classify(shell)?.cls, shell).toBe('auth')
+    }
   })
 
   it('refuses every authenticated or personalised route', () => {
@@ -73,7 +76,6 @@ describe('route classification', () => {
       '/auth/callback',
       '/workspace',
       '/p/abc',
-      '/sign-in',
       '/nope-not-a-route',
     ]) {
       expect(classify(path), path).toBeNull()
@@ -87,6 +89,25 @@ describe('cache eligibility', () => {
     expect(plan).not.toBeNull()
     expect(plan!.cls).toBe('jobs')
     expect(plan!.key.startsWith(`edge/v1/${BUILD}/jobs/jobs`)).toBe(true)
+  })
+
+  it('caches the anonymous auth shells but never for a signed-in visitor', () => {
+    const plan = planRequest(req('/sign-in'), BUILD)
+    expect(plan?.cls).toBe('auth')
+    expect(planRequest(req('/sign-in', { headers: { cookie: 'sb-ydjnobnddcevbwytdvyw-auth-token=abc' } }), BUILD)).toBeNull()
+    expect(planRequest(req('/sign-up'), BUILD)?.cls).toBe('auth')
+    // A signed-in visitor asking for sign-in must be answered live (redirect).
+    expect(planRequest(req('/sign-up', { headers: { authorization: 'Bearer x' } }), BUILD)).toBeNull()
+  })
+
+  it('keeps the auth-shell cache key bounded by the next parameter', () => {
+    expect(planRequest(req('/sign-in?next=/jobs'), BUILD)?.key).toContain('next=/jobs')
+    // Junk, over-long and cross-origin values are not cached at all.
+    expect(planRequest(req('/sign-in?next=' + 'a'.repeat(80)), BUILD)).toBeNull()
+    expect(planRequest(req('/sign-in?next=https://evil.example'), BUILD)).toBeNull()
+    expect(planRequest(req('/sign-in?utm_source=x'), BUILD)?.key).not.toContain('utm_source')
+    // Markup in the value is never cached either.
+    expect(planRequest(req('/sign-in?next=/"%3E%3Cscript%3E'), BUILD)).toBeNull()
   })
 
   it('refuses anything carrying a Supabase auth cookie', () => {

@@ -320,7 +320,13 @@ async function callProviderTransport(providerId: ProviderId, req: AIRequest, ret
         throw new Error(`Cloudflare ${res.status} (${ec}): ${em.slice(0,200)}`)
       }
       const data = await res.json() as any
-      const text = data.result?.response || ""
+      // Workers AI answers in two shapes: text-generation models put a string
+      // in `result.response`, chat models return OpenAI-style
+      // `result.choices[0].message.content`, and JSON-mode models can put an
+      // OBJECT in `result.response`. Reading only the first case produced
+      // "empty content" for every chat model and marked them unusable.
+      const rawText = data.result?.response ?? data.result?.choices?.[0]?.message?.content ?? ""
+      const text = typeof rawText === "string" ? rawText : rawText == null ? "" : JSON.stringify(rawText)
       const latency = Date.now() - start
       diag.push({ provider: providerId, model: cfg.model, event: "success", retryCount, durationMs: latency, promptLen, responseLen: text.length })
       return { text, provider: providerId, model: cfg.model, latencyMs: latency }

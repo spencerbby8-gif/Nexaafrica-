@@ -242,6 +242,17 @@ async function probeProvider(cfg: ProviderConfig): Promise<{ ok: boolean; latenc
       })
       return { ok: true, latencyMs: Date.now() - start }
     }
+    if (cfg.id === "cloudflare") {
+      const accountId = process.env.CLOUDFLARE_ACCOUNT_ID
+      if (!accountId) return { ok: false, latencyMs: 0, error: "Missing CLOUDFLARE_ACCOUNT_ID" }
+      const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${cfg.model}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` },
+        body: JSON.stringify({ messages: [{ role: "user", content: "ok" }], max_tokens: 8 }),
+      })
+      if (!res.ok) { const errText = await res.text(); return { ok: false, latencyMs: Date.now() - start, error: errText.slice(0, 300) } }
+      return { ok: true, latencyMs: Date.now() - start }
+    }
     if (["groq","cerebras","openrouter","github_models"].includes(cfg.id)) {
       const urls: Record<string,string> = {
         groq: "https://api.groq.com/openai/v1/chat/completions",

@@ -183,12 +183,18 @@ async function verifyCandidate(provider: string, modelId: string, apiKey: string
       return { modelId, ok: false, latencyMs, quotaExhausted, softFail: quotaExhausted || rateLimited, structuredJson: false, error: `${res.status}: ${text.slice(0, 160)}` }
     }
     const data: any = await res.json().catch(() => ({}))
-    const text: string =
+    // Workers AI can return an OBJECT in result.response (JSON mode) and an
+    // OpenAI-style choices array for chat models; stringify so the probe
+    // measures capability instead of reporting "empty content".
+    const rawText: any =
       data?.candidates?.[0]?.content?.parts?.[0]?.text ??
       data?.choices?.[0]?.message?.content ??
       data?.result?.response ??
+      data?.result?.choices?.[0]?.message?.content ??
       data?.message?.content?.[0]?.text ??
-      (typeof data?.message?.content === 'string' ? data.message.content : '') ?? ''
+      (typeof data?.message?.content === 'string' ? data.message.content : '') ??
+      ''
+    const text: string = typeof rawText === 'string' ? rawText : rawText == null ? '' : JSON.stringify(rawText)
     const ok = typeof text === 'string' && text.trim().length > 0
     if (!ok) {
       // [PHASE-4C] Honest diagnostic: what shape did the gateway return?
